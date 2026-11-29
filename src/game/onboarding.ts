@@ -115,7 +115,9 @@ export function resolveFirstDrinkTutorialStep(
     };
   }
 
-  const orderingCustomers = state.customers.filter((c) => c.state === 'ordering');
+  const orderingCustomers = state.customers.filter(
+    (c) => c.state === 'ordering' && Boolean(c.timerStarted)
+  );
   if (orderingCustomers.length === 0) {
     return {
       stepNumber: 1,

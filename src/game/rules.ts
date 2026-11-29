@@ -84,6 +84,7 @@ import {
   advanceSecretNpcNameIdx,
   canSpawnSecretNpc,
   clampRainPreferenceForScenery,
+  enforceSecretNpcAppearance,
   getPatronOutfitSpec,
   getScenerySpec,
   getSecretNpcName,
@@ -120,6 +121,7 @@ export {
   advanceSecretNpcNameIdx,
   canSpawnSecretNpc,
   clampRainPreferenceForScenery,
+  enforceSecretNpcAppearance,
   getPatronOutfitSpec,
   getScenerySpec,
   getSecretNpcName,
@@ -1563,12 +1565,13 @@ export function createActiveStepLock(
   actionType: BaristaStepActionType,
   targetStation: BaristaStationId,
   label: string,
-  nowMs: number = Date.now()
+  nowMs: number = Date.now(),
+  flavor?: SyrupFlavor
 ): ActiveStepAction {
   return {
     actionType,
     startedAtMs: nowMs,
-    durationMs: getStepDurationMs(state, actionType),
+    durationMs: getStepDurationMs(state, actionType, flavor),
     targetStation,
     label,
   };
@@ -2376,7 +2379,8 @@ export function getStepDurationMs(
     | 'add_ice'
     | 'add_syrup'
     | 'serve_drink'
-    | 'rinse_cup'
+    | 'rinse_cup',
+  flavor?: SyrupFlavor
 ): number {
   const hasUpgrade = (id: string) =>
     state.upgrades.some((u) => u.id === id && u.purchased);
@@ -2411,7 +2415,9 @@ export function getStepDurationMs(
   }
   if (action === 'add_syrup') {
     const mult = hasUpgrade('kyoto-glass-tea-siphon') ? 0.85 : 1.0;
-    return Math.round(1100 * mult);
+    // Ceremonial Uji Matcha runs a dedicated 3-stage sequence: scoop powder -> whisk in bowl -> pour into cup
+    const baseMs = flavor === 'matcha' ? 2450 : 1100;
+    return Math.round(baseMs * mult);
   }
   if (action === 'serve_drink') {
     return 1500;
@@ -3084,6 +3090,23 @@ export function syncCatUnlocks(
   return { unlockedCats: ordered, secretCatsUnlocked, newlyUnlocked, justUnlockedTisay, unlockToast };
 }
 
+export const COOKIE_JAR_PASSWORD = 'DAISY';
+
+/**
+ * Validates the secret Cookie Jar unlock passphrase (trimmed, case-insensitive `DAISY`).
+ */
+export function isValidCookieJarPassword(input: string): boolean {
+  return typeof input === 'string' && input.trim().toUpperCase() === COOKIE_JAR_PASSWORD;
+}
+
+/**
+ * Authoritative counter-arrival check: returns true only when a customer is inside the store
+ * and standing at their counter queue spot (timerStarted === true).
+ */
+export function isCustomerAtCounter(customer: CustomerOrder | null | undefined): boolean {
+  return Boolean(customer && customer.state === 'ordering' && customer.timerStarted);
+}
+
 export function acceptCustomerOrder(
   state: KlasikGameState,
   orderId: string,
@@ -3092,7 +3115,8 @@ export function acceptCustomerOrder(
   const target = state.customers.find(
     (c) => c.id === orderId && c.state === 'ordering'
   );
-  if (!target) return state;
+  // Strictly refuse order acceptance while the customer is still outside or walking toward the counter!
+  if (!target || !target.timerStarted) return state;
 
   if (target.orderAccepted) {
     return {
@@ -3546,8 +3570,9 @@ export function serveCurrentCupToCustomer(
   }
 
   const nextOrdering =
-    updatedCustomers.find((c) => c.state === 'ordering' && c.orderAccepted) ||
-    updatedCustomers.find((c) => c.state === 'ordering');
+    updatedCustomers.find((c) => c.state === 'ordering' && c.timerStarted && c.orderAccepted) ||
+    updatedCustomers.find((c) => c.state === 'ordering' && c.timerStarted) ||
+    null;
 
   const todayKey = getLocalDateKey(new Date(nowMs));
   const curQuota = state.dailyQuota || {
@@ -3864,7 +3889,15 @@ export function markCustomerAtCounter(
     }
     return c;
   });
-  return changed ? { ...state, customers } : state;
+  if (!changed) return state;
+  const hasValidPinned = customers.some(
+    (c) => c.id === state.pinnedOrderId && c.state === 'ordering' && c.timerStarted
+  );
+  return {
+    ...state,
+    customers,
+    pinnedOrderId: hasValidPinned ? state.pinnedOrderId : customerId,
+  };
 }
 
 export function purchaseUpgrade(state: KlasikGameState, upgradeId: string): KlasikGameState {
@@ -4588,9 +4621,10 @@ export function advanceSimulationTick(
         // ignore storage errors
       }
     }
-    const enforcedAppearance: SecretNpcAppearance = baseOrder.isDeliveryRider
-      ? { ...appearance, modelVariant: 'helmet' }
-      : appearance;
+    const enforcedAppearance: SecretNpcAppearance = enforceSecretNpcAppearance(appearance, {
+      activeScenery: activeSceneryId,
+      isDeliveryRider: Boolean(baseOrder.isDeliveryRider),
+    });
     return {
       ...baseOrder,
       customerName: secretName,
@@ -4689,11 +4723,12 @@ export function advanceSimulationTick(
   const nextPhase: GamePhase = state.phase;
 
   const pinnedExists = nextCustomers.some(
-    (c) => c.id === state.pinnedOrderId && c.state === 'ordering'
+    (c) => c.id === state.pinnedOrderId && c.state === 'ordering' && c.timerStarted
   );
   const fallbackOrder =
-    nextCustomers.find((c) => c.state === 'ordering' && c.orderAccepted) ||
-    nextCustomers.find((c) => c.state === 'ordering');
+    nextCustomers.find((c) => c.state === 'ordering' && c.timerStarted && c.orderAccepted) ||
+    nextCustomers.find((c) => c.state === 'ordering' && c.timerStarted) ||
+    null;
 
   const newLifetimeGross = (state.lifetimeGrossIncome || 0) + bonusTableTip;
   const updatedSkins =

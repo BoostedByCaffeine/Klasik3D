@@ -669,18 +669,66 @@ class SoundEngine {
     if (!ctx) return;
 
     const now = ctx.currentTime;
-    if (isMatcha && this.waterPourBuffer) {
-      const src = ctx.createBufferSource();
-      src.buffer = this.waterPourBuffer;
-      src.playbackRate.setValueAtTime(1.6, now);
-      const gain = ctx.createGain();
-      gain.gain.setValueAtTime(0.001, now);
-      gain.gain.exponentialRampToValueAtTime(0.14, now + 0.08);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.85);
-      src.connect(gain);
-      gain.connect(ctx.destination);
-      src.start(now);
-      src.stop(now + 0.88);
+    if (isMatcha) {
+      // Stage 1 (~0.24s & 0.42s): Gentle bamboo chashaku scoop tap on chawan rim
+      [0.22, 0.44].forEach((offset, idx) => {
+        const t0 = now + offset;
+        const tapOsc = ctx.createOscillator();
+        const tapGain = ctx.createGain();
+        tapOsc.type = 'triangle';
+        tapOsc.frequency.setValueAtTime(idx === 0 ? 740 : 620, t0);
+        tapOsc.frequency.exponentialRampToValueAtTime(290, t0 + 0.045);
+        tapGain.gain.setValueAtTime(0.001, t0);
+        tapGain.gain.exponentialRampToValueAtTime(0.065, t0 + 0.006);
+        tapGain.gain.exponentialRampToValueAtTime(0.001, t0 + 0.055);
+        tapOsc.connect(tapGain);
+        tapGain.connect(ctx.destination);
+        tapOsc.start(t0);
+        tapOsc.stop(t0 + 0.06);
+      });
+
+      // Stage 2 (0.68s - 1.48s): Brisk bamboo chasen M-motion whisking swishes in stoneware chawan
+      if (this.waterPourBuffer) {
+        [0.68, 0.86, 1.04, 1.22, 1.38].forEach((offset, idx) => {
+          const t0 = now + offset;
+          const whiskSrc = ctx.createBufferSource();
+          whiskSrc.buffer = this.waterPourBuffer;
+          whiskSrc.playbackRate.setValueAtTime(1.85 + (idx % 2) * 0.24, t0);
+          const bp = ctx.createBiquadFilter();
+          bp.type = 'bandpass';
+          bp.frequency.setValueAtTime(1450 + (idx % 2) * 280, t0);
+          bp.Q.setValueAtTime(1.8, t0);
+          const whiskGain = ctx.createGain();
+          whiskGain.gain.setValueAtTime(0.001, t0);
+          whiskGain.gain.exponentialRampToValueAtTime(0.11, t0 + 0.035);
+          whiskGain.gain.exponentialRampToValueAtTime(0.001, t0 + 0.16);
+          whiskSrc.connect(bp);
+          bp.connect(whiskGain);
+          whiskGain.connect(ctx.destination);
+          whiskSrc.start(t0);
+          whiskSrc.stop(t0 + 0.18);
+        });
+
+        // Stage 3 (1.68s - 2.25s): Smooth emerald matcha pour stream from katakuchi spout into cup
+        const pourStart = now + 1.68;
+        const pourSrc = ctx.createBufferSource();
+        pourSrc.buffer = this.waterPourBuffer;
+        pourSrc.playbackRate.setValueAtTime(1.18, pourStart);
+        const lp = ctx.createBiquadFilter();
+        lp.type = 'bandpass';
+        lp.frequency.setValueAtTime(920, pourStart);
+        lp.frequency.exponentialRampToValueAtTime(1240, pourStart + 0.52);
+        lp.Q.setValueAtTime(1.4, pourStart);
+        const pourGain = ctx.createGain();
+        pourGain.gain.setValueAtTime(0.001, pourStart);
+        pourGain.gain.exponentialRampToValueAtTime(0.15, pourStart + 0.08);
+        pourGain.gain.exponentialRampToValueAtTime(0.001, pourStart + 0.56);
+        pourSrc.connect(lp);
+        lp.connect(pourGain);
+        pourGain.connect(ctx.destination);
+        pourSrc.start(pourStart);
+        pourSrc.stop(pourStart + 0.58);
+      }
     } else {
       // Two crisp mechanical nozzle pump clicks + viscous glossy liquid squirt pulses
       [0.18, 0.54].forEach((offset, idx) => {

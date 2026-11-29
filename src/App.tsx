@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { BizUpgradesModal, UpgradesHubTab } from './components/BizUpgradesModal';
 import { CatStationActionMode, CatStationOverlay } from './components/CatStationOverlay';
 import { CodeExportModal } from './components/CodeExportModal';
+import { CookieJarPasswordModal } from './components/CookieJarPasswordModal';
 import { CustomizeModal } from './components/CustomizeModal';
 import { DeveloperNoteModal } from './components/DeveloperNoteModal';
 import { HudOverlay } from './components/HudOverlay';
@@ -105,7 +106,8 @@ type ActiveModal =
   | 'spotify'
   | 'pwa'
   | 'export'
-  | 'devnote';
+  | 'devnote'
+  | 'cookiejar';
 
 export default function App() {
   const isAutostart =
@@ -544,7 +546,8 @@ export default function App() {
       const target = gameStateRef.current.customers.find(
         (c) => c.id === orderId && c.state === 'ordering'
       );
-      if (!target) return;
+      // Never accept an order while the customer is still outside or walking toward the counter!
+      if (!target || !target.timerStarted) return;
       if (!target.orderAccepted) {
         soundEngine.playOrderAcceptedChime();
         triggerBaristaHaptic('pin_ticket', pwaManager.getStatus().appVersion);
@@ -567,18 +570,26 @@ export default function App() {
       soundEngine.init();
       soundEngine.playCookieJarClink(tapCount);
       triggerBaristaHaptic('pin_ticket', pwaManager.getStatus().appVersion);
-      if (tapCount >= 7) {
-        setGameState((prev) => {
-          const unlocked = unlockAllEverythingCheat(prev);
-          saveGameToStorage(unlocked);
-          sceneRef.current?.updateGameState(unlocked);
-          return unlocked;
-        });
-        flashAnimBanner('you got what you wanted, now enjoy', 4800, false);
+      if (tapCount >= 7 && !gameStateRef.current.cookieJarCheatUnlocked) {
+        setActiveModal('cookiejar');
       }
     },
-    [flashAnimBanner]
+    []
   );
+
+  const handleCookieJarUnlockSuccess = useCallback(() => {
+    soundEngine.init();
+    soundEngine.playCashRegister();
+    triggerBaristaHaptic('pin_ticket', pwaManager.getStatus().appVersion);
+    setActiveModal(null);
+    setGameState((prev) => {
+      const unlocked = unlockAllEverythingCheat(prev);
+      saveGameToStorage(unlocked);
+      sceneRef.current?.updateGameState(unlocked);
+      return unlocked;
+    });
+    flashAnimBanner('you got what you wanted, now enjoy', 4800, false);
+  }, [flashAnimBanner]);
 
   const handlePurchaseOrEquipCafeCat = useCallback(
     (catId: CafeCatId) => {
@@ -1053,13 +1064,17 @@ export default function App() {
         return;
       }
 
-      const stepDur = getStepDurationMs(curState, resolvedStep as BaristaStepActionType);
+      const stepDur = getStepDurationMs(
+        curState,
+        resolvedStep as BaristaStepActionType,
+        resolvedFlavor
+      );
 
       // Determine vessel type for vessel-aware rinse vs trash chute disposal feedback & audio
       const activeRinseOrder =
         curState.customers.find(
-          (c) => c.id === curState.pinnedOrderId && c.state === 'ordering'
-        ) || curState.customers.find((c) => c.state === 'ordering');
+          (c) => c.id === curState.pinnedOrderId && c.state === 'ordering' && c.timerStarted
+        ) || curState.customers.find((c) => c.state === 'ordering' && c.timerStarted);
       const activeVessel = getOrderVesselType(
         activeRinseOrder,
         activeRinseOrder ? getRecipeById(activeRinseOrder.recipeId) : null
@@ -1074,7 +1089,7 @@ export default function App() {
         steep_tea: 'Steeping Tea...',
         steam_milk: 'Steaming Milk...',
         add_ice: 'Adding Ice...',
-        add_syrup: resolvedFlavor === 'matcha' ? 'Whisking...' : 'Pumping Syrup...',
+        add_syrup: resolvedFlavor === 'matcha' ? 'Matcha Ritual...' : 'Pumping Syrup...',
         rinse_cup: isTakeoutVessel ? 'Discarding...' : 'Rinsing...',
         serve_drink: 'Serving...',
       };
@@ -1087,7 +1102,7 @@ export default function App() {
         add_ice: 'Scooping Crystal Ice Cubes into Cup...',
         add_syrup:
           resolvedFlavor === 'matcha'
-            ? 'Whisking Ceremonial Uji Matcha in Chawan...'
+            ? 'Scooping Uji Matcha, Whisking Froth & Pouring into Cup...'
             : `Pumping ${resolvedFlavor || 'Artisan'} Syrup Infusion...`,
         rinse_cup: isTakeoutVessel
           ? 'Discarding Takeout Cup into Barista Trash Chute...'
@@ -1101,7 +1116,8 @@ export default function App() {
         resolvedStep as BaristaStepActionType,
         targetStation,
         shortLabels[resolvedStep as BaristaStepActionType],
-        now
+        now,
+        resolvedFlavor
       );
       stepLockUntilRef.current = now + stepDur;
 
@@ -2042,6 +2058,18 @@ export default function App() {
         <DeveloperNoteModal
           isFirstLaunch={devNoteFirstLaunchPending}
           onClose={handleCloseDeveloperNote}
+        />
+      )}
+
+      {activeModal === 'cookiejar' && (
+        <CookieJarPasswordModal
+          onSuccess={handleCookieJarUnlockSuccess}
+          onError={() => {
+            soundEngine.init();
+            soundEngine.playErrorThud();
+            triggerBaristaHaptic('blocked_or_error', pwaManager.getStatus().appVersion);
+          }}
+          onClose={() => setActiveModal(null)}
         />
       )}
 

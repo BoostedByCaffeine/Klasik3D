@@ -42,6 +42,7 @@ import {
   isStepLockActive,
   resolveActivePatronOutfit,
   resolveCustomerFaceExpression,
+  enforceSecretNpcAppearance,
   resolveSecretNpcAppearance,
   resolveSecretNpcModelVariant,
 } from './rules';
@@ -838,6 +839,8 @@ export class KlasikCafeScene3D {
     actor: PooledPedestrian['actor'];
     x: number;
     laneZ: number;
+    currentZ: number;
+    smoothedYaw: number;
     dir: 1 | -1;
     speed: number;
     walkPhase: number;
@@ -1004,7 +1007,16 @@ export class KlasikCafeScene3D {
   private syrupBottleBaseX: Map<string, number> = new Map();
   private syrupDroplets: THREE.Mesh[] = [];
   private syrupRibbonMesh!: THREE.Mesh;
+  private matchaBowlGroup!: THREE.Group;
+  private matchaBowlSpoutTip!: THREE.Object3D;
+  private matchaPowderMoundMesh!: THREE.Mesh;
+  private matchaFoamDiskMesh!: THREE.Mesh;
   private matchaWhiskGroup!: THREE.Group;
+  private matchaScoopGroup!: THREE.Group;
+  private matchaScoopPowderMesh!: THREE.Mesh;
+  private matchaPowderFallPuff!: THREE.Mesh;
+  private matchaTinLidMesh!: THREE.Mesh;
+  private matchaPourStreamMesh!: THREE.Mesh;
   private floatingBadgeSprite!: THREE.Sprite;
   private pickupSpeechSprite!: THREE.Sprite;
   private heartParticlesGroup!: THREE.Group;
@@ -1165,8 +1177,13 @@ export class KlasikCafeScene3D {
     this.redrawPosScreenTexture();
     this.syncCustomerActors();
     this.syncOutdoorBiomeAndLod(true);
-    // Warm the Secret NPC delivery helmet asset early so rider spawns never fall back to procedural gear
+    // Warm Secret NPC asset modules early so spawns resolve cleanly without invisible delay or fallback
+    preloadSecretNpcVariant('default');
+    preloadSecretNpcVariant('hat');
     preloadSecretNpcVariant('helmet');
+    if ((this.gameState.activeScenery || 'busy_street') === 'mt_everest') {
+      preloadSecretNpcVariant('hike');
+    }
 
     // Pre-warm shaders on hardware GPUs
     if (!this.isSoftwareGl) {
@@ -1975,7 +1992,9 @@ export class KlasikCafeScene3D {
 
   private redrawPosScreenTexture() {
     if (!this.posScreenTexture) return;
-    const orderingCount = this.gameState.customers.filter((c) => c.state === 'ordering').length;
+    const orderingCount = this.gameState.customers.filter(
+      (c) => c.state === 'ordering' && Boolean(c.timerStarted)
+    ).length;
     if (orderingCount === this.lastPosOrderCount) return;
     this.lastPosOrderCount = orderingCount;
 
@@ -2213,10 +2232,10 @@ export class KlasikCafeScene3D {
   private redrawOrderTicketTextures() {
     // Phase 1 Order Queueing: Only ACCEPTED ordering customers hang on the 3D ticket rail!
     const ordering = this.gameState.customers.filter(
-      (c) => c.state === 'ordering' && c.orderAccepted
+      (c) => c.state === 'ordering' && Boolean(c.timerStarted) && c.orderAccepted
     );
     const waitingCount = this.gameState.customers.filter(
-      (c) => c.state === 'ordering' && !c.orderAccepted
+      (c) => c.state === 'ordering' && Boolean(c.timerStarted) && !c.orderAccepted
     ).length;
     const isLiloActive = this.gameState.equippedCatId === 'lilo';
     const isZenMode = this.gameState.mode === 'zen';
@@ -8272,55 +8291,260 @@ export class KlasikCafeScene3D {
       st3Group.add(bottleGroup);
     });
 
-    // 5. Ceramic Matcha Chawan Bowl & Bamboo Whisk at x = 1.96, y = 1.0, z = 0.38
+    // 5. Ceremonial Uji Matcha Station (Katakuchi Spouted Chawan, Matcha Tin, Chashaku Scoop & Chasen Whisk) at x = 1.96, y = 1.0, z = 0.38
     const matchaGroup = new THREE.Group();
+
+    // Grounded woven dark-walnut bamboo tea tray mat
+    const trayMat = new THREE.MeshStandardMaterial({ color: 0x3b2a1e, roughness: 0.72 });
+    const trayBase = new THREE.Mesh(new THREE.BoxGeometry(0.35, 0.009, 0.21), trayMat);
+    trayBase.position.set(0.045, 0.0045, 0);
+    trayBase.receiveShadow = true;
+    matchaGroup.add(trayBase);
+
     const chawanMat = new THREE.MeshStandardMaterial({
-      color: 0x292524,
-      roughness: 0.45,
-      metalness: 0.1,
+      color: 0x262321,
+      roughness: 0.44,
+      metalness: 0.12,
     });
-    const chawanBowl = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.08, 0.055, 0.082, 24),
+    const chawanInteriorMat = new THREE.MeshStandardMaterial({
+      color: 0x1c1917,
+      roughness: 0.36,
+      metalness: 0.08,
+    });
+    const ujiPowderMat = new THREE.MeshStandardMaterial({
+      color: 0x65a30d,
+      roughness: 0.88,
+      metalness: 0.0,
+    });
+    const ujiFoamMat = new THREE.MeshStandardMaterial({
+      color: 0x74b816,
+      roughness: 0.24,
+      metalness: 0.06,
+    });
+
+    // Liftable Katakuchi Spouted Ceramic Chawan Bowl (pivots smoothly to pour directly into the cup!)
+    this.matchaBowlGroup = new THREE.Group();
+    this.matchaBowlGroup.position.set(-0.01, 0.009, 0);
+
+    const chawanOuter = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.076, 0.052, 0.078, 24),
       chawanMat
     );
-    chawanBowl.position.y = 0.041;
-    matchaGroup.add(chawanBowl);
+    chawanOuter.position.y = 0.039;
+    chawanOuter.castShadow = true;
+    this.matchaBowlGroup.add(chawanOuter);
 
-    const matchaFoamDisk = new THREE.Mesh(
-      new THREE.CircleGeometry(0.074, 24),
-      new THREE.MeshStandardMaterial({ color: 0x65a30d, roughness: 0.32 })
+    const chawanFootRing = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.046, 0.044, 0.012, 20),
+      chawanMat
     );
-    matchaFoamDisk.rotation.x = -Math.PI / 2;
-    matchaFoamDisk.position.y = 0.083;
-    matchaGroup.add(matchaFoamDisk);
+    chawanFootRing.position.y = 0.006;
+    this.matchaBowlGroup.add(chawanFootRing);
 
+    const chawanRim = new THREE.Mesh(
+      new THREE.TorusGeometry(0.074, 0.0045, 8, 24),
+      chawanMat
+    );
+    chawanRim.rotation.x = Math.PI / 2;
+    chawanRim.position.y = 0.077;
+    this.matchaBowlGroup.add(chawanRim);
+
+    const chawanCavity = new THREE.Mesh(
+      new THREE.CircleGeometry(0.071, 22),
+      chawanInteriorMat
+    );
+    chawanCavity.rotation.x = -Math.PI / 2;
+    chawanCavity.position.y = 0.032;
+    this.matchaBowlGroup.add(chawanCavity);
+
+    // Sculpted left-facing Katakuchi pouring spout lip (-X faces the cup coaster at x = 1.18)
+    const katakuchiSpout = new THREE.Mesh(
+      new THREE.ConeGeometry(0.019, 0.034, 12),
+      chawanMat
+    );
+    katakuchiSpout.scale.set(0.75, 1.0, 0.55);
+    katakuchiSpout.rotation.z = Math.PI / 2 + 0.22;
+    katakuchiSpout.position.set(-0.082, 0.071, 0);
+    this.matchaBowlGroup.add(katakuchiSpout);
+
+    this.matchaBowlSpoutTip = new THREE.Object3D();
+    this.matchaBowlSpoutTip.position.set(-0.095, 0.075, 0);
+    this.matchaBowlGroup.add(this.matchaBowlSpoutTip);
+
+    // Dynamic Uji Matcha powder mound inside the bowl (rises on scoop, dissolves as whisking turns it to froth)
+    this.matchaPowderMoundMesh = new THREE.Mesh(
+      new THREE.ConeGeometry(0.028, 0.022, 16),
+      ujiPowderMat
+    );
+    this.matchaPowderMoundMesh.position.set(0, 0.04, 0);
+    this.matchaPowderMoundMesh.visible = false;
+    this.matchaBowlGroup.add(this.matchaPowderMoundMesh);
+
+    // Dynamic whisked jade matcha crema surface inside the bowl
+    this.matchaFoamDiskMesh = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.068, 0.056, 0.012, 24),
+      ujiFoamMat
+    );
+    this.matchaFoamDiskMesh.position.set(0, 0.036, 0);
+    this.matchaFoamDiskMesh.scale.set(0.45, 0.4, 0.45);
+    this.matchaFoamDiskMesh.visible = false;
+    this.matchaBowlGroup.add(this.matchaFoamDiskMesh);
+
+    matchaGroup.add(this.matchaBowlGroup);
+
+    // Ceramic Kusenaoshi Whisk Stand + Sculpted Bamboo Chasen Whisk resting beside the bowl
+    const whiskStandMat = new THREE.MeshStandardMaterial({ color: 0xe7e0d2, roughness: 0.35 });
+    const whiskStand = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.016, 0.024, 0.052, 16),
+      whiskStandMat
+    );
+    whiskStand.position.set(0.115, 0.035, -0.048);
+    matchaGroup.add(whiskStand);
+
+    const bambooMat = new THREE.MeshStandardMaterial({ color: 0xd6b370, roughness: 0.54 });
+    const darkThreadMat = new THREE.MeshStandardMaterial({ color: 0x292524, roughness: 0.7 });
     this.matchaWhiskGroup = new THREE.Group();
-    this.matchaWhiskGroup.position.set(0, 0.095, 0);
-    const bambooMat = new THREE.MeshStandardMaterial({ color: 0xd6b370, roughness: 0.55 });
+    this.matchaWhiskGroup.position.set(0.115, 0.064, -0.048);
+
     const whiskHandle = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.012, 0.014, 0.055, 14),
+      new THREE.CylinderGeometry(0.012, 0.014, 0.052, 14),
       bambooMat
     );
     whiskHandle.position.y = 0.042;
     this.matchaWhiskGroup.add(whiskHandle);
 
-    const whiskTines = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.026, 0.014, 0.05, 16, 1, true),
+    const whiskCollar = new THREE.Mesh(
+      new THREE.TorusGeometry(0.014, 0.0025, 6, 16),
+      darkThreadMat
+    );
+    whiskCollar.rotation.x = Math.PI / 2;
+    whiskCollar.position.y = 0.018;
+    this.matchaWhiskGroup.add(whiskCollar);
+
+    const whiskOuterTines = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.014, 0.027, 0.05, 18, 1, true),
       bambooMat
     );
-    whiskTines.position.y = 0.004;
-    this.matchaWhiskGroup.add(whiskTines);
+    whiskOuterTines.position.y = -0.004;
+    this.matchaWhiskGroup.add(whiskOuterTines);
+
+    const whiskInnerTines = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.009, 0.016, 0.044, 12, 1, true),
+      bambooMat
+    );
+    whiskInnerTines.position.y = -0.003;
+    this.matchaWhiskGroup.add(whiskInnerTines);
 
     matchaGroup.add(this.matchaWhiskGroup);
+
+    // Ceremonial Uji Matcha Tin (Natsume caddy) with liftable lid & emerald powder bed
+    const tinBodyMat = new THREE.MeshStandardMaterial({
+      color: 0x24422a,
+      roughness: 0.36,
+      metalness: 0.35,
+    });
+    const tinGoldMat = new THREE.MeshStandardMaterial({
+      color: 0xc8a252,
+      roughness: 0.28,
+      metalness: 0.72,
+    });
+    const matchaTin = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.036, 0.036, 0.068, 20),
+      tinBodyMat
+    );
+    matchaTin.position.set(0.125, 0.043, 0.044);
+    matchaTin.castShadow = true;
+    matchaGroup.add(matchaTin);
+
+    const tinGoldBand = new THREE.Mesh(
+      new THREE.TorusGeometry(0.0365, 0.0024, 6, 20),
+      tinGoldMat
+    );
+    tinGoldBand.rotation.x = Math.PI / 2;
+    tinGoldBand.position.set(0.125, 0.066, 0.044);
+    matchaGroup.add(tinGoldBand);
+
+    const tinPowderBed = new THREE.Mesh(
+      new THREE.CircleGeometry(0.032, 18),
+      ujiPowderMat
+    );
+    tinPowderBed.rotation.x = -Math.PI / 2;
+    tinPowderBed.position.set(0.125, 0.072, 0.044);
+    matchaGroup.add(tinPowderBed);
+
+    this.matchaTinLidMesh = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.038, 0.038, 0.014, 20),
+      tinGoldMat
+    );
+    this.matchaTinLidMesh.position.set(0.125, 0.081, 0.044);
+    matchaGroup.add(this.matchaTinLidMesh);
+
+    // Curved Bamboo Chashaku Tea Scoop resting across the tin
+    this.matchaScoopGroup = new THREE.Group();
+    this.matchaScoopGroup.position.set(0.125, 0.094, 0.044);
+    const scoopStem = new THREE.Mesh(
+      new THREE.BoxGeometry(0.105, 0.0035, 0.0085),
+      bambooMat
+    );
+    this.matchaScoopGroup.add(scoopStem);
+    const scoopTip = new THREE.Mesh(
+      new THREE.BoxGeometry(0.022, 0.0035, 0.013),
+      bambooMat
+    );
+    scoopTip.position.set(-0.056, -0.004, 0);
+    scoopTip.rotation.z = 0.42;
+    this.matchaScoopGroup.add(scoopTip);
+
+    this.matchaScoopPowderMesh = new THREE.Mesh(
+      new THREE.SphereGeometry(0.0095, 10, 8),
+      ujiPowderMat
+    );
+    this.matchaScoopPowderMesh.scale.set(1.05, 0.72, 0.95);
+    this.matchaScoopPowderMesh.position.set(-0.056, 0.002, 0);
+    this.matchaScoopPowderMesh.visible = false;
+    this.matchaScoopGroup.add(this.matchaScoopPowderMesh);
+    matchaGroup.add(this.matchaScoopGroup);
+
+    // Brief falling emerald matcha powder plume from scoop into bowl
+    this.matchaPowderFallPuff = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.005, 0.017, 0.075, 10),
+      new THREE.MeshStandardMaterial({
+        color: 0x74b816,
+        roughness: 0.9,
+        transparent: true,
+        opacity: 0.78,
+      })
+    );
+    this.matchaPowderFallPuff.position.set(-0.01, 0.095, 0);
+    this.matchaPowderFallPuff.visible = false;
+    matchaGroup.add(this.matchaPowderFallPuff);
+
     matchaGroup.position.set(1.96, 1.0, 0.38);
     this.registerInteractiveTool(
       'syrup-matcha',
       matchaGroup,
-      'Ceremonial Matcha Chawan & Bamboo Whisk — Click to Whisk & Pour Uji Matcha',
+      'Ceremonial Matcha Chawan & Bamboo Whisk — Click to Scoop, Whisk & Pour Uji Matcha',
       4,
       () => this.callbacks.onToolAction('add_syrup', 'matcha')
     );
     st3Group.add(matchaGroup);
+
+    // Dedicated glossy Uji Matcha pour stream connecting katakuchi spout to active cup rim
+    const matchaPourMat = new THREE.MeshStandardMaterial({
+      color: 0x65a30d,
+      emissive: 0x365314,
+      emissiveIntensity: 0.22,
+      roughness: 0.14,
+      metalness: 0.06,
+      transparent: true,
+      opacity: 0.94,
+    });
+    this.matchaPourStreamMesh = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.0072, 0.0048, 1, 12),
+      matchaPourMat
+    );
+    this.matchaPourStreamMesh.visible = false;
+    st3Group.add(this.matchaPourStreamMesh);
 
     const syrupLiquidMat = new THREE.MeshStandardMaterial({
       color: 0xd97706,
@@ -10788,7 +11012,10 @@ export class KlasikCafeScene3D {
     };
 
     // Pack-Specific, Rider & Seed-Specific Full 3D Headgear & Hairstyles (with zero hair-through-hat clipping!)
-    if (isProceduralRider) {
+    // Secret NPC strictly owns 100% of his imported 3D asset (default / hat / helmet / hike) — NEVER attach procedural helmets, caps, or pack headgear!
+    if (secretNpcAppearance) {
+      hairCrown.visible = false;
+    } else if (isProceduralRider) {
       // Phase 7: Open-Face Color-Matched Scooter Helmet + Dark Tinted Flip-Visor (hides hairCrown cleanly!)
       hairCrown.visible = false;
       const helmetMat = new THREE.MeshStandardMaterial({
@@ -10957,9 +11184,6 @@ export class KlasikCafeScene3D {
       );
       bucketBrim.position.set(0, 0.248, 0);
       neckJoint.add(bucketBrim);
-    } else if (secretNpcAppearance) {
-      // Secret NPC Anton / Beb / Duminiki owns 100% of his sculpted head & cap-safe layered hair mesh
-      hairCrown.visible = false;
     } else if (!patronWearsHeadgear) {
       // Rich layered hairstyles come from buildStylizedCustomerHairstyle(seed % 6);
       // add refined glasses or optional headwear on select variants without clipping!
@@ -11159,17 +11383,17 @@ export class KlasikCafeScene3D {
     activitySprite.visible = false;
     group.add(activitySprite);
 
-    // Phase 4 & 5: Apply Exact Imported Secret NPC `.js` Asset (4 variants: default, hat, helmet, hike) OR modular Patron Outfit pack
+    // Phase 4 & 5: Strictly resolve exact imported Secret NPC `.js` Asset (4 variants: default, hat, helmet, hike)
+    // - Rider -> ALWAYS 'helmet' (secretnpchelmet.js)
+    // - Non-rider on Mt. Everest -> ALWAYS 'hike' (secretnpchike.js)
+    // - Non-rider elsewhere -> ALWAYS 'hat' (secretnpchat.js) or 'default' (secretnpc.js), NEVER 'helmet'
     let resolvedSecretVariant: SecretNpcModelVariant | undefined;
     if (secretNpcAppearance) {
-      resolvedSecretVariant = isRider
-        ? 'helmet'
-        : secretNpcAppearance.modelVariant ??
-          resolveSecretNpcModelVariant({
-            activeScenery: this.gameState?.activeScenery || 'busy_street',
-            isDeliveryRider: isRider,
-            wearsCap: secretNpcAppearance.wearsCap,
-          });
+      resolvedSecretVariant = resolveSecretNpcModelVariant({
+        activeScenery: this.gameState?.activeScenery || 'busy_street',
+        isDeliveryRider: isRider,
+        wearsCap: secretNpcAppearance.wearsCap,
+      });
       // Hide procedural body meshes while keeping skeletal joint pivots active for held cup/pastry/umbrella/phone
       const isInsideHeldProp = (obj: THREE.Object3D): boolean => {
         let cur: THREE.Object3D | null = obj;
@@ -11345,6 +11569,8 @@ export class KlasikCafeScene3D {
     actor: ArticulatedCustomerActor,
     expression: CustomerFaceExpression
   ): void {
+    // Secret NPC uses his authentic imported 3D asset face — never flip procedural eyes/mouth visible on top!
+    if (actor.isSecretNpc) return;
     if (actor.lastFaceExpression === expression) return;
     actor.lastFaceExpression = expression;
 
@@ -11925,13 +12151,18 @@ export class KlasikCafeScene3D {
         this.customerActors.set(cust.id, actor);
       }
 
-      // Self-heal if a Secret NPC Delivery Rider was somehow instantiated without the dedicated 'helmet' asset
-      if (
-        actor &&
-        cust.isSecretNpc &&
-        cust.isDeliveryRider &&
-        actor.secretAssetVariant !== 'helmet'
-      ) {
+      // Strictly enforce the exact 4-variant Secret NPC asset contract across all roles & scenery swaps:
+      // - Delivery Rider -> 'helmet' (secretnpchelmet.js)
+      // - Non-rider on Mt. Everest -> 'hike' (secretnpchike.js)
+      // - Non-rider elsewhere -> 'hat' (secretnpchat.js) or 'default' (secretnpc.js), NEVER 'helmet'
+      const expectedSecretVariant = cust.isSecretNpc
+        ? resolveSecretNpcModelVariant({
+            activeScenery: this.gameState.activeScenery || 'busy_street',
+            isDeliveryRider: Boolean(cust.isDeliveryRider),
+            wearsCap: Boolean(cust.secretNpcAppearance?.wearsCap),
+          })
+        : undefined;
+      if (actor && cust.isSecretNpc && actor.secretAssetVariant !== expectedSecretVariant) {
         this.customersRoot.remove(actor.group);
         actor.activityTexture.dispose();
         this.customerActors.delete(cust.id);
@@ -11951,14 +12182,12 @@ export class KlasikCafeScene3D {
               Boolean(cust.isDeliveryRider)
             )
           : null;
-        const enforcedSecretAppearance =
-          baseSecretAppearance && cust.isDeliveryRider
-            ? {
-                ...baseSecretAppearance,
-                wearsCap: false,
-                modelVariant: 'helmet' as const,
-              }
-            : baseSecretAppearance;
+        const enforcedSecretAppearance = baseSecretAppearance
+          ? enforceSecretNpcAppearance(baseSecretAppearance, {
+              activeScenery: this.gameState.activeScenery || 'busy_street',
+              isDeliveryRider: Boolean(cust.isDeliveryRider),
+            })
+          : null;
         const built = this.createCustomerCharacter(
           seed,
           cust.avatarColor,
@@ -12050,7 +12279,7 @@ export class KlasikCafeScene3D {
       steep_tea: 1.35,
       steam_milk: 1.55,
       add_ice: 1.15,
-      add_syrup: 1.35,
+      add_syrup: flavor === 'matcha' ? 2.45 : 1.35,
       rinse_cup: 0.85,
       serve_drink: 1.5,
     };
@@ -13434,8 +13663,9 @@ export class KlasikCafeScene3D {
   }
 
   private raycastWaitingCustomer(): CustomerOrder | null {
+    // Only allow clicking to accept orders once the customer is inside the store and standing at the counter!
     const waitingOrders = this.gameState.customers.filter(
-      (c) => c.state === 'ordering' && !c.orderAccepted
+      (c) => c.state === 'ordering' && Boolean(c.timerStarted) && !c.orderAccepted
     );
     if (waitingOrders.length === 0) return null;
 
@@ -13443,7 +13673,7 @@ export class KlasikCafeScene3D {
     const groupToOrder = new Map<THREE.Object3D, CustomerOrder>();
     for (const order of waitingOrders) {
       const actor = this.customerActors.get(order.id);
-      if (actor) {
+      if (actor && actor.counterArrivedSignaled && actor.currentPos.z > -4.65) {
         candidateGroups.push(actor.group);
         groupToOrder.set(actor.group, order);
       }
@@ -13567,6 +13797,11 @@ export class KlasikCafeScene3D {
     else if (cup.hasEspresso || cup.hasSteepedTea) targetFill = 0.62;
     else if (cup.syrup !== 'none') targetFill = 0.28;
 
+    const isMatchaPouringNow =
+      this.stepAnim?.type === 'add_syrup' &&
+      this.stepAnim.flavor === 'matcha' &&
+      this.stepAnim.progress >= 0.71;
+
     // During active serve_drink Stage 1, keep the cup looking full on the Pickup Coaster!
     if (this.stepAnim?.type === 'serve_drink' && this.stepAnim.progress < 0.65) {
       targetFill = 0.96;
@@ -13575,6 +13810,9 @@ export class KlasikCafeScene3D {
     } else if (this.stepAnim?.type === 'steam_milk' && this.stepAnim.progress > 0.48) {
       const pourP = Math.min(1, (this.stepAnim.progress - 0.48) / 0.36);
       targetFill = Math.max(targetFill, 0.54 + pourP * 0.42);
+    } else if (isMatchaPouringNow && this.stepAnim) {
+      const matchaPourP = Math.min(1, (this.stepAnim.progress - 0.71) / 0.2);
+      targetFill = Math.max(targetFill, 0.16 + matchaPourP * 0.48);
     }
 
     this.currentLiquidFill = THREE.MathUtils.lerp(this.currentLiquidFill, targetFill, damp);
@@ -13586,7 +13824,7 @@ export class KlasikCafeScene3D {
         : 0.0;
     this.currentLiquidMilk = THREE.MathUtils.lerp(this.currentLiquidMilk, targetMilk, damp);
 
-    if (cup.syrup === 'matcha') {
+    if (cup.syrup === 'matcha' || isMatchaPouringNow) {
       _targetColor.setHex(0x4d7c0f);
       _targetCremaColor.setHex(0x84cc16);
     } else if (cup.hasSteepedTea && !cup.hasEspresso) {
@@ -13689,8 +13927,23 @@ export class KlasikCafeScene3D {
       this.iceLidOpenAmount += (targetIceLid - this.iceLidOpenAmount) * Math.min(1, dt * 11);
       this.iceLidPivot.rotation.x = -this.iceLidOpenAmount * 1.56;
     }
-    this.matchaWhiskGroup.position.set(0, 0.095, 0);
+    // Reset Ceremonial Uji Matcha station props cleanly to resting positions
+    this.matchaBowlGroup.position.set(-0.01, 0.009, 0);
+    this.matchaBowlGroup.rotation.set(0, 0, 0);
+    this.matchaWhiskGroup.position.set(0.115, 0.064, -0.048);
     this.matchaWhiskGroup.rotation.set(0, 0, 0);
+    this.matchaScoopGroup.position.set(0.125, 0.094, 0.044);
+    this.matchaScoopGroup.rotation.set(0, 0, 0);
+    this.matchaScoopPowderMesh.visible = false;
+    this.matchaPowderFallPuff.visible = false;
+    this.matchaTinLidMesh.position.set(0.125, 0.081, 0.044);
+    this.matchaTinLidMesh.rotation.set(0, 0, 0);
+    this.matchaPowderMoundMesh.visible = false;
+    this.matchaPowderMoundMesh.scale.set(1, 1, 1);
+    this.matchaFoamDiskMesh.visible = false;
+    this.matchaFoamDiskMesh.position.set(0, 0.036, 0);
+    this.matchaFoamDiskMesh.scale.set(0.45, 0.4, 0.45);
+    this.matchaPourStreamMesh.visible = false;
 
     // Reset Phase 5 Rinser Spray & Trash Chute Flap
     if (this.rinserSprayConeMesh) this.rinserSprayConeMesh.visible = false;
@@ -13953,16 +14206,199 @@ export class KlasikCafeScene3D {
       const rMat = this.syrupRibbonMesh.material as THREE.MeshStandardMaterial;
 
       if (fl === 'matcha') {
-        rMat.color.setHex(0x65a30d);
-        this.matchaWhiskGroup.position.x = Math.sin(p * Math.PI * 8) * 0.028;
-        this.matchaWhiskGroup.position.z = Math.sin(p * Math.PI * 4) * 0.022;
-        this.matchaWhiskGroup.rotation.z = Math.cos(p * Math.PI * 8) * 0.18;
-        this.syrupRibbonMesh.visible = true;
-        this.syrupRibbonMesh.position.set(1.18, 1.21, 0.38);
-        this.syrupRibbonMesh.scale.set(1, 1, 1);
-        this.activeCupDrizzleRing.visible = true;
-        this.activeCupDrizzleRing.scale.setScalar(0.35 + p * 0.65);
-        this.activeCupDrizzleRing.rotation.z = p * Math.PI * 4;
+        const drizzleBaseScale = this.currentActiveVesselType !== 'hot-mug' ? 0.78 : 0.96;
+
+        // STAGE 1 (0.00 -> 0.28): Open matcha tin, scoop emerald powder with bamboo chashaku, tap into chawan bowl
+        if (p < 0.28) {
+          // Lift tin lid cleanly off to the side
+          const lidOpen =
+            p < 0.05
+              ? easeInOutCubic(p / 0.05)
+              : p > 0.22
+              ? 1 - easeInOutCubic((p - 0.22) / 0.06)
+              : 1;
+          this.matchaTinLidMesh.position.set(
+            0.125 + lidOpen * 0.045,
+            0.081 + lidOpen * 0.018,
+            0.044 + lidOpen * 0.025
+          );
+          this.matchaTinLidMesh.rotation.z = -lidOpen * 0.28;
+
+          if (p < 0.09) {
+            // Dip scoop into the matcha tin powder bed
+            const t = easeInOutCubic(p / 0.09);
+            const dip = Math.sin(t * Math.PI);
+            this.matchaScoopGroup.position.set(0.125 + dip * 0.028, 0.094 - dip * 0.024, 0.044);
+            this.matchaScoopGroup.rotation.set(0, 0, dip * 0.36);
+            this.matchaScoopPowderMesh.visible = t > 0.55;
+          } else if (p < 0.17) {
+            // Smooth Bezier arc carrying powder from tin over the chawan bowl
+            const t = easeInOutCubic((p - 0.09) / 0.08);
+            this.matchaScoopGroup.position.set(
+              evalQuadBezier(0.125, 0.085, 0.045, t),
+              evalQuadBezier(0.094, 0.165, 0.122, t),
+              evalQuadBezier(0.044, 0.022, 0, t)
+            );
+            this.matchaScoopGroup.rotation.set(0, 0, THREE.MathUtils.lerp(0.12, -0.05, t));
+            this.matchaScoopPowderMesh.visible = true;
+          } else if (p < 0.22) {
+            // Tilt & gentle double-tap on rim to drop vibrant green powder into bowl
+            const t = (p - 0.17) / 0.05;
+            const tapJitter = Math.sin(t * Math.PI * 4) * 0.008;
+            this.matchaScoopGroup.position.set(0.045, 0.122 + tapJitter, 0);
+            this.matchaScoopGroup.rotation.set(t * 0.85, 0, -0.35 - t * 0.25);
+            this.matchaScoopPowderMesh.visible = t < 0.35;
+            this.matchaPowderFallPuff.visible = true;
+            this.matchaPowderFallPuff.position.set(-0.01, THREE.MathUtils.lerp(0.105, 0.055, t), 0);
+            this.matchaPowderFallPuff.scale.set(1, 0.5 + Math.sin(t * Math.PI) * 0.7, 1);
+            this.matchaPowderMoundMesh.visible = true;
+            const moundGrow = Math.min(1, t * 1.15);
+            this.matchaPowderMoundMesh.scale.set(0.35 + moundGrow * 0.65, 0.25 + moundGrow * 0.75, 0.35 + moundGrow * 0.65);
+          } else {
+            // Return chashaku scoop smoothly back onto the tin
+            const t = easeInOutCubic((p - 0.22) / 0.06);
+            this.matchaScoopGroup.position.set(
+              evalQuadBezier(0.045, 0.095, 0.125, t),
+              evalQuadBezier(0.122, 0.145, 0.094, t),
+              evalQuadBezier(0, 0.024, 0.044, t)
+            );
+            this.matchaScoopGroup.rotation.set((1 - t) * 0.4, 0, -(1 - t) * 0.25);
+            this.matchaPowderMoundMesh.visible = true;
+          }
+          // Cup stays completely untouched while scooping powder
+          this.activeCupDrizzleRing.visible = false;
+        }
+        // STAGE 2 (0.28 -> 0.62): Lift bamboo chasen whisk into chawan, brisk M-motion whisking into rich jade froth, return to stand
+        else if (p < 0.62) {
+          if (p < 0.35) {
+            // Arc bamboo whisk off ceramic stand into center of chawan bowl
+            const t = easeInOutCubic((p - 0.28) / 0.07);
+            this.matchaWhiskGroup.position.set(
+              evalQuadBezier(0.115, 0.06, -0.01, t),
+              evalQuadBezier(0.064, 0.175, 0.084, t),
+              evalQuadBezier(-0.048, -0.024, 0, t)
+            );
+            this.matchaWhiskGroup.rotation.z = Math.sin(t * Math.PI) * 0.24;
+            this.matchaPowderMoundMesh.visible = true;
+            this.matchaFoamDiskMesh.visible = t > 0.55;
+            this.matchaFoamDiskMesh.position.y = 0.036;
+            this.matchaFoamDiskMesh.scale.set(0.42, 0.4, 0.42);
+          } else if (p < 0.55) {
+            // Authentic brisk M/W-motion whisking as powder dissolves into frothy emerald crema
+            const wt = (p - 0.35) / 0.2;
+            const oscX = Math.sin(wt * Math.PI * 10) * 0.026;
+            const oscZ = Math.sin(wt * Math.PI * 5) * 0.022;
+            this.matchaWhiskGroup.position.set(-0.01 + oscX, 0.082 + Math.abs(Math.cos(wt * Math.PI * 10)) * 0.008, oscZ);
+            this.matchaWhiskGroup.rotation.set(
+              Math.cos(wt * Math.PI * 5) * 0.16,
+              wt * Math.PI * 2,
+              -Math.cos(wt * Math.PI * 10) * 0.22
+            );
+            // Dissolve dry powder mound while frothy jade crema blooms & swirls upward
+            const dissolve = Math.max(0, 1 - wt * 1.45);
+            this.matchaPowderMoundMesh.visible = dissolve > 0.05;
+            this.matchaPowderMoundMesh.scale.setScalar(Math.max(0.05, dissolve));
+
+            this.matchaFoamDiskMesh.visible = true;
+            const foamGrow = easeInOutCubic(wt);
+            const xz = 0.48 + foamGrow * 0.52;
+            this.matchaFoamDiskMesh.position.y = 0.038 + foamGrow * 0.028;
+            this.matchaFoamDiskMesh.scale.set(xz, 0.45 + foamGrow * 0.75, xz);
+            this.matchaFoamDiskMesh.rotation.y = wt * Math.PI * 6;
+          } else {
+            // Lift whisk with gentle shake & return smoothly onto ceramic stand
+            const t = easeInOutCubic((p - 0.55) / 0.07);
+            this.matchaWhiskGroup.position.set(
+              evalQuadBezier(-0.01, 0.06, 0.115, t),
+              evalQuadBezier(0.084, 0.185, 0.064, t),
+              evalQuadBezier(0, -0.024, -0.048, t)
+            );
+            this.matchaWhiskGroup.rotation.z = -Math.sin(t * Math.PI) * 0.18;
+            this.matchaFoamDiskMesh.visible = true;
+            this.matchaFoamDiskMesh.position.y = 0.066;
+            this.matchaFoamDiskMesh.scale.set(1.0, 1.2, 1.0);
+          }
+          // Cup stays untouched until Stage 3 pour!
+          this.activeCupDrizzleRing.visible = false;
+        }
+        // STAGE 3 (0.62 -> 1.00): Lift katakuchi chawan bowl over to cup rim, tilt & pour vibrant green matcha stream, return bowl
+        else {
+          this.matchaFoamDiskMesh.visible = true;
+          // Local offset from matchaGroup (1.96, 1.0, 0.38) to right side of cup rim at (1.18, 1.01, 0.38)
+          const pourLocalX = -0.625;
+          const pourLocalY = 0.245;
+          const pourLocalZ = 0.0;
+
+          if (p < 0.71) {
+            // Smooth Bezier lift from walnut tray to cup rim pour pose
+            const t = easeInOutCubic((p - 0.62) / 0.09);
+            this.matchaBowlGroup.position.set(
+              evalQuadBezier(-0.01, -0.32, pourLocalX, t),
+              evalQuadBezier(0.009, 0.29, pourLocalY, t),
+              evalQuadBezier(0, 0.03, pourLocalZ, t)
+            );
+            this.matchaBowlGroup.rotation.z = t * 0.24;
+            this.matchaFoamDiskMesh.position.y = 0.066;
+            this.matchaFoamDiskMesh.scale.set(1.0, 1.2, 1.0);
+            this.activeCupDrizzleRing.visible = false;
+          } else if (p < 0.89) {
+            // Controlled pour tilt + continuous emerald stream anchored from katakuchi spout tip into cup center
+            const pt = (p - 0.71) / 0.18;
+            const tiltCurve = Math.sin(pt * Math.PI);
+            const tiltAngle = 0.24 + Math.min(1, pt * 2.2) * 0.64 * (pt > 0.82 ? (1 - pt) / 0.18 : 1);
+            this.matchaBowlGroup.position.set(
+              pourLocalX - tiltCurve * 0.035,
+              pourLocalY - tiltCurve * 0.018,
+              pourLocalZ
+            );
+            this.matchaBowlGroup.rotation.z = tiltAngle;
+
+            // Drain matcha level inside the bowl as it pours into the cup
+            const drain = easeInOutCubic(pt);
+            this.matchaFoamDiskMesh.position.y = 0.066 - drain * 0.026;
+            this.matchaFoamDiskMesh.scale.set(1.0 - drain * 0.28, 1.2 - drain * 0.55, 1.0 - drain * 0.28);
+
+            // Compute exact world position of katakuchi spout tip and bridge directly into active cup rim!
+            this.matchaBowlGroup.updateMatrixWorld(true);
+            this.matchaBowlSpoutTip.getWorldPosition(this.streamSpoutScratch);
+            const targetCupY = this.currentActiveVesselType !== 'hot-mug' ? 1.11 : 1.08;
+            this.streamTargetScratch.set(1.18, targetCupY, 0.38);
+            this.streamDirScratch.subVectors(this.streamTargetScratch, this.streamSpoutScratch);
+            const streamLen = Math.max(0.05, this.streamDirScratch.length());
+            this.streamMidScratch
+              .addVectors(this.streamSpoutScratch, this.streamTargetScratch)
+              .multiplyScalar(0.5);
+            this.matchaPourStreamMesh.position.copy(this.streamMidScratch);
+            this.matchaPourStreamMesh.quaternion.setFromUnitVectors(
+              this.streamAxisY,
+              this.streamDirScratch.normalize()
+            );
+            const flowThickness = Math.max(0.28, Math.sin(pt * Math.PI));
+            this.matchaPourStreamMesh.scale.set(flowThickness, streamLen, flowThickness);
+            this.matchaPourStreamMesh.visible = true;
+
+            // Sync cup surface matcha crema bloom & swirl strictly during the pour!
+            this.activeCupDrizzleRing.visible = true;
+            const dMat = this.activeCupDrizzleRing.material as THREE.MeshStandardMaterial;
+            dMat.color.setHex(0x84cc16);
+            this.activeCupDrizzleRing.scale.setScalar((0.25 + pt * 0.75) * drizzleBaseScale);
+            this.activeCupDrizzleRing.rotation.z = pt * Math.PI * 5;
+          } else {
+            // Level out bowl & glide smoothly back down onto the walnut tray
+            const t = easeInOutCubic((p - 0.89) / 0.11);
+            this.matchaBowlGroup.position.set(
+              evalQuadBezier(pourLocalX, -0.32, -0.01, t),
+              evalQuadBezier(pourLocalY, 0.25, 0.009, t),
+              evalQuadBezier(pourLocalZ, 0.02, 0, t)
+            );
+            this.matchaBowlGroup.rotation.z = (1 - t) * 0.24;
+            this.matchaFoamDiskMesh.position.y = 0.04;
+            this.matchaFoamDiskMesh.scale.set(0.72, 0.65, 0.72);
+            this.matchaPourStreamMesh.visible = false;
+            this.activeCupDrizzleRing.visible = true;
+            this.activeCupDrizzleRing.scale.setScalar(drizzleBaseScale);
+          }
+        }
       } else {
         if (fl === 'vanilla') rMat.color.setHex(0xfde68a);
         else if (fl === 'caramel') rMat.color.setHex(0xd97706);
@@ -15217,12 +15653,19 @@ export class KlasikCafeScene3D {
         cooldownRemainingSec: this.gameState.secretNpcCooldownRemaining ?? 0,
       })) {
         const dir: 1 | -1 = Math.random() < 0.5 ? 1 : -1;
-        const appearance = resolveSecretNpcAppearance(
-          this.gameState.climateState || 'summer',
-          isRainActive,
-          Math.random,
-          this.gameState.activeScenery || 'busy_street',
-          false
+        // Secret passerby is NEVER a delivery rider -> strictly default / hat (or hike on Mt. Everest), NEVER helmet!
+        const appearance = enforceSecretNpcAppearance(
+          resolveSecretNpcAppearance(
+            this.gameState.climateState || 'summer',
+            isRainActive,
+            Math.random,
+            this.gameState.activeScenery || 'busy_street',
+            false
+          ),
+          {
+            activeScenery: this.gameState.activeScenery || 'busy_street',
+            isDeliveryRider: false,
+          }
         );
         const actor = this.createCustomerCharacter(
           777,
@@ -15240,15 +15683,25 @@ export class KlasikCafeScene3D {
         actor.activitySprite.visible = false;
         actor.phoneMesh.visible = false;
         actor.heldCup.visible = false;
-        const startX = dir === 1 ? -14.5 : 14.5;
-        actor.group.position.set(startX, 0.08, -8.35);
+        // Start completely behind the far street corner (same corner-turn bound as regular pedestrians!) so Anton NEVER pops into existence mid-sidewalk
+        const startX = dir === 1 ? -PEDESTRIAN_CORNER_BOUND : PEDESTRIAN_CORNER_BOUND;
+        const laneZ = -8.35;
+        const spTurnSignInit: 1 | -1 =
+          activeSceneryNow === 'eiffel_tower'
+            ? 1
+            : getJunctionTurnOutZSign(activeSceneryNow, laneZ);
+        const initCorner = evaluateCornerTurnPath(startX, laneZ, dir, 27.5, 2.4, spTurnSignInit);
+        actor.group.position.set(initCorner.x, 0.08, initCorner.z);
+        actor.group.rotation.y = initCorner.pedestrianYaw;
         this.scene.add(actor.group);
         this.secretPasserby = {
           actor,
           x: startX,
-          laneZ: -8.35,
+          laneZ,
+          currentZ: laneZ,
+          smoothedYaw: initCorner.pedestrianYaw,
           dir,
-          speed: 1.28,
+          speed: 1.32,
           walkPhase: 0,
           pauseTimer: 0,
           hasPaused: false,
@@ -15259,121 +15712,148 @@ export class KlasikCafeScene3D {
 
     if (this.secretPasserby) {
       const sp = this.secretPasserby;
-      const inWaveZone = Math.abs(sp.x - -1.15) < 0.6;
-      if (!sp.hasPaused && inWaveZone) {
-        sp.hasPaused = true;
-        sp.pauseTimer = 3.0;
-      }
-
-      if (sp.pauseTimer > 0) {
-        sp.pauseTimer -= dt;
-        // Face directly toward the player if standing outside in Go Outside mode, else face the cafe window!
-        const targetFaceAngle = this.outdoorOverlook.active
-          ? Math.atan2(
-              this.camera.position.x - sp.x,
-              this.camera.position.z - sp.laneZ
-            )
-          : 0;
-        sp.actor.group.rotation.y = targetFaceAngle;
-        sp.actor.leftHipJoint.rotation.x = 0;
-        sp.actor.rightHipJoint.rotation.x = 0;
-        sp.actor.leftKneeJoint.rotation.x = 0;
-        sp.actor.rightKneeJoint.rotation.x = 0;
-        // Friendly overhead wave with right arm!
-        sp.actor.rightShoulderJoint.rotation.x = -2.45;
-        sp.actor.rightElbowJoint.rotation.x = -0.35 + Math.sin(this.elapsed * 9.5) * 0.42;
-        sp.actor.leftShoulderJoint.rotation.x = -0.15;
-        sp.actor.leftElbowJoint.rotation.x = -0.25;
-        sp.actor.neckJoint.rotation.y = Math.sin(this.elapsed * 2.5) * 0.12;
-        if (sp.actor.secretAssetRig) {
-          updateSecretNpcAssetPose(sp.actor.secretAssetRig, {
-            walkBlend: 0,
-            seatedBlend: 0,
-            walkPhase: sp.walkPhase,
-            elapsed: this.elapsed,
-            seed: sp.actor.seed,
-            pelvisYOffset: 0,
-            pelvisRollZ: 0,
-            torsoYawY: 0,
-            torsoRollZ: 0,
-            neckPitchX: 0,
-            neckYawY: sp.actor.neckJoint.rotation.y,
-            neckRollZ: 0,
-            leftHipX: 0,
-            rightHipX: 0,
-            leftKneeX: 0,
-            rightKneeX: 0,
-            leftShoulderX: sp.actor.leftShoulderJoint.rotation.x,
-            leftElbowX: sp.actor.leftElbowJoint.rotation.x,
-            rightShoulderX: sp.actor.rightShoulderJoint.rotation.x,
-            rightElbowX: sp.actor.rightElbowJoint.rotation.x,
-            isWaving: true,
-          });
-        }
+      // Hold quietly behind the corner until the imported `.js` asset finishes attaching so Anton never walks as an invisible shadow
+      if (!sp.actor.secretAssetRig && Math.abs(sp.x) >= PEDESTRIAN_CORNER_BOUND - 0.5) {
+        // waiting for async module mount behind corner buildings
       } else {
-        const spNearBand = sp.laneZ > -12.0;
-        const spMinZ = spNearBand ? (isMiataOutsideNow ? -10.65 : -9.15) : -17.35;
-        const spMaxZ = spNearBand ? -7.48 : -15.82;
-        const spSteer = computeCrowdAndObstacleSteering({
-          selfId: 'secret-passerby',
-          x: sp.x,
-          z: sp.actor.group.position.z || sp.laneZ,
-          dir: sp.dir,
-          baseLaneZ: sp.laneZ,
-          minZ: spMinZ,
-          maxZ: spMaxZ,
-          obstacles: sceneryStaticObstacles,
-          neighbors: [],
-        });
-        sp.x += sp.dir * sp.speed * spSteer.speedScale * dt;
-        const spTargetZ = Math.max(spMinZ, Math.min(spMaxZ, sp.laneZ + spSteer.avoidZOffset));
-        const spCurZ = sp.actor.group.position.z || sp.laneZ;
-        const spNextZ = spCurZ + (spTargetZ - spCurZ) * Math.min(1, dt * 5.0);
-        sp.actor.group.position.set(sp.x, 0.08, spNextZ);
-        const spBaseYaw = sp.dir === 1 ? Math.PI / 2 : -Math.PI / 2;
-        const spTurnBias = Math.max(-0.42, Math.min(0.42, ((spNextZ - spCurZ) / Math.max(dt, 1e-3)) * 0.25));
-        sp.actor.group.rotation.y = spBaseYaw - sp.dir * spTurnBias;
-        sp.walkPhase += sp.speed * dt * 5.0;
-        const s = Math.sin(sp.walkPhase);
-        const c = Math.cos(sp.walkPhase);
-        sp.actor.pelvisGroup.position.y = 0.58 + Math.abs(s) * 0.032;
-        sp.actor.leftHipJoint.rotation.x = s * 0.48;
-        sp.actor.rightHipJoint.rotation.x = -s * 0.48;
-        sp.actor.leftKneeJoint.rotation.x = Math.max(0, -c * 0.5);
-        sp.actor.rightKneeJoint.rotation.x = Math.max(0, c * 0.5);
-        sp.actor.leftShoulderJoint.rotation.x = -s * 0.38;
-        sp.actor.rightShoulderJoint.rotation.x = s * 0.38;
-        sp.actor.leftElbowJoint.rotation.x = -0.22;
-        sp.actor.rightElbowJoint.rotation.x = -0.22;
-        if (sp.actor.secretAssetRig) {
-          updateSecretNpcAssetPose(sp.actor.secretAssetRig, {
-            walkBlend: 1,
-            seatedBlend: 0,
-            walkPhase: sp.walkPhase,
-            elapsed: this.elapsed,
-            seed: sp.actor.seed,
-            pelvisYOffset: sp.actor.pelvisGroup.position.y - 0.58,
-            pelvisRollZ: s * 0.032,
-            torsoYawY: -s * 0.06,
-            torsoRollZ: -s * 0.02,
-            neckPitchX: 0.02,
-            neckYawY: s * 0.035,
-            neckRollZ: 0,
-            leftHipX: sp.actor.leftHipJoint.rotation.x,
-            rightHipX: sp.actor.rightHipJoint.rotation.x,
-            leftKneeX: sp.actor.leftKneeJoint.rotation.x,
-            rightKneeX: sp.actor.rightKneeJoint.rotation.x,
-            leftShoulderX: sp.actor.leftShoulderJoint.rotation.x,
-            leftElbowX: sp.actor.leftElbowJoint.rotation.x,
-            rightShoulderX: sp.actor.rightShoulderJoint.rotation.x,
-            rightElbowX: sp.actor.rightElbowJoint.rotation.x,
-          });
+        const inWaveZone = Math.abs(sp.x - -1.15) < 0.6;
+        if (!sp.hasPaused && inWaveZone) {
+          sp.hasPaused = true;
+          sp.pauseTimer = 3.0;
         }
 
-        if ((sp.dir === 1 && sp.x > 15.2) || (sp.dir === -1 && sp.x < -15.2)) {
-          this.scene.remove(sp.actor.group);
-          sp.actor.activityTexture.dispose();
-          this.secretPasserby = null;
+        if (sp.pauseTimer > 0) {
+          sp.pauseTimer -= dt;
+          // Face directly toward the player if standing outside in Go Outside mode, else face the cafe window!
+          const targetFaceAngle = this.outdoorOverlook.active
+            ? Math.atan2(
+                this.camera.position.x - sp.x,
+                this.camera.position.z - sp.currentZ
+              )
+            : 0;
+          sp.smoothedYaw = targetFaceAngle;
+          sp.actor.group.rotation.y = targetFaceAngle;
+          sp.actor.leftHipJoint.rotation.x = 0;
+          sp.actor.rightHipJoint.rotation.x = 0;
+          sp.actor.leftKneeJoint.rotation.x = 0;
+          sp.actor.rightKneeJoint.rotation.x = 0;
+          // Friendly overhead wave with right arm!
+          sp.actor.rightShoulderJoint.rotation.x = -2.45;
+          sp.actor.rightElbowJoint.rotation.x = -0.35 + Math.sin(this.elapsed * 9.5) * 0.42;
+          sp.actor.leftShoulderJoint.rotation.x = -0.15;
+          sp.actor.leftElbowJoint.rotation.x = -0.25;
+          sp.actor.neckJoint.rotation.y = Math.sin(this.elapsed * 2.5) * 0.12;
+          if (sp.actor.secretAssetRig) {
+            updateSecretNpcAssetPose(sp.actor.secretAssetRig, {
+              walkBlend: 0,
+              seatedBlend: 0,
+              walkPhase: sp.walkPhase,
+              elapsed: this.elapsed,
+              seed: sp.actor.seed,
+              pelvisYOffset: 0,
+              pelvisRollZ: 0,
+              torsoYawY: 0,
+              torsoRollZ: 0,
+              neckPitchX: 0,
+              neckYawY: sp.actor.neckJoint.rotation.y,
+              neckRollZ: 0,
+              leftHipX: 0,
+              rightHipX: 0,
+              leftKneeX: 0,
+              rightKneeX: 0,
+              leftShoulderX: sp.actor.leftShoulderJoint.rotation.x,
+              leftElbowX: sp.actor.leftElbowJoint.rotation.x,
+              rightShoulderX: sp.actor.rightShoulderJoint.rotation.x,
+              rightElbowX: sp.actor.rightElbowJoint.rotation.x,
+              isWaving: true,
+            });
+          }
+        } else {
+          const spNearBand = sp.laneZ > -12.0;
+          const spMinZ = spNearBand ? (isMiataOutsideNow ? -10.65 : -9.15) : -17.35;
+          const spMaxZ = spNearBand ? -7.48 : -15.82;
+          const spSteer = computeCrowdAndObstacleSteering({
+            selfId: 'secret-passerby',
+            x: sp.x,
+            z: sp.currentZ,
+            dir: sp.dir,
+            baseLaneZ: sp.laneZ,
+            minZ: spMinZ,
+            maxZ: spMaxZ,
+            obstacles: sceneryStaticObstacles,
+            neighbors: [],
+          });
+          sp.x += sp.dir * sp.speed * spSteer.speedScale * dt;
+          const spTargetZ = Math.max(spMinZ, Math.min(spMaxZ, sp.laneZ + spSteer.avoidZOffset));
+          const spCurZ = sp.currentZ;
+          const spNextZ = spCurZ + (spTargetZ - spCurZ) * Math.min(1, dt * 5.0);
+          sp.currentZ = spNextZ;
+
+          // Smooth 90-degree corner turn around x = ±27.5 behind buildings so Anton NEVER vanishes mid-sidewalk!
+          const spTurnSign: 1 | -1 =
+            activeSceneryNow === 'eiffel_tower'
+              ? 1
+              : getJunctionTurnOutZSign(activeSceneryNow, sp.laneZ);
+          const spCorner = evaluateCornerTurnPath(sp.x, spNextZ, sp.dir, 27.5, 2.4, spTurnSign);
+          sp.actor.group.position.set(spCorner.x, 0.08, spCorner.z);
+
+          const spDzRate = Math.abs(sp.x) <= 27.5 ? (spNextZ - spCurZ) / Math.max(dt, 1e-3) : 0;
+          const spTargetYaw =
+            Math.abs(sp.x) <= 27.5
+              ? Math.atan2(sp.dir * Math.max(0.4, sp.speed * spSteer.speedScale), spDzRate)
+              : spCorner.pedestrianYaw;
+          let spYawDiff = spTargetYaw - sp.smoothedYaw;
+          while (spYawDiff > Math.PI) spYawDiff -= Math.PI * 2;
+          while (spYawDiff < -Math.PI) spYawDiff += Math.PI * 2;
+          sp.smoothedYaw += spYawDiff * Math.min(1, dt * 7.5);
+          sp.actor.group.rotation.y = sp.smoothedYaw;
+
+          sp.walkPhase += sp.speed * dt * 5.0;
+          const s = Math.sin(sp.walkPhase);
+          const c = Math.cos(sp.walkPhase);
+          sp.actor.pelvisGroup.position.y = 0.58 + Math.abs(s) * 0.032;
+          sp.actor.leftHipJoint.rotation.x = s * 0.48;
+          sp.actor.rightHipJoint.rotation.x = -s * 0.48;
+          sp.actor.leftKneeJoint.rotation.x = Math.max(0, -c * 0.5);
+          sp.actor.rightKneeJoint.rotation.x = Math.max(0, c * 0.5);
+          sp.actor.leftShoulderJoint.rotation.x = -s * 0.38;
+          sp.actor.rightShoulderJoint.rotation.x = s * 0.38;
+          sp.actor.leftElbowJoint.rotation.x = -0.22;
+          sp.actor.rightElbowJoint.rotation.x = -0.22;
+          if (sp.actor.secretAssetRig) {
+            updateSecretNpcAssetPose(sp.actor.secretAssetRig, {
+              walkBlend: 1,
+              seatedBlend: 0,
+              walkPhase: sp.walkPhase,
+              elapsed: this.elapsed,
+              seed: sp.actor.seed,
+              pelvisYOffset: sp.actor.pelvisGroup.position.y - 0.58,
+              pelvisRollZ: s * 0.032,
+              torsoYawY: -s * 0.06,
+              torsoRollZ: -s * 0.02,
+              neckPitchX: 0.02,
+              neckYawY: s * 0.035,
+              neckRollZ: 0,
+              leftHipX: sp.actor.leftHipJoint.rotation.x,
+              rightHipX: sp.actor.rightHipJoint.rotation.x,
+              leftKneeX: sp.actor.leftKneeJoint.rotation.x,
+              rightKneeX: sp.actor.rightKneeJoint.rotation.x,
+              leftShoulderX: sp.actor.leftShoulderJoint.rotation.x,
+              leftElbowX: sp.actor.leftElbowJoint.rotation.x,
+              rightShoulderX: sp.actor.rightShoulderJoint.rotation.x,
+              rightElbowX: sp.actor.rightElbowJoint.rotation.x,
+            });
+          }
+
+          // Despawn ONLY after completing the full corner turn safely out of sight past ±PEDESTRIAN_CORNER_BOUND
+          if (
+            (sp.dir === 1 && sp.x > PEDESTRIAN_CORNER_BOUND) ||
+            (sp.dir === -1 && sp.x < -PEDESTRIAN_CORNER_BOUND)
+          ) {
+            this.scene.remove(sp.actor.group);
+            sp.actor.activityTexture.dispose();
+            this.secretPasserby = null;
+          }
         }
       }
     }

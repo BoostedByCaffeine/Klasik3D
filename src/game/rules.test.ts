@@ -3129,6 +3129,90 @@ test('Optimization Batch 2: Overlook NPC rig exposes customer-grade micro-detail
   assert.equal(farRig.detailNodes.every((n) => n.visible), true, 'Far NPC restores full detail on Medium/High/Max graphics');
 });
 
+test('Optimization Batch 3: Cookie Jar password strictly validates DAISY (trimmed, case-insensitive)', async () => {
+  const { COOKIE_JAR_PASSWORD, isValidCookieJarPassword } = await import('./rules');
+  assert.equal(COOKIE_JAR_PASSWORD, 'DAISY');
+  assert.equal(isValidCookieJarPassword('DAISY'), true);
+  assert.equal(isValidCookieJarPassword('daisy'), true);
+  assert.equal(isValidCookieJarPassword('  Daisy  '), true);
+  assert.equal(isValidCookieJarPassword(''), false);
+  assert.equal(isValidCookieJarPassword('DAIS'), false);
+  assert.equal(isValidCookieJarPassword('DAISY!'), false);
+  assert.equal(isValidCookieJarPassword('COOKIE'), false);
+});
+
+test('Optimization Batch 3: Strict Secret NPC 4-variant enforcement never leaks helmet onto non-riders or passerby', async () => {
+  const { enforceSecretNpcAppearance } = await import('./rules');
+
+  // Corrupt non-rider appearance carrying 'helmet' MUST be stripped back to default or hat
+  const sanitizedDefault = enforceSecretNpcAppearance(
+    { wearsCap: false, hoodUp: false, wearsCharcoalTee: false, modelVariant: 'helmet' },
+    { activeScenery: 'busy_street', isDeliveryRider: false }
+  );
+  assert.equal(sanitizedDefault.modelVariant, 'default');
+  assert.equal(sanitizedDefault.wearsCap, false);
+
+  const sanitizedHat = enforceSecretNpcAppearance(
+    { wearsCap: true, hoodUp: false, wearsCharcoalTee: false, modelVariant: 'helmet' },
+    { activeScenery: 'busy_street', isDeliveryRider: false }
+  );
+  assert.equal(sanitizedHat.modelVariant, 'hat');
+  assert.equal(sanitizedHat.wearsCap, true);
+
+  // Mt. Everest non-rider strictly resolves to 'hike' (secretnpchike.js)
+  const sanitizedHike = enforceSecretNpcAppearance(
+    { wearsCap: true, hoodUp: false, wearsCharcoalTee: false, modelVariant: 'helmet' },
+    { activeScenery: 'mt_everest', isDeliveryRider: false }
+  );
+  assert.equal(sanitizedHike.modelVariant, 'hike');
+
+  // Delivery rider strictly resolves to 'helmet' (secretnpchelmet.js), even on Mt. Everest
+  const sanitizedRider = enforceSecretNpcAppearance(
+    { wearsCap: true, hoodUp: false, wearsCharcoalTee: false, modelVariant: 'default' },
+    { activeScenery: 'mt_everest', isDeliveryRider: true }
+  );
+  assert.equal(sanitizedRider.modelVariant, 'helmet');
+  assert.equal(sanitizedRider.wearsCap, false);
+});
+
+test('Optimization Batch 3: Order acceptance is disabled until customer reaches the indoor counter', async () => {
+  const { isCustomerAtCounter, markCustomerAtCounter } = await import('./rules');
+  const base = createInitialGameState();
+  const outsideGuest = spawnCustomerOrder(1, 42, undefined, () => 0.4, 'busy_street');
+  assert.equal(outsideGuest.timerStarted, false, 'Newly spawned outdoor customer starts with timerStarted = false');
+  assert.equal(isCustomerAtCounter(outsideGuest), false);
+
+  const stateWithWalkingGuest = {
+    ...base,
+    customers: [outsideGuest],
+    pinnedOrderId: null,
+  };
+
+  // Attempting to accept while customer is still outside / walking in MUST be ignored
+  const premature = acceptCustomerOrder(stateWithWalkingGuest, outsideGuest.id, 10_000);
+  assert.equal(premature.customers[0].orderAccepted, false);
+  assert.equal(premature.customers[0].timerStarted, false);
+
+  // Once customer physically reaches the indoor counter queue, markCustomerAtCounter unlocks acceptance
+  const arrived = markCustomerAtCounter(premature, outsideGuest.id);
+  assert.equal(arrived.customers[0].timerStarted, true);
+  assert.equal(isCustomerAtCounter(arrived.customers[0]), true);
+  assert.equal(arrived.pinnedOrderId, outsideGuest.id);
+
+  const accepted = acceptCustomerOrder(arrived, outsideGuest.id, 12_000);
+  assert.equal(accepted.customers[0].orderAccepted, true);
+});
+
+test('Optimization Batch 3: Matcha uses dedicated 3-stage ceremonial duration distinct from standard syrup', async () => {
+  const { getStepDurationMs } = await import('./rules');
+  const state = createInitialGameState();
+  const matchaMs = getStepDurationMs(state, 'add_syrup', 'matcha');
+  const vanillaMs = getStepDurationMs(state, 'add_syrup', 'vanilla');
+  assert.equal(matchaMs, 2450);
+  assert.equal(vanillaMs, 1100);
+  assert.ok(matchaMs > vanillaMs, 'Matcha scoop-whisk-pour ceremony should have its own longer duration');
+});
+
 
 
 

@@ -196,7 +196,10 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
     return () => window.removeEventListener('keydown', onKey);
   }, [isApkVersion]);
 
-  const orderingCustomers = gameState.customers.filter((c) => c.state === 'ordering');
+  // Only display and allow accepting orders once the customer has physically walked inside and reached the counter!
+  const orderingCustomers = gameState.customers.filter(
+    (c) => c.state === 'ordering' && Boolean(c.timerStarted)
+  );
   const pinnedOrder =
     orderingCustomers.find((c) => c.id === gameState.pinnedOrderId) ||
     orderingCustomers[0] ||

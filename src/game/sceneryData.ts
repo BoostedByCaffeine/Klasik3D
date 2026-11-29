@@ -603,6 +603,35 @@ export function resolveSecretNpcModelVariant(params: {
 }
 
 /**
+ * Strictly sanitizes any Secret NPC appearance against role and active scenery so:
+ * - Delivery riders ALWAYS use `'helmet'` (`secretnpchelmet.js`)
+ * - Non-riders in Mt. Everest ALWAYS use `'hike'` (`secretnpchike.js`)
+ * - Non-riders outside Mt. Everest ALWAYS use `'hat'` (`secretnpchat.js`) or `'default'` (`secretnpc.js`)
+ *   and can NEVER inherit `'helmet'` or `'hike'`.
+ */
+export function enforceSecretNpcAppearance(
+  appearance: SecretNpcAppearance,
+  params: {
+    activeScenery?: SceneryId;
+    isDeliveryRider?: boolean;
+  }
+): SecretNpcAppearance {
+  const isRider = Boolean(params.isDeliveryRider);
+  const wearsCap = isRider ? false : Boolean(appearance.wearsCap);
+  const modelVariant = resolveSecretNpcModelVariant({
+    activeScenery: params.activeScenery,
+    isDeliveryRider: isRider,
+    wearsCap,
+  });
+  return {
+    ...appearance,
+    wearsCap: modelVariant === 'hat',
+    hoodUp: false,
+    modelVariant,
+  };
+}
+
+/**
  * Resolves the Secret NPC's outfit, headwear, and exact 3D model variant:
  * - Randomly alternates (~50/50) between default (`secretnpc.js`) and Polo RL cap (`secretnpchat.js`)
  *   in regular sceneries.
@@ -617,21 +646,20 @@ export function resolveSecretNpcAppearance(
   isDeliveryRider = false
 ): SecretNpcAppearance {
   const isWinterOrSnow = climateState === 'winter';
-  const wearsCap = rng() < 0.5;
+  const wearsCap = !isDeliveryRider && rng() < 0.5;
   const isClearNonWinter = !isWinterOrSnow && !isRaining;
   const wearsCharcoalTee = isClearNonWinter && rng() < 0.25;
-  const hoodUp = false;
-  const modelVariant = resolveSecretNpcModelVariant({
-    activeScenery,
-    isDeliveryRider,
-    wearsCap,
-  });
-  return {
-    wearsCap,
-    hoodUp,
-    wearsCharcoalTee,
-    modelVariant,
-  };
+  return enforceSecretNpcAppearance(
+    {
+      wearsCap,
+      hoodUp: false,
+      wearsCharcoalTee,
+    },
+    {
+      activeScenery,
+      isDeliveryRider,
+    }
+  );
 }
 
 export function canSpawnSecretNpc(params: {
