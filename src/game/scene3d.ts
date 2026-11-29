@@ -120,6 +120,8 @@ import {
   type InteriorDecorTheme3DRig,
   buildInteriorDecorThemes3D,
 } from './interiorDecorThemes3d';
+import { MarketProps3DRig } from './marketStalls3d';
+import type { InventoryCategoryId } from './marketInventory';
 
 // Pre-allocated scratch math objects (Zero GC in render loop)
 const _targetPos = new THREE.Vector3();
@@ -183,6 +185,10 @@ export interface SceneInteractionCallbacks {
   onCatCombStroke?: (speed: number) => void;
   onCatTreatCrunch?: () => void;
   onEnterGoOutside?: () => void;
+  onOpenSupplierApp?: () => void;
+  onUnpackSupplyCrate?: () => void;
+  onTapMarketStallCategory?: (category: InventoryCategoryId) => void;
+  onSelectOutdoorVantage?: (vantage: OutdoorVantageKey) => void;
 }
 
 interface StationCameraPreset {
@@ -1008,6 +1014,22 @@ export class KlasikCafeScene3D {
   private syrupDroplets: THREE.Mesh[] = [];
   private syrupRibbonMesh!: THREE.Mesh;
   private matchaBowlGroup!: THREE.Group;
+  private marketRig!: MarketProps3DRig;
+  private marketVisualState: {
+    enabled: boolean;
+    stockRatios: Record<InventoryCategoryId, number>;
+    stockFullFlags: Record<InventoryCategoryId, boolean>;
+    hasPendingDelivery: boolean;
+    deliveryProgress: number;
+    hasCrateAtDoor: boolean;
+  } = {
+    enabled: false,
+    stockRatios: { beans: 1, milk: 1, syrup: 1, cups: 1, pastries: 1 },
+    stockFullFlags: { beans: true, milk: true, syrup: true, cups: true, pastries: true },
+    hasPendingDelivery: false,
+    deliveryProgress: 0,
+    hasCrateAtDoor: false,
+  };
   private matchaBowlSpoutTip!: THREE.Object3D;
   private matchaPowderMoundMesh!: THREE.Mesh;
   private matchaFoamDiskMesh!: THREE.Mesh;
@@ -1166,6 +1188,8 @@ export class KlasikCafeScene3D {
     this.buildOutdoorPedestrianPool();
     this.buildOutdoorTrafficPool();
     this.buildOutdoorAtmosphereLife();
+    this.marketRig = new MarketProps3DRig();
+    this.scene.add(this.marketRig.rootGroup);
     this.scene.add(this.customersRoot);
 
     // Sync initial state & graphics quality
@@ -1192,6 +1216,17 @@ export class KlasikCafeScene3D {
 
     this.bindEvents();
     this.startLoop();
+  }
+
+  public setBetaMarketVisualState(next: {
+    enabled: boolean;
+    stockRatios: Record<InventoryCategoryId, number>;
+    stockFullFlags: Record<InventoryCategoryId, boolean>;
+    hasPendingDelivery: boolean;
+    deliveryProgress: number;
+    hasCrateAtDoor: boolean;
+  }): void {
+    this.marketVisualState = next;
   }
 
   public setCodexFocusMode(active: boolean) {
@@ -12447,6 +12482,9 @@ export class KlasikCafeScene3D {
 
   public setOutdoorVantage(vantage: OutdoorVantageKey) {
     this.outdoorOverlook.setVantage(vantage, false);
+    if (vantage === 'market' && this.renderer && this.scene && this.camera) {
+      this.renderer.render(this.scene, this.camera);
+    }
   }
 
   public isOutdoorOverlookActive(): boolean {
@@ -13574,6 +13612,28 @@ export class KlasikCafeScene3D {
         return;
       }
 
+      // Check Beta Market 3D counter props (Supplier Tablet & Door Supply Crate) on hover
+      if (this.marketVisualState.enabled && this.marketRig) {
+        const marketTargets = [
+          ...this.marketRig.getSupplyCrateClickTargets(),
+          ...this.marketRig.getSupplierTabletClickTargets(),
+        ];
+        if (marketTargets.length > 0) {
+          const marketHoverHits = this.raycaster.intersectObjects(marketTargets, true);
+          if (marketHoverHits.length > 0) {
+            const action = marketHoverHits[0].object.userData?.marketAction;
+            this.hoveredToolKey = null;
+            dom.style.cursor = 'pointer';
+            this.callbacks.onHoverToolChange(
+              action === 'unpack_supply_crate'
+                ? 'Tap Supply Crate to Unpack'
+                : 'Tap Supplier Tablet (Beta Market)'
+            );
+            return;
+          }
+        }
+      }
+
       this.hoveredToolKey = null;
       dom.style.cursor = 'default';
       this.callbacks.onHoverToolChange(null);
@@ -13586,7 +13646,33 @@ export class KlasikCafeScene3D {
       this.isPointerDragging = false;
       this.catBrushActive = false;
 
-      if (this.outdoorOverlook.active) return;
+      // Confirm pointer travel < 12px so camera drags never trigger accidental clicks/pets
+      const travelDist = Math.hypot(e.clientX - this.pointerDownX, e.clientY - this.pointerDownY);
+
+      if (this.outdoorOverlook.active) {
+        // Outdoor Walk-Up Market Stall 3D prop raycasting in Beta Mode!
+        if (travelDist < 12 && this.marketVisualState.enabled && this.marketRig) {
+          updateNdc(e.clientX, e.clientY);
+          this.raycaster.setFromCamera(this.pointerNdc, this.camera);
+          const stallTargets = this.marketRig.getStallPropClickTargets();
+          if (stallTargets.length > 0) {
+            const stallHits = this.raycaster.intersectObjects(stallTargets, true);
+            if (stallHits.length > 0) {
+              const cat = stallHits[0].object.userData?.marketCategory as
+                | InventoryCategoryId
+                | undefined;
+              if (this.outdoorOverlook.vantageKey !== 'market') {
+                this.outdoorOverlook.setVantage('market');
+                this.callbacks.onSelectOutdoorVantage?.('market');
+              } else if (cat) {
+                this.marketRig.pulseStallCategory(cat);
+                this.callbacks.onTapMarketStallCategory?.(cat);
+              }
+            }
+          }
+        }
+        return;
+      }
 
       if (e.pointerType !== 'mouse') {
         this.hoveredToolKey = null;
@@ -13594,8 +13680,6 @@ export class KlasikCafeScene3D {
       }
 
       if (this.gameState.phase !== 'playing') return;
-      // Confirm pointer travel < 12px so camera drags never trigger accidental clicks/pets
-      const travelDist = Math.hypot(e.clientX - this.pointerDownX, e.clientY - this.pointerDownY);
       if (travelDist >= 12) return;
 
       // Phase 5: Direct tap actions in Cat Station close-up
@@ -13611,6 +13695,27 @@ export class KlasikCafeScene3D {
 
       updateNdc(e.clientX, e.clientY);
       this.raycaster.setFromCamera(this.pointerNdc, this.camera);
+
+      // Beta Market 3D click targets: Entrance Supply Crate & Counter Supplier Tablet
+      if (this.marketVisualState.enabled && this.marketRig) {
+        const crateHits = this.raycaster.intersectObjects(
+          this.marketRig.getSupplyCrateClickTargets(),
+          true
+        );
+        if (crateHits.length > 0) {
+          this.callbacks.onUnpackSupplyCrate?.();
+          return;
+        }
+        const tabletHits = this.raycaster.intersectObjects(
+          this.marketRig.getSupplierTabletClickTargets(),
+          true
+        );
+        if (tabletHits.length > 0) {
+          this.callbacks.onOpenSupplierApp?.();
+          return;
+        }
+      }
+
       const rawClickHits = this.raycaster.intersectObjects(this.interactables, true);
       const hits = this.isServeCupClickable
         ? rawClickHits
@@ -15104,6 +15209,32 @@ export class KlasikCafeScene3D {
       if (this.cafeWarmLight) this.cafeWarmLight.color.setHex(lightProfile.warmLightHex);
       if (this.pastryPoolLight) this.pastryPoolLight.color.setHex(lightProfile.pastryLightHex);
       if (this.seatingPoolLight) this.seatingPoolLight.color.setHex(lightProfile.seatingLightHex);
+    }
+
+    // Market & Inventory Beta: Sync 3D outdoor stall, Supplier Tablet, Supply Crate, courier & diegetic hopper level
+    if (this.marketRig) {
+      this.marketRig.sync(
+        {
+          enabled: this.marketVisualState.enabled,
+          sceneryId: this.gameState.activeScenery || 'busy_street',
+          stockRatios: this.marketVisualState.stockRatios,
+          stockFullFlags: this.marketVisualState.stockFullFlags,
+          hasPendingDelivery: this.marketVisualState.hasPendingDelivery,
+          deliveryProgress: this.marketVisualState.deliveryProgress,
+          hasCrateAtDoor: this.marketVisualState.hasCrateAtDoor,
+          elapsed: this.elapsed,
+        },
+        dt
+      );
+    }
+    if (this.hopperBeansGroup) {
+      const beanRatio = this.marketVisualState.enabled
+        ? Math.max(0.05, this.marketVisualState.stockRatios.beans)
+        : 1.0;
+      const targetScaleY = 0.25 + beanRatio * 0.75;
+      this.hopperBeansGroup.visible = !this.marketVisualState.enabled || this.marketVisualState.stockRatios.beans > 0;
+      this.hopperBeansGroup.scale.y += (targetScaleY - this.hopperBeansGroup.scale.y) * Math.min(1, dt * 6);
+      this.hopperBeansGroup.position.y = 0.46 + beanRatio * 0.028;
     }
 
     // [x, beaconTopY, z] for every guided counter asset

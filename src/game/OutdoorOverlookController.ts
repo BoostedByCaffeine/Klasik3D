@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import type { SceneryId } from './sceneryData';
 
-export type OutdoorVantageKey = 'porch' | 'overlook' | 'lookback';
+export type OutdoorVantageKey = 'porch' | 'overlook' | 'lookback' | 'market';
 
 export interface OutdoorVantageSpec {
   key: OutdoorVantageKey;
@@ -17,6 +17,7 @@ export interface OutdoorVantageSpec {
  * - Near sidewalk: z = -7.2..-9.2; Road: z = -9.3..-15.8; Far promenade: z = -15.8..-17.5
  * - Outdoor scenery spans z = -17.5..-140 (down -Z, which is baseYaw = 0 in Three.js!)
  * - Look Back stands across the front walkway facing +Z (baseYaw ≈ Math.PI) toward the cafe facade & Miata!
+ * - Market Stall frames the east sidewalk vendor stall at (7.65, 0.08, -7.85) cleanly above the cart bar.
  */
 export const OUTDOOR_VANTAGES: Record<OutdoorVantageKey, OutdoorVantageSpec> = {
   porch: {
@@ -40,12 +41,20 @@ export const OUTDOOR_VANTAGES: Record<OutdoorVantageKey, OutdoorVantageSpec> = {
     baseYaw: Math.PI + 0.16,
     basePitch: -0.04,
   },
+  market: {
+    key: 'market',
+    label: 'Market Stall',
+    pos: [7.55, 1.66, -7.95],
+    baseYaw: -Math.PI * 0.5,
+    basePitch: -0.09,
+  },
 };
 
 export const OUTDOOR_VANTAGE_LIST: readonly OutdoorVantageSpec[] = [
   OUTDOOR_VANTAGES.porch,
   OUTDOOR_VANTAGES.overlook,
   OUTDOOR_VANTAGES.lookback,
+  OUTDOOR_VANTAGES.market,
 ];
 
 /**
@@ -136,12 +145,15 @@ export class OutdoorOverlookController {
   }
 
   public setVantage(key: OutdoorVantageKey, immediate = false): void {
+    const prevKey = this.vantageKey;
     const v = resolveOutdoorVantageForScenery(key, this.activeScenery);
     this.vantageKey = v.key;
     this.targetPos.set(v.pos[0], v.pos[1], v.pos[2]);
     this.targetYawOffset = 0;
     this.targetPitchOffset = 0;
-    if (immediate) {
+    // Cut cleanly when stepping to/from the east Market Stall so the camera never clips through the boulevard tree
+    const shouldSnap = immediate || v.key === 'market' || prevKey === 'market';
+    if (shouldSnap) {
       this.camera.position.copy(this.targetPos);
       this.yawOffset = 0;
       this.pitchOffset = 0;

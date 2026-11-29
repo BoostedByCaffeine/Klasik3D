@@ -73,6 +73,14 @@ import { SpotifyVinylState } from '../game/spotifyManager';
 import { MusicPlayerSnapshot } from '../game/audio/MusicPlayerController';
 import { AppRuntimeVersion } from '../pwa/pwaManager';
 import { formatAppVersionBadge } from '../game/appVersion';
+import {
+  BetaInventoryState,
+  INVENTORY_CATEGORIES,
+  InventoryCategoryId,
+  canClaimEmergencyCarePack,
+  getCategoryStockRatio,
+  getLowStockCategories,
+} from '../game/marketInventory';
 import { DailyGoalProgressBar } from './DailyGoalProgressBar';
 import { buildStepPipeline, isStepChipCompleted } from './RecipeMenuModal';
 
@@ -121,8 +129,16 @@ interface HudOverlayProps {
   onToggleRealismMode: () => void;
   onRequestFullscreenLandscape: () => void;
   onReplayTutorial: () => void;
+  betaInventory?: BetaInventoryState;
+  hasUnreadWhatsNew?: boolean;
+  emptyStockCategory?: InventoryCategoryId | null;
+  onDismissEmptyStock?: () => void;
+  onToggleBetaMarket?: () => void;
+  onOpenSupplierApp?: (highlightCategory?: InventoryCategoryId | null) => void;
+  onUnpackSupplyCrate?: () => void;
+  onClaimEmergencyCarePack?: () => void;
   onOpenModal: (
-    modal: 'recipes' | 'upgrades' | 'customize' | 'spotify' | 'pwa' | 'export' | 'devnote'
+    modal: 'recipes' | 'upgrades' | 'customize' | 'spotify' | 'pwa' | 'export' | 'devnote' | 'whatsnew'
   ) => void;
 }
 
@@ -173,11 +189,34 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
   onToggleRealismMode,
   onRequestFullscreenLandscape,
   onReplayTutorial,
+  betaInventory,
+  hasUnreadWhatsNew = false,
+  emptyStockCategory = null,
+  onDismissEmptyStock,
+  onToggleBetaMarket,
+  onOpenSupplierApp,
+  onUnpackSupplyCrate,
+  onClaimEmergencyCarePack,
   onOpenModal,
 }) => {
   const [hudHidden, setHudHidden] = useState(false);
   const [ticketsCollapsed, setTicketsCollapsed] = useState(false);
   const [topMenuOpen, setTopMenuOpen] = useState(false);
+  const [confirmBetaToggle, setConfirmBetaToggle] = useState(false);
+
+  const betaEnabled = Boolean(betaInventory?.enabled);
+  const lowStockCats = betaInventory ? getLowStockCategories(betaInventory) : [];
+  const pendingDelivery = betaInventory?.pendingDelivery ?? null;
+  const crateWaiting = Boolean(betaInventory?.awaitingCrateUnpack);
+  const canClaimCarePack =
+    betaInventory && betaEnabled
+      ? canClaimEmergencyCarePack(
+          betaInventory,
+          gameState.cash,
+          gameState.activeScenery,
+          gameState.equippedCatId
+        )
+      : false;
 
   const isApkVersion = appVersion === 'apk';
   const isRealismMode = Boolean(gameState.realismMode);
@@ -448,6 +487,33 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
             </span>
           )}
 
+          {betaEnabled && (
+            <button
+              type="button"
+              data-testid="btn-hud-supplier-app"
+              onClick={() => onOpenSupplierApp?.(lowStockCats[0] ?? null)}
+              className={`px-2 py-0.5 rounded-md border text-[10px] font-mono font-bold whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
+                crateWaiting
+                  ? 'bg-emerald-500/25 border-emerald-400/55 text-emerald-200'
+                  : lowStockCats.length > 0
+                  ? 'bg-amber-500/20 border-amber-400/55 text-amber-200'
+                  : 'bg-white/[0.08] hover:bg-white/[0.16] border-white/20 text-zinc-100'
+              }`}
+              title="Open Online Supplier App (Market & Inventory Beta)"
+            >
+              <ShoppingBag className="w-3 h-3 shrink-0" strokeWidth={2.2} />
+              <span>
+                {crateWaiting
+                  ? 'Crate Ready'
+                  : pendingDelivery
+                  ? `Courier ${Math.ceil(pendingDelivery.etaSec)}s`
+                  : lowStockCats.length > 0
+                  ? `Low: ${INVENTORY_CATEGORIES[lowStockCats[0]].shortLabel}`
+                  : 'Supply · BETA'}
+              </span>
+            </button>
+          )}
+
           {!ticketsCollapsed ? (
             <div className="flex items-center gap-1 min-w-0 flex-1 overflow-x-auto no-scrollbar py-0.5">
               {orderingCustomers.map((cust) => {
@@ -649,8 +715,8 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
                 <Menu className="w-3.5 h-3.5 shrink-0" strokeWidth={2.2} />
               )}
               <span>Menu</span>
-              {unclaimedLoginCount > 0 && !topMenuOpen && (
-                <span className="w-2 h-2 rounded-full bg-white animate-ping absolute -top-0.5 -right-0.5" />
+              {(unclaimedLoginCount > 0 || hasUnreadWhatsNew) && !topMenuOpen && (
+                <span className="text-[9px] font-mono font-bold text-amber-300">·</span>
               )}
             </button>
           </div>
@@ -873,9 +939,32 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
 
             <button
               type="button"
+              data-testid="btn-menu-whats-new"
+              onClick={() => {
+                setTopMenuOpen(false);
+                setConfirmBetaToggle(false);
+                onOpenModal('whatsnew');
+              }}
+              className="glass-btn-inner px-2.5 py-2 rounded-lg text-white font-semibold text-xs text-left cursor-pointer flex items-center gap-2"
+            >
+              <Bell className="w-4 h-4 text-amber-300 shrink-0" strokeWidth={2.2} />
+              <div className="min-w-0">
+                <div className="truncate flex items-center gap-1">
+                  <span>What&apos;s New</span>
+                  {hasUnreadWhatsNew && (
+                    <span className="text-[9px] font-mono font-bold text-amber-300">NEW</span>
+                  )}
+                </div>
+                <div className="text-[10px] text-[#A1A1AA] truncate">Latest Updates</div>
+              </div>
+            </button>
+
+            <button
+              type="button"
               data-testid="btn-menu-dev-note"
               onClick={() => {
                 setTopMenuOpen(false);
+                setConfirmBetaToggle(false);
                 onOpenModal('devnote');
               }}
               className="glass-btn-inner px-2.5 py-2 rounded-lg text-white font-semibold text-xs text-left cursor-pointer flex items-center gap-2"
@@ -892,6 +981,7 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
               data-testid="btn-menu-replay-tutorial"
               onClick={() => {
                 setTopMenuOpen(false);
+                setConfirmBetaToggle(false);
                 onReplayTutorial();
               }}
               className="glass-btn-inner px-2.5 py-2 rounded-lg text-white font-semibold text-xs text-left cursor-pointer flex items-center gap-2"
@@ -903,16 +993,71 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
               </div>
             </button>
 
+            {/* Market & Inventory Mode [BETA] Toggle with safe mid-shift inline confirmation */}
+            {onToggleBetaMarket && (
+              <div className="col-span-2 sm:col-span-3 rounded-lg border border-amber-400/25 bg-amber-500/[0.06] p-2 space-y-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="text-xs font-bold text-white flex items-center gap-1.5">
+                      <ShoppingBag className="w-3.5 h-3.5 text-amber-300 shrink-0" strokeWidth={2.2} />
+                      <span>Market &amp; Inventory Mode</span>
+                      <span className="text-[9px] font-mono font-bold text-amber-300">BETA</span>
+                    </div>
+                    <div className="text-[10px] text-zinc-300">
+                      {betaEnabled
+                        ? 'Stock depletion, outdoor stalls & Supplier App active'
+                        : 'Classic Mode: infinite stock (classic save stays untouched)'}
+                    </div>
+                  </div>
+                  {!confirmBetaToggle ? (
+                    <button
+                      type="button"
+                      data-testid="btn-menu-beta-market-toggle"
+                      onClick={() => setConfirmBetaToggle(true)}
+                      className={`px-2.5 py-1 rounded-md text-[11px] font-mono font-bold whitespace-nowrap shrink-0 cursor-pointer ${
+                        betaEnabled
+                          ? 'bg-amber-400 text-zinc-950'
+                          : 'bg-white/12 hover:bg-white/20 text-white'
+                      }`}
+                    >
+                      {betaEnabled ? 'ON' : 'OFF'}
+                    </button>
+                  ) : (
+                    <div className="flex items-center gap-1 shrink-0">
+                      <button
+                        type="button"
+                        data-testid="btn-confirm-beta-toggle"
+                        onClick={() => {
+                          onToggleBetaMarket();
+                          setConfirmBetaToggle(false);
+                          setTopMenuOpen(false);
+                        }}
+                        className="px-2 py-1 rounded-md bg-amber-400 hover:bg-amber-300 text-zinc-950 text-[10px] font-bold whitespace-nowrap cursor-pointer"
+                      >
+                        {betaEnabled ? 'Switch Classic' : 'Enable Beta'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmBetaToggle(false)}
+                        className="px-2 py-1 rounded-md bg-white/10 text-zinc-200 text-[10px] font-semibold cursor-pointer"
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
+
             <button
               type="button"
               data-testid="btn-menu-pause"
               onClick={() => {
                 setTopMenuOpen(false);
+                setConfirmBetaToggle(false);
                 onTogglePause();
               }}
-              className={`glass-btn-inner px-2.5 py-2 rounded-lg text-white font-semibold text-xs text-left cursor-pointer flex items-center justify-center gap-2 ${
-                isApkVersion ? 'col-span-2 sm:col-span-1' : 'col-span-2 sm:col-span-3'
-              }`}
+              className="col-span-2 sm:col-span-3 glass-btn-inner px-2.5 py-2 rounded-lg text-white font-semibold text-xs text-left cursor-pointer flex items-center justify-center gap-2"
             >
               <SlidersHorizontal className="w-4 h-4 text-[#E4E4E7] shrink-0" strokeWidth={2.2} />
               <span>
@@ -926,6 +1071,89 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
               <span>Klasik 3D · BoostedByCaffeine Studios</span>
               <span data-testid="hud-menu-version-badge">{formatAppVersionBadge()}</span>
             </div>
+          </div>
+        )}
+
+        {/* Beta Market Contextual Strip: Crate Ready / Empty Stock Prompt / Calm Low-Stock Alert (<20%) */}
+        {betaEnabled && (crateWaiting || emptyStockCategory || lowStockCats.length > 0) && (
+          <div className="pointer-events-none flex flex-wrap items-center justify-end gap-1.5 px-2.5 mt-1">
+            {crateWaiting && onUnpackSupplyCrate && (
+              <button
+                type="button"
+                data-testid="btn-hud-unpack-crate"
+                onClick={onUnpackSupplyCrate}
+                className="pointer-events-auto px-2.5 py-1 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-zinc-950 text-[11px] font-bold flex items-center gap-1.5 shadow-lg cursor-pointer whitespace-nowrap"
+              >
+                <ShoppingBag className="w-3.5 h-3.5 shrink-0" strokeWidth={2.3} />
+                <span>Supply Crate at Door · Unpack</span>
+              </button>
+            )}
+
+            {emptyStockCategory && (
+              <div
+                data-testid="hud-empty-stock-prompt"
+                className="pointer-events-auto px-2.5 py-1 rounded-lg bg-[#141418]/95 border border-rose-400/50 text-xs text-white flex flex-wrap items-center gap-2 shadow-lg"
+              >
+                <AlertTriangle className="w-3.5 h-3.5 text-rose-400 shrink-0" strokeWidth={2.3} />
+                <span className="font-semibold text-rose-200">
+                  Out of {INVENTORY_CATEGORIES[emptyStockCategory].label}
+                </span>
+                <button
+                  type="button"
+                  data-testid="btn-empty-open-supplier"
+                  onClick={() => {
+                    onDismissEmptyStock?.();
+                    onOpenSupplierApp?.(emptyStockCategory);
+                  }}
+                  className="px-2 py-0.5 rounded bg-amber-400 hover:bg-amber-300 text-zinc-950 text-[11px] font-bold cursor-pointer whitespace-nowrap"
+                >
+                  Open Supplier App
+                </button>
+                {canClaimCarePack && onClaimEmergencyCarePack && (
+                  <button
+                    type="button"
+                    data-testid="btn-empty-care-pack"
+                    onClick={() => {
+                      onClaimEmergencyCarePack();
+                      onDismissEmptyStock?.();
+                    }}
+                    className="px-2 py-0.5 rounded bg-rose-400 hover:bg-rose-300 text-zinc-950 text-[11px] font-bold cursor-pointer whitespace-nowrap"
+                  >
+                    Free Care Pack
+                  </button>
+                )}
+                <button
+                  type="button"
+                  aria-label="Dismiss stock warning"
+                  onClick={() => onDismissEmptyStock?.()}
+                  className="text-zinc-400 hover:text-white cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            )}
+
+            {!emptyStockCategory && lowStockCats.length > 0 && betaInventory && (
+              <button
+                type="button"
+                data-testid="hud-low-stock-strip"
+                onClick={() => onOpenSupplierApp?.(lowStockCats[0])}
+                className="pointer-events-auto px-2.5 py-1 rounded-lg bg-[#141418]/92 border border-amber-400/45 text-[11px] text-amber-200 flex items-center gap-1.5 shadow cursor-pointer whitespace-nowrap"
+              >
+                <AlertTriangle className="w-3 h-3 text-amber-300 shrink-0" strokeWidth={2.3} />
+                <span className="font-mono tabular-nums">
+                  Low Stock:{' '}
+                  {lowStockCats
+                    .map(
+                      (c) =>
+                        `${INVENTORY_CATEGORIES[c].shortLabel} ${Math.round(
+                          getCategoryStockRatio(betaInventory, c) * 100
+                        )}%`
+                    )
+                    .join(' · ')}
+                </span>
+              </button>
+            )}
           </div>
         )}
 

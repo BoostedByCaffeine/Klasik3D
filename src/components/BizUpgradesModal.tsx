@@ -44,6 +44,16 @@ import {
   isAlwaysWinterScenery,
   isSnowAllowedForScenery,
 } from '../game/rules';
+import {
+  BetaInventoryState,
+  INVENTORY_CATEGORIES,
+  STORAGE_UPGRADES,
+  StorageUpgradeId,
+  getCatMarketPerk,
+  getMarketTheme,
+  getMaxCapacity,
+  getNextStorageUpgradeCost,
+} from '../game/marketInventory';
 import { StudioPreviewThumb } from './StudioPreviewThumb';
 
 export type UpgradesHubTab =
@@ -75,6 +85,8 @@ interface BizUpgradesModalProps {
   getSceneryThumbnail?: (sceneryId: SceneryId) => string;
   getPatronOutfitThumbnail?: (outfitId: PatronOutfitId, climate?: ClimateState) => string;
   getCatThumbnail?: (catId: CafeCatId) => string;
+  betaInventory?: BetaInventoryState;
+  onPurchaseStorageUpgrade?: (upgradeId: StorageUpgradeId) => void;
   onClaimLoginReward: (day: number) => void;
   onClose: () => void;
 }
@@ -97,6 +109,8 @@ export const BizUpgradesModal: React.FC<BizUpgradesModalProps> = ({
   getSceneryThumbnail,
   getPatronOutfitThumbnail,
   getCatThumbnail,
+  betaInventory,
+  onPurchaseStorageUpgrade,
   onClaimLoginReward,
   onClose,
 }) => {
@@ -292,6 +306,87 @@ export const BizUpgradesModal: React.FC<BizUpgradesModalProps> = ({
                 </div>
               );
             })}
+
+            {/* Market & Inventory Beta: Storage Upgrades (Phase 3 Progression) */}
+            {betaInventory && onPurchaseStorageUpgrade && (
+              <div className="col-span-1 sm:col-span-2 pt-2 mt-1 border-t border-white/12 space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="text-xs font-bold text-amber-300">
+                    Market Storage Upgrades · Beta
+                  </div>
+                  <div className="text-[10px] text-[#A1A1AA]">
+                    {betaInventory.enabled
+                      ? 'Active · Expands max ingredient capacity'
+                      : 'Enable Market Beta in Menu to use storage capacity'}
+                  </div>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  {STORAGE_UPGRADES.map((su) => {
+                    const tier = betaInventory.storageUpgrades[su.id] || 0;
+                    const nextCost = getNextStorageUpgradeCost(betaInventory, su.id);
+                    const maxed = nextCost === null;
+                    const canBuy = !maxed && cash >= nextCost;
+                    const capSummary = su.categories
+                      .map(
+                        (cat) =>
+                          `${INVENTORY_CATEGORIES[cat].shortLabel} ${getMaxCapacity(
+                            cat,
+                            betaInventory.storageUpgrades
+                          )}`
+                      )
+                      .join(' · ');
+
+                    return (
+                      <div
+                        key={su.id}
+                        data-testid={`storage-upgrade-card-${su.id}`}
+                        className="flex flex-col justify-between gap-2 p-3 rounded-xl bg-[#18181B]/85 border border-amber-400/20"
+                      >
+                        <div className="space-y-1">
+                          <div className="flex items-center justify-between gap-1">
+                            <span className="text-xs font-bold text-white leading-tight">
+                              {su.name}
+                            </span>
+                            <span className="text-[10px] font-mono tabular-nums text-amber-300 shrink-0">
+                              Tier {tier}/{su.maxTier}
+                            </span>
+                          </div>
+                          <p className="text-[11px] text-[#A1A1AA] leading-snug">
+                            {su.description}
+                          </p>
+                          <div className="text-[10px] font-mono tabular-nums text-zinc-300">
+                            Max: {capSummary}
+                          </div>
+                        </div>
+
+                        <button
+                          type="button"
+                          data-testid={`btn-buy-storage-${su.id}`}
+                          disabled={maxed || !canBuy}
+                          onClick={() => onPurchaseStorageUpgrade(su.id)}
+                          className={`w-full py-1.5 px-3 rounded-lg text-xs font-bold font-mono tabular-nums whitespace-nowrap transition-all flex items-center justify-center gap-1 ${
+                            maxed
+                              ? 'bg-emerald-950/60 border border-emerald-400/40 text-emerald-300 cursor-default'
+                              : canBuy
+                              ? 'bg-amber-500 hover:bg-amber-400 text-zinc-950 cursor-pointer'
+                              : 'bg-[#09090B]/60 border border-white/10 text-[#71717A] cursor-not-allowed'
+                          }`}
+                        >
+                          {maxed ? (
+                            <>
+                              <Check className="w-3.5 h-3.5 shrink-0" strokeWidth={2.2} />
+                              <span>Max Storage</span>
+                            </>
+                          ) : (
+                            <span>Upgrade Tier {tier + 1} · ${nextCost}</span>
+                          )}
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
           </div>
         )}
 
@@ -385,6 +480,9 @@ export const BizUpgradesModal: React.FC<BizUpgradesModalProps> = ({
                         <p className="text-[10px] text-[#A1A1AA] leading-snug line-clamp-2">
                           {scenery.description}
                         </p>
+                        <div className="text-[10px] text-amber-300/90 truncate">
+                          Market: {getMarketTheme(scenery.id).stallName} · {getMarketTheme(scenery.id).regionalPerkLabel}
+                        </div>
                       </div>
                     </div>
 
@@ -996,6 +1094,11 @@ export const BizUpgradesModal: React.FC<BizUpgradesModalProps> = ({
                       <span>Pure Peace: Disables Customer Mood Meter</span>
                     </div>
                   )}
+
+                  <div className="text-[10px] text-amber-200/90 leading-snug">
+                    <span className="font-semibold text-amber-300">Beta Market Perk:</span>{' '}
+                    {getCatMarketPerk(cat.id).summary}
+                  </div>
 
                   {!isUnlocked && cat.unlockType === 'revenue' && (
                     <div className="space-y-0.5 pt-0.5">

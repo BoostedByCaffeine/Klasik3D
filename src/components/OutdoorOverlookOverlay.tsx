@@ -8,9 +8,11 @@ import {
   EyeOff,
   Home,
   Mountain,
+  ShoppingBag,
   Store,
 } from 'lucide-react';
 import {
+  CafeCatId,
   ClimateState,
   SceneryId,
   getScenerySpec,
@@ -20,6 +22,12 @@ import {
   OUTDOOR_VANTAGE_LIST,
   OutdoorVantageKey,
 } from '../game/OutdoorOverlookController';
+import {
+  BetaInventoryState,
+  InventoryCategoryId,
+  MarketCart,
+} from '../game/marketInventory';
+import { WalkupMarketBar } from './WalkupMarketBar';
 
 interface OutdoorOverlookOverlayProps {
   activeScenery: SceneryId;
@@ -27,6 +35,13 @@ interface OutdoorOverlookOverlayProps {
   isSnowing: boolean;
   climateState: ClimateState;
   waitingOrdersCount: number;
+  betaInventory?: BetaInventoryState;
+  cash?: number;
+  equippedCatId?: CafeCatId;
+  walkupCart?: MarketCart;
+  onAddWalkupPack?: (category: InventoryCategoryId) => void;
+  onClearWalkupCart?: () => void;
+  onCheckoutWalkupCart?: () => void;
   onSelectVantage: (vantage: OutdoorVantageKey) => void;
   onBackInside: () => void;
 }
@@ -37,16 +52,25 @@ export const OutdoorOverlookOverlay: React.FC<OutdoorOverlookOverlayProps> = ({
   isSnowing,
   climateState,
   waitingOrdersCount,
+  betaInventory,
+  cash = 0,
+  equippedCatId = 'champy',
+  walkupCart = {},
+  onAddWalkupPack,
+  onClearWalkupCart,
+  onCheckoutWalkupCart,
   onSelectVantage,
   onBackInside,
 }) => {
   const [photoModeHidden, setPhotoModeHidden] = useState(false);
   const scenerySpec = getScenerySpec(activeScenery);
   const alwaysWinter = isAlwaysWinterScenery(activeScenery);
+  const betaEnabled = Boolean(betaInventory?.enabled);
 
   const renderVantageIcon = (key: OutdoorVantageKey) => {
     if (key === 'porch') return <Home className="w-3.5 h-3.5 shrink-0" strokeWidth={2.2} />;
     if (key === 'overlook') return <Mountain className="w-3.5 h-3.5 shrink-0" strokeWidth={2.2} />;
+    if (key === 'market') return <ShoppingBag className="w-3.5 h-3.5 shrink-0" strokeWidth={2.2} />;
     return <Store className="w-3.5 h-3.5 shrink-0" strokeWidth={2.2} />;
   };
 
@@ -60,7 +84,7 @@ export const OutdoorOverlookOverlay: React.FC<OutdoorOverlookOverlayProps> = ({
           type="button"
           data-testid="btn-outdoor-show-hud"
           onClick={() => setPhotoModeHidden(false)}
-          className="pointer-events-auto px-3 py-1.5 rounded-full bg-[#09090B]/80 hover:bg-[#18181B]/92 border border-white/20 text-white text-xs font-semibold backdrop-blur-md flex items-center gap-1.5 cursor-pointer shadow-lg transition-all"
+          className="pointer-events-auto px-3 py-1.5 rounded-full bg-[#09090B]/85 hover:bg-[#18181B]/95 border border-white/20 text-white text-xs font-semibold flex items-center gap-1.5 cursor-pointer shadow-lg transition-all"
           aria-label="Restore Outdoor HUD"
         >
           <Eye className="w-3.5 h-3.5 text-[#E4E4E7] shrink-0" strokeWidth={2.3} />
@@ -81,24 +105,24 @@ export const OutdoorOverlookOverlay: React.FC<OutdoorOverlookOverlayProps> = ({
           type="button"
           data-testid="btn-outdoor-back-inside"
           onClick={onBackInside}
-          className="pointer-events-auto px-3 py-1.5 rounded-xl bg-[#09090B]/84 hover:bg-[#18181B]/95 border border-white/15 hover:border-white/35 text-white text-xs font-bold flex items-center gap-1.5 backdrop-blur-md cursor-pointer shadow-lg transition-colors"
+          className="pointer-events-auto px-3 py-1.5 rounded-xl bg-[#09090B]/88 hover:bg-[#18181B]/95 border border-white/15 hover:border-white/35 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer shadow-lg transition-colors whitespace-nowrap"
         >
           <ArrowLeft className="w-3.5 h-3.5 text-[#E4E4E7] shrink-0" strokeWidth={2.4} />
           <span>Back Inside</span>
         </button>
 
-        {/* Active Scenery Pill */}
+        {/* Active Scenery Header */}
         <div
           data-testid="outdoor-scenery-badge"
-          className="pointer-events-auto px-3.5 py-1.5 rounded-2xl bg-[#09090B]/82 border border-white/15 backdrop-blur-md shadow-lg text-center max-w-[48%] sm:max-w-md"
+          className="pointer-events-auto px-3.5 py-1.5 rounded-2xl bg-[#09090B]/86 border border-white/15 shadow-lg text-center max-w-[48%] sm:max-w-md"
         >
           <div className="flex items-center justify-center gap-1.5 text-xs sm:text-sm font-bold text-white glass-text-crisp truncate">
             <Compass className="w-3.5 h-3.5 text-[#E4E4E7] shrink-0" strokeWidth={2.2} />
             <span className="truncate">{scenerySpec.name}</span>
             {(alwaysWinter || isSnowing) && (
-              <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-md bg-sky-300/15 border border-[#BAE6FD]/35 text-[9px] font-mono text-[#BAE6FD] shrink-0">
-                <CloudSnow className="w-2.5 h-2.5 shrink-0" strokeWidth={2.2} />
-                <span>{alwaysWinter ? 'Always Winter' : 'Snow'}</span>
+              <span className="inline-flex items-center gap-0.5 text-[10px] font-mono text-[#BAE6FD] shrink-0">
+                <CloudSnow className="w-3 h-3 shrink-0" strokeWidth={2.2} />
+                <span>{alwaysWinter ? 'Winter' : 'Snow'}</span>
               </span>
             )}
           </div>
@@ -108,18 +132,17 @@ export const OutdoorOverlookOverlay: React.FC<OutdoorOverlookOverlayProps> = ({
           </div>
         </div>
 
-        {/* Right Controls: Mood Paused Badge + Photo Mode Hide HUD */}
+        {/* Right Controls: Mood Paused + Hide HUD */}
         <div className="pointer-events-auto flex items-center gap-1.5 shrink-0">
           <span
             data-testid="outdoor-mood-paused-badge"
-            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-[#09090B]/82 border border-white/15 text-[10px] sm:text-[11px] font-mono font-semibold text-white backdrop-blur-md shadow"
+            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-[#09090B]/86 border border-white/15 text-[10px] sm:text-[11px] font-mono font-semibold text-white shadow whitespace-nowrap"
             title={
               waitingOrdersCount > 0
                 ? `${waitingOrdersCount} customer(s) waiting safely inside — mood timers paused`
                 : 'Customer mood timers safely paused while outside'
             }
           >
-            <span className="w-1.5 h-1.5 rounded-full bg-[#34D399] shrink-0" />
             <span>Mood Paused</span>
           </span>
 
@@ -127,7 +150,7 @@ export const OutdoorOverlookOverlay: React.FC<OutdoorOverlookOverlayProps> = ({
             type="button"
             data-testid="btn-outdoor-hide-hud"
             onClick={() => setPhotoModeHidden(true)}
-            className="px-2.5 py-1.5 rounded-xl bg-[#09090B]/84 hover:bg-[#18181B]/95 border border-white/15 hover:border-white/35 text-white text-xs font-semibold flex items-center gap-1.5 backdrop-blur-md cursor-pointer shadow-lg transition-colors"
+            className="px-2.5 py-1.5 rounded-xl bg-[#09090B]/88 hover:bg-[#18181B]/95 border border-white/15 hover:border-white/35 text-white text-xs font-semibold flex items-center gap-1.5 cursor-pointer shadow-lg transition-colors whitespace-nowrap"
             title="Hide HUD for clean panoramic photo view"
           >
             <Camera className="w-3.5 h-3.5 text-[#E4E4E7] shrink-0" strokeWidth={2.2} />
@@ -137,20 +160,42 @@ export const OutdoorOverlookOverlay: React.FC<OutdoorOverlookOverlayProps> = ({
         </div>
       </div>
 
-      {/* BOTTOM BAR: One-Tap Vantage Pills + Subtle Look/Zoom Hint */}
+      {/* BOTTOM BAR: Walk-Up Market Cart Dock (when at Market Stall) + Vantage Switcher */}
       <div className="flex flex-col items-center gap-1.5 pointer-events-none">
-        <div className="px-3 py-0.5 rounded-full bg-[#09090B]/78 border border-white/12 text-[10px] text-[#A1A1AA] backdrop-blur-md">
-          Drag to look · Pinch / scroll to zoom
+        {betaEnabled &&
+          activeVantage === 'market' &&
+          betaInventory &&
+          onAddWalkupPack &&
+          onClearWalkupCart &&
+          onCheckoutWalkupCart && (
+            <WalkupMarketBar
+              betaInventory={betaInventory}
+              cash={cash}
+              activeScenery={activeScenery}
+              equippedCatId={equippedCatId}
+              cart={walkupCart}
+              onAddPack={onAddWalkupPack}
+              onClearCart={onClearWalkupCart}
+              onCheckout={onCheckoutWalkupCart}
+            />
+          )}
+
+        <div className="px-3 py-0.5 rounded-full bg-[#09090B]/80 border border-white/12 text-[10px] text-[#A1A1AA]">
+          {betaEnabled && activeVantage === 'market'
+            ? 'Tap 3D goods on the stall or use the cart bar below · 0% delivery fee'
+            : 'Drag to look · Pinch / scroll to zoom'}
         </div>
 
         <div
-          className="pointer-events-auto flex items-center gap-1.5 p-1.5 rounded-2xl bg-[#09090B]/86 border border-white/15 backdrop-blur-xl shadow-2xl"
+          className="pointer-events-auto flex items-center gap-1.5 p-1.5 rounded-2xl bg-[#09090B]/90 border border-white/15 shadow-2xl overflow-x-auto max-w-full no-scrollbar"
           role="group"
           aria-label="Outdoor Scenic Vantage Spots"
         >
-          {OUTDOOR_VANTAGE_LIST.filter(
-            (vantage) => scenerySpec.hasScenicOverlook || vantage.key !== 'overlook'
-          ).map((vantage) => {
+          {OUTDOOR_VANTAGE_LIST.filter((vantage) => {
+            if (vantage.key === 'overlook' && !scenerySpec.hasScenicOverlook) return false;
+            if (vantage.key === 'market' && !betaEnabled) return false;
+            return true;
+          }).map((vantage) => {
             const active = activeVantage === vantage.key;
             return (
               <button
@@ -158,9 +203,11 @@ export const OutdoorOverlookOverlay: React.FC<OutdoorOverlookOverlayProps> = ({
                 type="button"
                 data-testid={`btn-vantage-${vantage.key}`}
                 onClick={() => onSelectVantage(vantage.key)}
-                className={`px-3 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-transform whitespace-nowrap ${
+                className={`px-3 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-transform whitespace-nowrap shrink-0 ${
                   active
                     ? 'hud-platinum-pill'
+                    : vantage.key === 'market'
+                    ? 'bg-amber-500/15 hover:bg-amber-500/25 text-amber-200 border border-amber-400/35'
                     : 'bg-white/[0.05] hover:bg-white/[0.12] text-[#E4E4E7] hover:text-white border border-transparent hover:border-white/25'
                 }`}
               >
@@ -174,3 +221,4 @@ export const OutdoorOverlookOverlay: React.FC<OutdoorOverlookOverlayProps> = ({
     </div>
   );
 };
+

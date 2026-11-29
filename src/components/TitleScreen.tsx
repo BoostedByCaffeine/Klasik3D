@@ -13,6 +13,7 @@ import {
   Play,
   Save,
   Settings,
+  ShoppingBag,
   Sparkles,
   Sun,
   Sunrise,
@@ -60,6 +61,10 @@ interface TitleScreenProps {
   onOpenPwaModal: () => void;
   onOpenCodeExportModal: () => void;
   onOpenDeveloperNote: () => void;
+  onOpenWhatsNew: () => void;
+  hasUnreadWhatsNew?: boolean;
+  betaMarketEnabled?: boolean;
+  onToggleBetaMarket?: () => void;
 }
 
 export const TitleScreen: React.FC<TitleScreenProps> = ({
@@ -82,6 +87,10 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
   onOpenPwaModal,
   onOpenCodeExportModal,
   onOpenDeveloperNote,
+  onOpenWhatsNew,
+  hasUnreadWhatsNew = false,
+  betaMarketEnabled = false,
+  onToggleBetaMarket,
 }) => {
   const [settingsOpen, setSettingsOpen] = useState(false);
 
@@ -120,6 +129,27 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
           </span>
 
           <div className="relative flex items-center gap-2">
+            <button
+              type="button"
+              data-testid="btn-title-whats-new"
+              onClick={() => {
+                setSettingsOpen(false);
+                onOpenWhatsNew();
+              }}
+              className="title-mono-glass relative h-9 sm:h-10 px-3 sm:px-3.5 rounded-full flex items-center gap-1.5 text-[11px] font-semibold tracking-[0.03em] text-[#E4E4E7] hover:text-white cursor-pointer whitespace-nowrap"
+              aria-label="What's New in Klasik 3D"
+            >
+              <span>What&apos;s New</span>
+              {hasUnreadWhatsNew && (
+                <span
+                  data-testid="title-whats-new-unread"
+                  className="text-[10px] font-mono font-bold text-amber-300"
+                >
+                  · New
+                </span>
+              )}
+            </button>
+
             <button
               type="button"
               data-testid="btn-title-audio-deck"
@@ -266,6 +296,48 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
                     </div>
                   )}
                 </div>
+
+                {/* Beta Expansion Mode Toggle */}
+                {onToggleBetaMarket && (
+                  <div className="pt-1.5 border-t border-white/10">
+                    <button
+                      type="button"
+                      data-testid="btn-title-beta-market-toggle"
+                      role="switch"
+                      aria-checked={betaMarketEnabled}
+                      onClick={() => onToggleBetaMarket()}
+                      className={`w-full px-2.5 py-2 rounded-lg border text-left flex items-center justify-between gap-2 cursor-pointer transition-colors ${
+                        betaMarketEnabled
+                          ? 'bg-amber-500/15 border-amber-400/45 text-white'
+                          : 'bg-white/[0.05] hover:bg-white/[0.11] border-white/12 text-zinc-200'
+                      }`}
+                    >
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5 text-[11px] font-semibold">
+                          <ShoppingBag className="w-3.5 h-3.5 text-amber-300 shrink-0" strokeWidth={2.2} />
+                          <span className="truncate">Market &amp; Inventory</span>
+                          <span className="text-[9px] font-mono font-bold text-amber-300 tracking-wider">
+                            BETA
+                          </span>
+                        </div>
+                        <div className="text-[10px] text-[#A1A1AA] truncate">
+                          {betaMarketEnabled
+                            ? 'Active · Stock depletion & markets ON'
+                            : 'Classic Mode · Infinite stock'}
+                        </div>
+                      </div>
+                      <span
+                        className={`text-[10px] font-mono font-bold px-2 py-0.5 rounded shrink-0 ${
+                          betaMarketEnabled
+                            ? 'bg-amber-400 text-zinc-950'
+                            : 'bg-zinc-800 text-zinc-400'
+                        }`}
+                      >
+                        {betaMarketEnabled ? 'ON' : 'OFF'}
+                      </span>
+                    </button>
+                  </div>
+                )}
 
                 {/* Graphics, Zen Mode, Save & Install */}
                 <div className="grid grid-cols-2 gap-1.5 pt-1 border-t border-white/10">

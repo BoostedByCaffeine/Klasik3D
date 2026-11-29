@@ -1,7 +1,7 @@
 {
-  "versionName": "2.5.0",
-  "versionCode": 250,
+  "versionName": "2.6.0",
+  "versionCode": 260,
   "applicationId": "com.boostedbycaffeine.klasik3d",
   "releaseChannel": "stable",
-  "swCacheName": "klasik-3d-v2.5.0"
+  "swCacheName": "klasik-3d-v2.6.0"
 }

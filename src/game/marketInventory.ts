@@ -1,0 +1,1094 @@
+// Pure Market & Inventory Expansion Engine (Beta — Phases 1, 2 & 3).
+// Zero DOM or Three.js dependencies so every rule, perk, cap, delivery, and safety guard
+// is 100% deterministic and unit-tested under node:test.
+
+import type { SceneryId } from './sceneryData';
+import type { CafeCatId } from './rules';
+
+export const BETA_INVENTORY_STORAGE_KEY = 'klasik3d_beta_inventory_v1';
+
+export type InventoryCategoryId = 'beans' | 'milk' | 'syrup' | 'cups' | 'pastries';
+
+export const INVENTORY_CATEGORY_ORDER: readonly InventoryCategoryId[] = [
+  'beans',
+  'milk',
+  'syrup',
+  'cups',
+  'pastries',
+];
+
+export type StorageUpgradeId =
+  | 'twin_bean_hopper'
+  | 'commercial_mini_fridge'
+  | 'artisan_syrup_cup_rack'
+  | 'expanded_pastry_case';
+
+export type MarketSfxProfile =
+  | 'bodega_bell'
+  | 'palengke_chime'
+  | 'highland_chime'
+  | 'konbini_jingle'
+  | 'feira_groove'
+  | 'synth_confirm'
+  | 'parisian_bell'
+  | 'alpine_cowbell'
+  | 'everest_radio';
+
+export type MarketCourierStyle =
+  | 'standard_scooter'
+  | 'local_trike'
+  | 'ridge_moto'
+  | 'kei_scooter'
+  | 'street_moto'
+  | 'hover_drone'
+  | 'parisian_bicycle'
+  | 'alpine_sled'
+  | 'expedition_runner';
+
+export interface InventoryCategorySpec {
+  readonly id: InventoryCategoryId;
+  readonly label: string;
+  readonly shortLabel: string;
+  readonly unitLabel: string;
+  readonly baseMax: number;
+  readonly packUnits: number;
+  readonly basePackCost: number;
+  readonly stallPropName: string;
+  readonly accentHex: string;
+}
+
+/**
+ * Calibrated for ~1.2–1.5 shifts (against a 35-cup daily quota) so players experience
+ * steady natural depletion without repetitive mid-shift micro-trips.
+ */
+export const INVENTORY_CATEGORIES: Record<InventoryCategoryId, InventoryCategorySpec> = {
+  beans: {
+    id: 'beans',
+    label: 'Coffee Beans',
+    shortLabel: 'Beans',
+    unitLabel: 'shots',
+    baseMax: 50,
+    packUnits: 15,
+    basePackCost: 22,
+    stallPropName: 'Roast Bean Sacks',
+    accentHex: '#b45309',
+  },
+  milk: {
+    id: 'milk',
+    label: 'Fresh Milk',
+    shortLabel: 'Milk',
+    unitLabel: 'pours',
+    baseMax: 45,
+    packUnits: 15,
+    basePackCost: 18,
+    stallPropName: 'Chilled Milk Crates',
+    accentHex: '#e2e8f0',
+  },
+  syrup: {
+    id: 'syrup',
+    label: 'Syrup & Matcha',
+    shortLabel: 'Syrups',
+    unitLabel: 'servings',
+    baseMax: 40,
+    packUnits: 12,
+    basePackCost: 16,
+    stallPropName: 'Syrup & Matcha Caddy',
+    accentHex: '#10b981',
+  },
+  cups: {
+    id: 'cups',
+    label: 'Cups & Lids',
+    shortLabel: 'Cups',
+    unitLabel: 'cups',
+    baseMax: 50,
+    packUnits: 16,
+    basePackCost: 14,
+    stallPropName: 'Kraft Cup Sleeves',
+    accentHex: '#d97706',
+  },
+  pastries: {
+    id: 'pastries',
+    label: 'Fresh Pastries',
+    shortLabel: 'Pastries',
+    unitLabel: 'pcs',
+    baseMax: 24,
+    packUnits: 8,
+    basePackCost: 24,
+    stallPropName: 'Bakery Pastry Tray',
+    accentHex: '#f59e0b',
+  },
+};
+
+/** Anti-hoarding refill lock: at or above 80% capacity, listing locks as "Stock Full". */
+export const STOCK_FULL_THRESHOLD_RATIO = 0.8;
+/** Low-stock warning triggers strictly below 20% capacity. */
+export const LOW_STOCK_THRESHOLD_RATIO = 0.2;
+/** Default online emergency delivery rush fee (20%), modifiable by Cat Passive perks. */
+export const ONLINE_RUSH_FEE_RATE = 0.2;
+/** Base online courier arrival time in seconds (12s, shortened by Luna/Lilo). */
+export const ONLINE_BASE_DELIVERY_SEC = 12;
+/** Free broke-safety mini-pack amount restored to zeroed categories when player cannot afford restock. */
+export const EMERGENCY_CARE_PACK_UNITS = 8;
+
+export interface StorageUpgradeSpec {
+  readonly id: StorageUpgradeId;
+  readonly name: string;
+  readonly description: string;
+  readonly categories: readonly InventoryCategoryId[];
+  readonly maxTier: number;
+  readonly tierCosts: readonly [number, number, number];
+  /** Fractional capacity boost per tier (+25% per tier, up to +75% at Tier 3). */
+  readonly capacityBoostPerTier: number;
+}
+
+export const STORAGE_UPGRADES: readonly StorageUpgradeSpec[] = [
+  {
+    id: 'twin_bean_hopper',
+    name: 'Twin Bean Hopper',
+    description: 'Expands espresso bean storage capacity by +25% per tier.',
+    categories: ['beans'],
+    maxTier: 3,
+    tierCosts: [140, 280, 480],
+    capacityBoostPerTier: 0.25,
+  },
+  {
+    id: 'commercial_mini_fridge',
+    name: 'Commercial Mini-Fridge',
+    description: 'Adds chilled milk capacity by +25% per tier for heavy latte rushes.',
+    categories: ['milk'],
+    maxTier: 3,
+    tierCosts: [130, 260, 440],
+    capacityBoostPerTier: 0.25,
+  },
+  {
+    id: 'artisan_syrup_cup_rack',
+    name: 'Artisan Syrup & Cup Rack',
+    description: 'Expands both Syrup & Matcha and Cups & Lids storage by +25% per tier.',
+    categories: ['syrup', 'cups'],
+    maxTier: 3,
+    tierCosts: [160, 310, 520],
+    capacityBoostPerTier: 0.25,
+  },
+  {
+    id: 'expanded_pastry_case',
+    name: 'Expanded Pastry Case',
+    description: 'Widens the display shelves for +25% more fresh pastries per tier.',
+    categories: ['pastries'],
+    maxTier: 3,
+    tierCosts: [150, 290, 490],
+    capacityBoostPerTier: 0.25,
+  },
+];
+
+export interface SceneryMarketTheme {
+  readonly sceneryId: SceneryId;
+  readonly stallName: string;
+  readonly vendorSubtitle: string;
+  readonly courierLabel: string;
+  readonly courierStyle: MarketCourierStyle;
+  readonly sfxProfile: MarketSfxProfile;
+  readonly regionalPerkLabel: string;
+  readonly accentHex: string;
+  readonly canopyPrimaryHex: number;
+  readonly canopySecondaryHex: number;
+  readonly frameWoodHex: number;
+  /** Per-category walk-up price multipliers (1.0 = standard, 0.7 = 30% discount, 1.2 = +20% cost). */
+  readonly priceMultipliers: Partial<Record<InventoryCategoryId, number>>;
+  /** Per-category pack yield multiplier (e.g., Switzerland Alpine Dairy gives +20% extra Milk per pack). */
+  readonly yieldMultipliers?: Partial<Record<InventoryCategoryId, number>>;
+  /** Optional tip multiplier while Beta Mode is active (e.g. Mt. Everest 1.35x expedition tips). */
+  readonly betaTipMultiplier?: number;
+  /** Cyberpunk Neon rotates a 35% flash sale category each shift. */
+  readonly hasShiftFlashSale?: boolean;
+}
+
+export const MARKET_THEMES: Record<SceneryId, SceneryMarketTheme> = {
+  busy_street: {
+    sceneryId: 'busy_street',
+    stallName: 'Corner Bodega Stand',
+    vendorSubtitle: 'Neighborhood Wholesale Market',
+    courierLabel: 'City Delivery Scooter',
+    courierStyle: 'standard_scooter',
+    sfxProfile: 'bodega_bell',
+    regionalPerkLabel: 'Balanced standard pricing · 10% off Cups & Lids',
+    accentHex: '#f59e0b',
+    canopyPrimaryHex: 0xb91c1c,
+    canopySecondaryHex: 0xfef3c7,
+    frameWoodHex: 0x5c3d28,
+    priceMultipliers: { cups: 0.9 },
+  },
+  mayon_volcano: {
+    sceneryId: 'mayon_volcano',
+    stallName: 'Bicol Palengke & Sari-Sari',
+    vendorSubtitle: 'String-Lit Roadside Market',
+    courierLabel: 'Local Trike & Scooter',
+    courierStyle: 'local_trike',
+    sfxProfile: 'palengke_chime',
+    regionalPerkLabel: '25% off Cups & Lids · +15% bundle yield',
+    accentHex: '#f97316',
+    canopyPrimaryHex: 0xc2410c,
+    canopySecondaryHex: 0xfde68a,
+    frameWoodHex: 0x785032,
+    priceMultipliers: { cups: 0.75, syrup: 0.9 },
+    yieldMultipliers: { cups: 1.15 },
+  },
+  hilltop_city_lights: {
+    sceneryId: 'hilltop_city_lights',
+    stallName: 'Highland Ridge Night-Stand',
+    vendorSubtitle: 'Overlook Roastery & Supply',
+    courierLabel: 'Ridge Cafe Moto Courier',
+    courierStyle: 'ridge_moto',
+    sfxProfile: 'highland_chime',
+    regionalPerkLabel: '20% off Coffee Beans & Syrups',
+    accentHex: '#38bdf8',
+    canopyPrimaryHex: 0x1e3a5f,
+    canopySecondaryHex: 0xe2e8f0,
+    frameWoodHex: 0x3b2f2f,
+    priceMultipliers: { beans: 0.8, syrup: 0.8 },
+  },
+  japanese_tranquility: {
+    sceneryId: 'japanese_tranquility',
+    stallName: 'Shotengai Konbini Stall',
+    vendorSubtitle: 'Lantern-Lit Matcha & Dairy Shop',
+    courierLabel: 'Compact Kei-Scooter',
+    courierStyle: 'kei_scooter',
+    sfxProfile: 'konbini_jingle',
+    regionalPerkLabel: '25% off Milk & Syrup Packs',
+    accentHex: '#fb7185',
+    canopyPrimaryHex: 0x1e293b,
+    canopySecondaryHex: 0xfef2f2,
+    frameWoodHex: 0x6b4f3b,
+    priceMultipliers: { milk: 0.75, syrup: 0.75 },
+  },
+  brazilian_favela: {
+    sceneryId: 'brazilian_favela',
+    stallName: 'Feira Street Roaster Stall',
+    vendorSubtitle: 'Fresh-Roasted Highland Beans',
+    courierLabel: 'Nimble Street Moto',
+    courierStyle: 'street_moto',
+    sfxProfile: 'feira_groove',
+    regionalPerkLabel: '30% off Coffee Beans',
+    accentHex: '#22c55e',
+    canopyPrimaryHex: 0x15803d,
+    canopySecondaryHex: 0xfacc15,
+    frameWoodHex: 0x6c462c,
+    priceMultipliers: { beans: 0.7 },
+  },
+  cyberpunk_neon: {
+    sceneryId: 'cyberpunk_neon',
+    stallName: 'Holographic Synth-Kiosk',
+    vendorSubtitle: '24/7 Automated Supply Node',
+    courierLabel: 'Autonomous Hover-Drone',
+    courierStyle: 'hover_drone',
+    sfxProfile: 'synth_confirm',
+    regionalPerkLabel: 'Rotating 35% Flash Sale item every shift',
+    accentHex: '#22d3ee',
+    canopyPrimaryHex: 0x0f172a,
+    canopySecondaryHex: 0x06b6d4,
+    frameWoodHex: 0x1e293b,
+    priceMultipliers: {},
+    hasShiftFlashSale: true,
+  },
+  eiffel_tower: {
+    sceneryId: 'eiffel_tower',
+    stallName: 'Marché & Patisserie Cart',
+    vendorSubtitle: 'Parisian Boulangerie Stand',
+    courierLabel: 'Wicker-Basket Bicycle',
+    courierStyle: 'parisian_bicycle',
+    sfxProfile: 'parisian_bell',
+    regionalPerkLabel: '30% off Fresh Pastries',
+    accentHex: '#fbbf24',
+    canopyPrimaryHex: 0x1d4ed8,
+    canopySecondaryHex: 0xf8fafc,
+    frameWoodHex: 0x4b3621,
+    priceMultipliers: { pastries: 0.7 },
+  },
+  switzerland_hilltop: {
+    sceneryId: 'switzerland_hilltop',
+    stallName: 'Alpine Dairy Chalet Stand',
+    vendorSubtitle: 'Snow-Dusted Mountain Creamery',
+    courierLabel: 'Alpine Snow Courier',
+    courierStyle: 'alpine_sled',
+    sfxProfile: 'alpine_cowbell',
+    regionalPerkLabel: '25% off Milk + 20% extra milk yield',
+    accentHex: '#7dd3fc',
+    canopyPrimaryHex: 0x991b1b,
+    canopySecondaryHex: 0xf1f5f9,
+    frameWoodHex: 0x5c4033,
+    priceMultipliers: { milk: 0.75 },
+    yieldMultipliers: { milk: 1.2 },
+  },
+  mt_everest: {
+    sceneryId: 'mt_everest',
+    stallName: 'Base-Camp Supply Tent',
+    vendorSubtitle: 'High-Altitude Radio Manifest',
+    courierLabel: 'Expedition Supply Runner',
+    courierStyle: 'expedition_runner',
+    sfxProfile: 'everest_radio',
+    regionalPerkLabel: '+20% high-altitude supply cost · +35% Beta tips',
+    accentHex: '#93c5fd',
+    canopyPrimaryHex: 0xea580c,
+    canopySecondaryHex: 0xe2e8f0,
+    frameWoodHex: 0x334155,
+    priceMultipliers: {
+      beans: 1.2,
+      milk: 1.2,
+      syrup: 1.2,
+      cups: 1.2,
+      pastries: 1.2,
+    },
+    betaTipMultiplier: 1.35,
+  },
+};
+
+export interface CatMarketPerkSpec {
+  readonly catId: CafeCatId;
+  readonly title: string;
+  readonly summary: string;
+  /** Chance (0..1) to save 1 unit of a given category on use. */
+  readonly freeUseCategory?: InventoryCategoryId | 'all';
+  readonly freeUseChance?: number;
+  /** Flat market discount (0..1, e.g. 0.1 = 10% off all market prices). */
+  readonly marketDiscountRate?: number;
+  /** Reduction to the online rush delivery fee rate (e.g. 0.5 halves the 20% fee to 10%). */
+  readonly rushFeeReductionRatio?: number;
+  /** Multiplier to online delivery arrival time (e.g. 0.65 = 35% faster courier). */
+  readonly courierSpeedMultiplier?: number;
+}
+
+export const CAT_MARKET_PERKS: Record<CafeCatId, CatMarketPerkSpec> = {
+  champy: {
+    catId: 'champy',
+    title: 'Barista Bean Saver',
+    summary: '18% chance espresso shots use 0 Coffee Beans',
+    freeUseCategory: 'beans',
+    freeUseChance: 0.18,
+  },
+  chimny: {
+    catId: 'chimny',
+    title: 'Neat Cup Stacker',
+    summary: '18% chance serving uses 0 Cups & Lids',
+    freeUseCategory: 'cups',
+    freeUseChance: 0.18,
+  },
+  chunky: {
+    catId: 'chunky',
+    title: 'Bakery Regular',
+    summary: '15% off Fresh Pastries & 12% pastry save chance',
+    freeUseCategory: 'pastries',
+    freeUseChance: 0.12,
+    marketDiscountRate: 0.06,
+  },
+  kicks: {
+    catId: 'kicks',
+    title: 'Sweet Tooth Efficiency',
+    summary: '20% chance syrups & matcha use 0 Syrup stock',
+    freeUseCategory: 'syrup',
+    freeUseChance: 0.2,
+  },
+  cheeto: {
+    catId: 'cheeto',
+    title: 'Creamery Pal',
+    summary: '18% chance steamed milk uses 0 Milk stock',
+    freeUseCategory: 'milk',
+    freeUseChance: 0.18,
+  },
+  katkat: {
+    catId: 'katkat',
+    title: 'Market Haggler',
+    summary: '10% discount across all walk-up & supplier orders',
+    marketDiscountRate: 0.1,
+  },
+  luna: {
+    catId: 'luna',
+    title: 'Midnight Express',
+    summary: 'Online Supplier couriers arrive 35% faster',
+    courierSpeedMultiplier: 0.65,
+  },
+  mikmik: {
+    catId: 'mikmik',
+    title: 'VIP Rush Waiver',
+    summary: 'Cuts online rush delivery fee in half (10% instead of 20%)',
+    rushFeeReductionRatio: 0.5,
+  },
+  amby: {
+    catId: 'amby',
+    title: 'Gentle Pour',
+    summary: '15% milk save chance + 5% vendor discount',
+    freeUseCategory: 'milk',
+    freeUseChance: 0.15,
+    marketDiscountRate: 0.05,
+  },
+  gigi: {
+    catId: 'gigi',
+    title: 'Smart Restocker',
+    summary: '8% vendor discount + 20% faster couriers',
+    marketDiscountRate: 0.08,
+    courierSpeedMultiplier: 0.8,
+  },
+  tisay: {
+    catId: 'tisay',
+    title: 'Lucky Charm',
+    summary: '12% chance any ingredient step uses 0 stock',
+    freeUseCategory: 'all',
+    freeUseChance: 0.12,
+  },
+  lilo: {
+    catId: 'lilo',
+    title: 'Master Cafe Partner',
+    summary: '12% market discount, 15% all-stock save & 30% faster couriers',
+    freeUseCategory: 'all',
+    freeUseChance: 0.15,
+    marketDiscountRate: 0.12,
+    rushFeeReductionRatio: 0.5,
+    courierSpeedMultiplier: 0.7,
+  },
+};
+
+export interface PendingSupplyDelivery {
+  readonly items: Partial<Record<InventoryCategoryId, number>>;
+  readonly etaSec: number;
+  readonly totalEtaSec: number;
+  readonly sceneryId: SceneryId;
+  readonly courierLabel: string;
+}
+
+export interface BetaInventoryState {
+  readonly enabled: boolean;
+  readonly initializedOnce: boolean;
+  readonly stock: Record<InventoryCategoryId, number>;
+  readonly storageUpgrades: Record<StorageUpgradeId, number>;
+  readonly pendingDelivery: PendingSupplyDelivery | null;
+  readonly awaitingCrateUnpack: Partial<Record<InventoryCategoryId, number>> | null;
+  readonly flashSaleCategory: InventoryCategoryId;
+  readonly totalRestocksCompleted: number;
+}
+
+export function getMarketTheme(sceneryId: SceneryId): SceneryMarketTheme {
+  return MARKET_THEMES[sceneryId] || MARKET_THEMES.busy_street;
+}
+
+export function getCatMarketPerk(catId: CafeCatId): CatMarketPerkSpec {
+  return CAT_MARKET_PERKS[catId] || CAT_MARKET_PERKS.champy;
+}
+
+export function getStorageUpgradeSpec(id: StorageUpgradeId): StorageUpgradeSpec {
+  return STORAGE_UPGRADES.find((u) => u.id === id) || STORAGE_UPGRADES[0];
+}
+
+export function getMaxCapacity(
+  category: InventoryCategoryId,
+  storageUpgrades: Record<StorageUpgradeId, number>
+): number {
+  const base = INVENTORY_CATEGORIES[category].baseMax;
+  let boost = 0;
+  for (const upg of STORAGE_UPGRADES) {
+    if (upg.categories.includes(category)) {
+      const tier = Math.max(0, Math.min(upg.maxTier, storageUpgrades[upg.id] || 0));
+      boost += tier * upg.capacityBoostPerTier;
+    }
+  }
+  return Math.round(base * (1 + boost));
+}
+
+export function buildFullStockRecord(
+  storageUpgrades: Record<StorageUpgradeId, number>
+): Record<InventoryCategoryId, number> {
+  return {
+    beans: getMaxCapacity('beans', storageUpgrades),
+    milk: getMaxCapacity('milk', storageUpgrades),
+    syrup: getMaxCapacity('syrup', storageUpgrades),
+    cups: getMaxCapacity('cups', storageUpgrades),
+    pastries: getMaxCapacity('pastries', storageUpgrades),
+  };
+}
+
+export function createInitialBetaInventoryState(enabled = false): BetaInventoryState {
+  const storageUpgrades: Record<StorageUpgradeId, number> = {
+    twin_bean_hopper: 0,
+    commercial_mini_fridge: 0,
+    artisan_syrup_cup_rack: 0,
+    expanded_pastry_case: 0,
+  };
+  return {
+    enabled,
+    initializedOnce: enabled,
+    stock: buildFullStockRecord(storageUpgrades),
+    storageUpgrades,
+    pendingDelivery: null,
+    awaitingCrateUnpack: null,
+    flashSaleCategory: 'beans',
+    totalRestocksCompleted: 0,
+  };
+}
+
+export function rollFlashSaleCategory(seedValue: number = Date.now()): InventoryCategoryId {
+  const idx = Math.abs(Math.floor(seedValue)) % INVENTORY_CATEGORY_ORDER.length;
+  return INVENTORY_CATEGORY_ORDER[idx];
+}
+
+export function enableBetaMarketMode(
+  state: BetaInventoryState,
+  seedValue: number = Date.now()
+): BetaInventoryState {
+  if (state.enabled) return state;
+  // First activation initializes all 5 pools at 100% full so testers are never soft-locked.
+  const nextStock = state.initializedOnce
+    ? { ...state.stock }
+    : buildFullStockRecord(state.storageUpgrades);
+  return {
+    ...state,
+    enabled: true,
+    initializedOnce: true,
+    stock: nextStock,
+    flashSaleCategory: state.flashSaleCategory || rollFlashSaleCategory(seedValue),
+  };
+}
+
+export function disableBetaMarketMode(state: BetaInventoryState): BetaInventoryState {
+  if (!state.enabled) return state;
+  return {
+    ...state,
+    enabled: false,
+  };
+}
+
+export function getCategoryStockRatio(
+  state: BetaInventoryState,
+  category: InventoryCategoryId
+): number {
+  const max = Math.max(1, getMaxCapacity(category, state.storageUpgrades));
+  const cur = Math.max(0, state.stock[category] ?? 0);
+  return Math.min(1, cur / max);
+}
+
+/** Anti-hoarding cap: >= 80% capacity locks the market listing as "Stock Full". */
+export function isStockFull(
+  state: BetaInventoryState,
+  category: InventoryCategoryId,
+  extraPendingPacks = 0,
+  sceneryId: SceneryId = 'busy_street'
+): boolean {
+  const max = getMaxCapacity(category, state.storageUpgrades);
+  const packYield = getPackYieldUnits(category, sceneryId);
+  const projected = (state.stock[category] ?? 0) + extraPendingPacks * packYield;
+  return projected / Math.max(1, max) >= STOCK_FULL_THRESHOLD_RATIO;
+}
+
+/** Calm low-stock HUD alert triggers strictly below 20% capacity. */
+export function isStockLow(
+  state: BetaInventoryState,
+  category: InventoryCategoryId
+): boolean {
+  return getCategoryStockRatio(state, category) < LOW_STOCK_THRESHOLD_RATIO;
+}
+
+export function getLowStockCategories(state: BetaInventoryState): InventoryCategoryId[] {
+  if (!state.enabled) return [];
+  return INVENTORY_CATEGORY_ORDER.filter((cat) => isStockLow(state, cat));
+}
+
+export function getPackYieldUnits(
+  category: InventoryCategoryId,
+  sceneryId: SceneryId
+): number {
+  const baseUnits = INVENTORY_CATEGORIES[category].packUnits;
+  const theme = getMarketTheme(sceneryId);
+  const mult = theme.yieldMultipliers?.[category] ?? 1;
+  return Math.max(1, Math.round(baseUnits * mult));
+}
+
+export interface CategoryPriceQuote {
+  readonly category: InventoryCategoryId;
+  readonly baseCost: number;
+  readonly unitCost: number;
+  readonly packUnits: number;
+  readonly hasRegionalDiscount: boolean;
+  readonly hasRegionalSurcharge: boolean;
+  readonly isFlashSale: boolean;
+  readonly discountPct: number;
+}
+
+export function quoteCategoryPack(
+  category: InventoryCategoryId,
+  sceneryId: SceneryId,
+  equippedCatId: CafeCatId,
+  flashSaleCategory: InventoryCategoryId
+): CategoryPriceQuote {
+  const spec = INVENTORY_CATEGORIES[category];
+  const theme = getMarketTheme(sceneryId);
+  const catPerk = getCatMarketPerk(equippedCatId);
+
+  const isFlashSale = Boolean(theme.hasShiftFlashSale && flashSaleCategory === category);
+  let sceneryMult = theme.priceMultipliers[category] ?? 1.0;
+  if (isFlashSale) {
+    sceneryMult = Math.min(sceneryMult, 0.65);
+  }
+  const catMult = 1 - (catPerk.marketDiscountRate ?? 0);
+  const unitCost = Math.max(4, Math.round(spec.basePackCost * sceneryMult * catMult));
+  const packUnits = getPackYieldUnits(category, sceneryId);
+  const rawPct = Math.round((1 - unitCost / spec.basePackCost) * 100);
+
+  return {
+    category,
+    baseCost: spec.basePackCost,
+    unitCost,
+    packUnits,
+    hasRegionalDiscount: sceneryMult < 0.99 || isFlashSale,
+    hasRegionalSurcharge: sceneryMult > 1.01,
+    isFlashSale,
+    discountPct: Math.max(0, rawPct),
+  };
+}
+
+export type MarketCart = Partial<Record<InventoryCategoryId, number>>;
+
+export interface MarketCartQuote {
+  readonly subtotal: number;
+  readonly deliveryFee: number;
+  readonly deliveryFeeRate: number;
+  readonly totalCost: number;
+  readonly totalPacks: number;
+  readonly deliveryUnitsByCategory: Partial<Record<InventoryCategoryId, number>>;
+}
+
+export function quoteMarketCart(
+  cart: MarketCart,
+  mode: 'walkup' | 'online',
+  sceneryId: SceneryId,
+  equippedCatId: CafeCatId,
+  flashSaleCategory: InventoryCategoryId
+): MarketCartQuote {
+  let subtotal = 0;
+  let totalPacks = 0;
+  const deliveryUnitsByCategory: Partial<Record<InventoryCategoryId, number>> = {};
+
+  for (const cat of INVENTORY_CATEGORY_ORDER) {
+    const packs = Math.max(0, Math.floor(cart[cat] || 0));
+    if (packs <= 0) continue;
+    const q = quoteCategoryPack(cat, sceneryId, equippedCatId, flashSaleCategory);
+    subtotal += q.unitCost * packs;
+    totalPacks += packs;
+    deliveryUnitsByCategory[cat] = q.packUnits * packs;
+  }
+
+  const catPerk = getCatMarketPerk(equippedCatId);
+  const effectiveRushRate =
+    mode === 'online'
+      ? ONLINE_RUSH_FEE_RATE * (1 - (catPerk.rushFeeReductionRatio ?? 0))
+      : 0;
+  const deliveryFee = totalPacks > 0 && mode === 'online' ? Math.max(2, Math.round(subtotal * effectiveRushRate)) : 0;
+
+  return {
+    subtotal,
+    deliveryFee,
+    deliveryFeeRate: effectiveRushRate,
+    totalCost: subtotal + deliveryFee,
+    totalPacks,
+    deliveryUnitsByCategory,
+  };
+}
+
+export function getCategoryForBaristaAction(
+  action:
+    | 'grind'
+    | 'tamp'
+    | 'pull_espresso'
+    | 'steep_tea'
+    | 'steam_milk'
+    | 'add_ice'
+    | 'add_syrup'
+    | 'rinse_cup'
+    | 'grab_pastry'
+    | 'serve_cup'
+    | 'serve_drink'
+): InventoryCategoryId | null {
+  switch (action) {
+    case 'grind':
+      return 'beans';
+    case 'steam_milk':
+      return 'milk';
+    case 'add_syrup':
+      return 'syrup';
+    case 'grab_pastry':
+      return 'pastries';
+    case 'serve_cup':
+    case 'serve_drink':
+      return 'cups';
+    default:
+      return null;
+  }
+}
+
+export interface StockConsumptionResult {
+  readonly allowed: boolean;
+  readonly blockedCategory: InventoryCategoryId | null;
+  readonly savedByCat: boolean;
+  readonly nextState: BetaInventoryState;
+}
+
+/**
+ * Checks and deducts 1 unit from the target category when Beta Mode is active.
+ * Returns `allowed: true` with zero side effects when Beta Mode is OFF (Classic Mode).
+ */
+export function consumeStockForCategory(
+  state: BetaInventoryState,
+  category: InventoryCategoryId | null,
+  equippedCatId: CafeCatId,
+  randomRoll: number = Math.random()
+): StockConsumptionResult {
+  if (!state.enabled || !category) {
+    return { allowed: true, blockedCategory: null, savedByCat: false, nextState: state };
+  }
+
+  const current = state.stock[category] ?? 0;
+  if (current <= 0) {
+    return { allowed: false, blockedCategory: category, savedByCat: false, nextState: state };
+  }
+
+  const catPerk = getCatMarketPerk(equippedCatId);
+  const applies =
+    catPerk.freeUseCategory === 'all' || catPerk.freeUseCategory === category;
+  if (applies && catPerk.freeUseChance && randomRoll < catPerk.freeUseChance) {
+    return { allowed: true, blockedCategory: null, savedByCat: true, nextState: state };
+  }
+
+  return {
+    allowed: true,
+    blockedCategory: null,
+    savedByCat: false,
+    nextState: {
+      ...state,
+      stock: {
+        ...state.stock,
+        [category]: Math.max(0, current - 1),
+      },
+    },
+  };
+}
+
+export function applyRestockUnits(
+  state: BetaInventoryState,
+  unitsByCategory: Partial<Record<InventoryCategoryId, number>>
+): BetaInventoryState {
+  const nextStock = { ...state.stock };
+  for (const cat of INVENTORY_CATEGORY_ORDER) {
+    const add = Math.max(0, Math.floor(unitsByCategory[cat] || 0));
+    if (add <= 0) continue;
+    const max = getMaxCapacity(cat, state.storageUpgrades);
+    nextStock[cat] = Math.min(max, (nextStock[cat] ?? 0) + add);
+  }
+  return {
+    ...state,
+    stock: nextStock,
+    totalRestocksCompleted: state.totalRestocksCompleted + 1,
+  };
+}
+
+export interface MarketCheckoutResult {
+  readonly ok: boolean;
+  readonly reason?: 'empty_cart' | 'insufficient_cash' | 'delivery_in_progress' | 'stock_full';
+  readonly costDeducted: number;
+  readonly nextState: BetaInventoryState;
+}
+
+/** Walk-up stall checkout: 0% delivery fee, regional perk applied, immediate restock. */
+export function checkoutWalkupMarket(
+  state: BetaInventoryState,
+  cart: MarketCart,
+  playerCash: number,
+  sceneryId: SceneryId,
+  equippedCatId: CafeCatId
+): MarketCheckoutResult {
+  const sanitizedCart: MarketCart = {};
+  for (const cat of INVENTORY_CATEGORY_ORDER) {
+    const qty = Math.max(0, Math.floor(cart[cat] || 0));
+    if (qty > 0 && !isStockFull(state, cat, 0, sceneryId)) {
+      sanitizedCart[cat] = qty;
+    }
+  }
+  const quote = quoteMarketCart(
+    sanitizedCart,
+    'walkup',
+    sceneryId,
+    equippedCatId,
+    state.flashSaleCategory
+  );
+  if (quote.totalPacks <= 0) {
+    return { ok: false, reason: 'empty_cart', costDeducted: 0, nextState: state };
+  }
+  if (playerCash < quote.totalCost) {
+    return { ok: false, reason: 'insufficient_cash', costDeducted: 0, nextState: state };
+  }
+
+  return {
+    ok: true,
+    costDeducted: quote.totalCost,
+    nextState: applyRestockUnits(state, quote.deliveryUnitsByCategory),
+  };
+}
+
+/** Online Supplier App rush order: deducts cash + rush fee, dispatches courier for 12s (modified by Luna/Lilo). */
+export function placeOnlineSupplierOrder(
+  state: BetaInventoryState,
+  cart: MarketCart,
+  playerCash: number,
+  sceneryId: SceneryId,
+  equippedCatId: CafeCatId
+): MarketCheckoutResult {
+  if (state.pendingDelivery || state.awaitingCrateUnpack) {
+    return { ok: false, reason: 'delivery_in_progress', costDeducted: 0, nextState: state };
+  }
+
+  const sanitizedCart: MarketCart = {};
+  for (const cat of INVENTORY_CATEGORY_ORDER) {
+    const qty = Math.max(0, Math.floor(cart[cat] || 0));
+    if (qty > 0 && !isStockFull(state, cat, 0, sceneryId)) {
+      sanitizedCart[cat] = qty;
+    }
+  }
+  const quote = quoteMarketCart(
+    sanitizedCart,
+    'online',
+    sceneryId,
+    equippedCatId,
+    state.flashSaleCategory
+  );
+  if (quote.totalPacks <= 0) {
+    return { ok: false, reason: 'empty_cart', costDeducted: 0, nextState: state };
+  }
+  if (playerCash < quote.totalCost) {
+    return { ok: false, reason: 'insufficient_cash', costDeducted: 0, nextState: state };
+  }
+
+  const theme = getMarketTheme(sceneryId);
+  const catPerk = getCatMarketPerk(equippedCatId);
+  const eta = Math.max(
+    5,
+    Math.round(ONLINE_BASE_DELIVERY_SEC * (catPerk.courierSpeedMultiplier ?? 1))
+  );
+
+  return {
+    ok: true,
+    costDeducted: quote.totalCost,
+    nextState: {
+      ...state,
+      pendingDelivery: {
+        items: quote.deliveryUnitsByCategory,
+        etaSec: eta,
+        totalEtaSec: eta,
+        sceneryId,
+        courierLabel: theme.courierLabel,
+      },
+    },
+  };
+}
+
+export function advancePendingDelivery(
+  state: BetaInventoryState,
+  dtSec: number
+): { nextState: BetaInventoryState; crateJustArrived: boolean } {
+  if (!state.enabled || !state.pendingDelivery) {
+    return { nextState: state, crateJustArrived: false };
+  }
+  const remaining = Math.max(0, state.pendingDelivery.etaSec - dtSec);
+  if (remaining > 0) {
+    return {
+      crateJustArrived: false,
+      nextState: {
+        ...state,
+        pendingDelivery: {
+          ...state.pendingDelivery,
+          etaSec: remaining,
+        },
+      },
+    };
+  }
+  return {
+    crateJustArrived: true,
+    nextState: {
+      ...state,
+      pendingDelivery: null,
+      awaitingCrateUnpack: { ...state.pendingDelivery.items },
+    },
+  };
+}
+
+export function unpackSupplyCrate(state: BetaInventoryState): {
+  unpacked: boolean;
+  nextState: BetaInventoryState;
+} {
+  if (!state.awaitingCrateUnpack) {
+    return { unpacked: false, nextState: state };
+  }
+  const restocked = applyRestockUnits(state, state.awaitingCrateUnpack);
+  return {
+    unpacked: true,
+    nextState: {
+      ...restocked,
+      awaitingCrateUnpack: null,
+    },
+  };
+}
+
+/**
+ * Broke-Safety Guarantee: true if at least one category is completely empty (0)
+ * AND the player's cash cannot cover the cheapest online pack for that empty category.
+ */
+export function canClaimEmergencyCarePack(
+  state: BetaInventoryState,
+  playerCash: number,
+  sceneryId: SceneryId,
+  equippedCatId: CafeCatId
+): boolean {
+  if (!state.enabled) return false;
+  if (state.pendingDelivery || state.awaitingCrateUnpack) return false;
+  const emptyCats = INVENTORY_CATEGORY_ORDER.filter((cat) => (state.stock[cat] ?? 0) <= 0);
+  if (emptyCats.length === 0) return false;
+
+  const cheapestOnlineCost = Math.min(
+    ...emptyCats.map((cat) => {
+      const q = quoteMarketCart(
+        { [cat]: 1 },
+        'online',
+        sceneryId,
+        equippedCatId,
+        state.flashSaleCategory
+      );
+      return q.totalCost;
+    })
+  );
+  return playerCash < cheapestOnlineCost;
+}
+
+export function claimEmergencyCarePack(
+  state: BetaInventoryState,
+  playerCash: number,
+  sceneryId: SceneryId,
+  equippedCatId: CafeCatId
+): { claimed: boolean; refilledCategories: InventoryCategoryId[]; nextState: BetaInventoryState } {
+  if (!canClaimEmergencyCarePack(state, playerCash, sceneryId, equippedCatId)) {
+    return { claimed: false, refilledCategories: [], nextState: state };
+  }
+  const emptyCats = INVENTORY_CATEGORY_ORDER.filter((cat) => (state.stock[cat] ?? 0) <= 0);
+  const grant: Partial<Record<InventoryCategoryId, number>> = {};
+  for (const cat of emptyCats) {
+    grant[cat] = EMERGENCY_CARE_PACK_UNITS;
+  }
+  return {
+    claimed: true,
+    refilledCategories: emptyCats,
+    nextState: applyRestockUnits(state, grant),
+  };
+}
+
+export function getNextStorageUpgradeCost(
+  state: BetaInventoryState,
+  upgradeId: StorageUpgradeId
+): number | null {
+  const spec = getStorageUpgradeSpec(upgradeId);
+  const currentTier = state.storageUpgrades[upgradeId] || 0;
+  if (currentTier >= spec.maxTier) return null;
+  return spec.tierCosts[currentTier];
+}
+
+export function purchaseStorageUpgrade(
+  state: BetaInventoryState,
+  upgradeId: StorageUpgradeId,
+  playerCash: number
+): { ok: boolean; costDeducted: number; nextState: BetaInventoryState } {
+  const cost = getNextStorageUpgradeCost(state, upgradeId);
+  if (cost === null || playerCash < cost) {
+    return { ok: false, costDeducted: 0, nextState: state };
+  }
+  const spec = getStorageUpgradeSpec(upgradeId);
+  const nextTier = (state.storageUpgrades[upgradeId] || 0) + 1;
+  const nextUpgrades = {
+    ...state.storageUpgrades,
+    [upgradeId]: nextTier,
+  };
+  // Top up the newly added capacity slice immediately as a rewarding bonus!
+  const nextStock = { ...state.stock };
+  for (const cat of spec.categories) {
+    const oldMax = getMaxCapacity(cat, state.storageUpgrades);
+    const newMax = getMaxCapacity(cat, nextUpgrades);
+    nextStock[cat] = Math.min(newMax, (nextStock[cat] ?? 0) + (newMax - oldMax));
+  }
+  return {
+    ok: true,
+    costDeducted: cost,
+    nextState: {
+      ...state,
+      storageUpgrades: nextUpgrades,
+      stock: nextStock,
+    },
+  };
+}
+
+export function getBetaTipMultiplier(
+  state: BetaInventoryState,
+  sceneryId: SceneryId
+): number {
+  if (!state.enabled) return 1;
+  return getMarketTheme(sceneryId).betaTipMultiplier ?? 1;
+}
+
+export function getStockRatiosMap(
+  state: BetaInventoryState
+): Record<InventoryCategoryId, number> {
+  return {
+    beans: getCategoryStockRatio(state, 'beans'),
+    milk: getCategoryStockRatio(state, 'milk'),
+    syrup: getCategoryStockRatio(state, 'syrup'),
+    cups: getCategoryStockRatio(state, 'cups'),
+    pastries: getCategoryStockRatio(state, 'pastries'),
+  };
+}
+
+export function loadBetaInventoryFromStorage(): BetaInventoryState {
+  const fallback = createInitialBetaInventoryState(false);
+  if (typeof window === 'undefined') return fallback;
+  try {
+    const raw = window.localStorage.getItem(BETA_INVENTORY_STORAGE_KEY);
+    if (!raw) return fallback;
+    const parsed = JSON.parse(raw) as Partial<BetaInventoryState>;
+    const upgrades: Record<StorageUpgradeId, number> = {
+      twin_bean_hopper: Math.max(0, Math.min(3, Number(parsed.storageUpgrades?.twin_bean_hopper || 0))),
+      commercial_mini_fridge: Math.max(0, Math.min(3, Number(parsed.storageUpgrades?.commercial_mini_fridge || 0))),
+      artisan_syrup_cup_rack: Math.max(0, Math.min(3, Number(parsed.storageUpgrades?.artisan_syrup_cup_rack || 0))),
+      expanded_pastry_case: Math.max(0, Math.min(3, Number(parsed.storageUpgrades?.expanded_pastry_case || 0))),
+    };
+    const full = buildFullStockRecord(upgrades);
+    const stock: Record<InventoryCategoryId, number> = {
+      beans: Math.max(0, Math.min(full.beans, Number(parsed.stock?.beans ?? full.beans))),
+      milk: Math.max(0, Math.min(full.milk, Number(parsed.stock?.milk ?? full.milk))),
+      syrup: Math.max(0, Math.min(full.syrup, Number(parsed.stock?.syrup ?? full.syrup))),
+      cups: Math.max(0, Math.min(full.cups, Number(parsed.stock?.cups ?? full.cups))),
+      pastries: Math.max(0, Math.min(full.pastries, Number(parsed.stock?.pastries ?? full.pastries))),
+    };
+    const flash = INVENTORY_CATEGORY_ORDER.includes(parsed.flashSaleCategory as InventoryCategoryId)
+      ? (parsed.flashSaleCategory as InventoryCategoryId)
+      : 'beans';
+    return {
+      enabled: Boolean(parsed.enabled),
+      initializedOnce: Boolean(parsed.initializedOnce),
+      stock,
+      storageUpgrades: upgrades,
+      pendingDelivery: parsed.pendingDelivery ?? null,
+      awaitingCrateUnpack: parsed.awaitingCrateUnpack ?? null,
+      flashSaleCategory: flash,
+      totalRestocksCompleted: Math.max(0, Number(parsed.totalRestocksCompleted || 0)),
+    };
+  } catch {
+    return fallback;
+  }
+}
+
+export function saveBetaInventoryToStorage(state: BetaInventoryState): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(BETA_INVENTORY_STORAGE_KEY, JSON.stringify(state));
+  } catch {
+    // ignore quota errors
+  }
+}

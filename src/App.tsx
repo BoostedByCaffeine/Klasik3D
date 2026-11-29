@@ -12,9 +12,11 @@ import { OutdoorOverlookOverlay } from './components/OutdoorOverlookOverlay';
 import { PwaApkModal } from './components/PwaApkModal';
 import { RecipeMenuModal } from './components/RecipeMenuModal';
 import { StatusModal } from './components/StatusModal';
+import { SupplierAppModal } from './components/SupplierAppModal';
 import { TitleScreen } from './components/TitleScreen';
 import { TutorialCoachOverlay } from './components/TutorialCoachOverlay';
 import { UnifiedAudioModal } from './components/UnifiedAudioModal';
+import { WhatsNewModal } from './components/WhatsNewModal';
 import { OutdoorVantageKey } from './game/OutdoorOverlookController';
 import {
   ActiveStepAction,
@@ -96,6 +98,37 @@ import {
   resolveFirstDrinkTutorialStep,
   writeTutorialStatus,
 } from './game/onboarding';
+import {
+  BetaInventoryState,
+  INVENTORY_CATEGORIES,
+  InventoryCategoryId,
+  MarketCart,
+  StorageUpgradeId,
+  advancePendingDelivery,
+  checkoutWalkupMarket,
+  claimEmergencyCarePack,
+  consumeStockForCategory,
+  disableBetaMarketMode,
+  enableBetaMarketMode,
+  getBetaTipMultiplier,
+  getCategoryForBaristaAction,
+  getMarketTheme,
+  getStockRatiosMap,
+  isStockFull,
+  loadBetaInventoryFromStorage,
+  placeOnlineSupplierOrder,
+  purchaseStorageUpgrade,
+  rollFlashSaleCategory,
+  saveBetaInventoryToStorage,
+  unpackSupplyCrate,
+} from './game/marketInventory';
+import { APP_VERSION } from './game/appVersion';
+import {
+  hasUnreadWhatsNew,
+  markWhatsNewVersionSeen,
+  readLastSeenWhatsNewVersion,
+  shouldAutoOpenWhatsNewOnLaunch,
+} from './game/whatsNew';
 import { pwaManager, PwaEnvironmentStatus, shouldShowLandscapeCue } from './pwa/pwaManager';
 
 type ActiveModal =
@@ -107,6 +140,8 @@ type ActiveModal =
   | 'pwa'
   | 'export'
   | 'devnote'
+  | 'whatsnew'
+  | 'supplier'
   | 'cookiejar';
 
 export default function App() {
@@ -182,12 +217,27 @@ export default function App() {
   const [devNoteFirstLaunchPending, setDevNoteFirstLaunchPending] = useState<boolean>(
     () => !isAutostart && !readDeveloperNoteSeen()
   );
+  const [whatsNewSeenVersion, setWhatsNewSeenVersion] = useState<string | null>(() =>
+    readLastSeenWhatsNewVersion()
+  );
+  const [whatsNewAutoChecked, setWhatsNewAutoChecked] = useState<boolean>(false);
+  const [betaInventory, setBetaInventory] = useState<BetaInventoryState>(() =>
+    loadBetaInventoryFromStorage()
+  );
+  const [supplierHighlightCategory, setSupplierHighlightCategory] =
+    useState<InventoryCategoryId | null>(null);
+  const [emptyStockCategory, setEmptyStockCategory] = useState<InventoryCategoryId | null>(null);
+  const [walkupCart, setWalkupCart] = useState<MarketCart>({});
   const [tutorialStatus, setTutorialStatus] = useState<TutorialStatus>(() =>
     isAutostart ? 'completed' : readTutorialStatus()
   );
   const [tutorialBaselineServed, setTutorialBaselineServed] = useState<number>(
     () => gameState.totalCupsServed
   );
+
+  const unreadWhatsNew = hasUnreadWhatsNew(whatsNewSeenVersion, APP_VERSION.versionName);
+  const betaInventoryRef = useRef<BetaInventoryState>(betaInventory);
+  betaInventoryRef.current = betaInventory;
 
   const canvasMountRef = useRef<HTMLDivElement | null>(null);
   const sceneRef = useRef<KlasikCafeScene3D | null>(null);
@@ -282,6 +332,46 @@ export default function App() {
     sceneRef.current?.setCodexFocusMode(activeModal === 'recipes');
   }, [activeModal]);
 
+  // Persist isolated Beta Market & Inventory state & push 3D diegetic visual state to scene
+  useEffect(() => {
+    saveBetaInventoryToStorage(betaInventory);
+    const activeScenery = gameState.activeScenery || 'busy_street';
+    const pending = betaInventory.pendingDelivery;
+    const progress = pending
+      ? Math.max(0, Math.min(1, 1 - pending.etaSec / Math.max(1, pending.totalEtaSec)))
+      : 0;
+    sceneRef.current?.setBetaMarketVisualState({
+      enabled: betaInventory.enabled,
+      stockRatios: getStockRatiosMap(betaInventory),
+      stockFullFlags: {
+        beans: isStockFull(betaInventory, 'beans', 0, activeScenery),
+        milk: isStockFull(betaInventory, 'milk', 0, activeScenery),
+        syrup: isStockFull(betaInventory, 'syrup', 0, activeScenery),
+        cups: isStockFull(betaInventory, 'cups', 0, activeScenery),
+        pastries: isStockFull(betaInventory, 'pastries', 0, activeScenery),
+      },
+      hasPendingDelivery: Boolean(pending),
+      deliveryProgress: progress,
+      hasCrateAtDoor: Boolean(betaInventory.awaitingCrateUnpack),
+    });
+  }, [betaInventory, gameState.activeScenery, isSceneReady]);
+
+  // Tick online courier arrival countdown cleanly while Beta delivery is in transit
+  useEffect(() => {
+    if (!betaInventory.enabled || !betaInventory.pendingDelivery) return;
+    const id = window.setInterval(() => {
+      if (gameStateRef.current.phase !== 'playing') return;
+      setBetaInventory((prev) => {
+        const res = advancePendingDelivery(prev, 0.25);
+        if (res.crateJustArrived) {
+          soundEngine.playCrateDrop();
+        }
+        return res.nextState;
+      });
+    }, 250);
+    return () => window.clearInterval(id);
+  }, [betaInventory.enabled, Boolean(betaInventory.pendingDelivery)]);
+
   // Show the personal Developer Note automatically once on first launch right on the Title Screen
   useEffect(() => {
     if (!isLoading && gameState.phase === 'title' && devNoteFirstLaunchPending && activeModal === null) {
@@ -289,11 +379,193 @@ export default function App() {
     }
   }, [isLoading, gameState.phase, devNoteFirstLaunchPending, activeModal]);
 
+  // Auto-open "What's New" once per new version on returning launches (politely deferred if Dev Note is pending)
+  useEffect(() => {
+    if (whatsNewAutoChecked || isLoading || gameState.phase !== 'title' || activeModal !== null) {
+      return;
+    }
+    setWhatsNewAutoChecked(true);
+    if (
+      shouldAutoOpenWhatsNewOnLaunch({
+        seenVersion: whatsNewSeenVersion,
+        currentVersion: APP_VERSION.versionName,
+        isAutostart,
+        isDevNotePending: devNoteFirstLaunchPending,
+      })
+    ) {
+      setActiveModal('whatsnew');
+    }
+  }, [
+    whatsNewAutoChecked,
+    isLoading,
+    gameState.phase,
+    activeModal,
+    whatsNewSeenVersion,
+    isAutostart,
+    devNoteFirstLaunchPending,
+  ]);
+
   const handleCloseDeveloperNote = useCallback(() => {
     markDeveloperNoteSeen();
     setDevNoteFirstLaunchPending(false);
     setActiveModal((prev) => (prev === 'devnote' ? null : prev));
   }, []);
+
+  const handleOpenWhatsNew = useCallback(() => {
+    markWhatsNewVersionSeen(APP_VERSION.versionName);
+    setWhatsNewSeenVersion(APP_VERSION.versionName);
+    setActiveModal('whatsnew');
+  }, []);
+
+  const handleCloseWhatsNew = useCallback(() => {
+    markWhatsNewVersionSeen(APP_VERSION.versionName);
+    setWhatsNewSeenVersion(APP_VERSION.versionName);
+    setActiveModal((prev) => (prev === 'whatsnew' ? null : prev));
+  }, []);
+
+  const handleToggleBetaMarket = useCallback(() => {
+    soundEngine.init();
+    setBetaInventory((prev) => {
+      if (prev.enabled) {
+        setEmptyStockCategory(null);
+        setWalkupCart({});
+        return disableBetaMarketMode(prev);
+      }
+      return enableBetaMarketMode(prev, Date.now());
+    });
+  }, []);
+
+  const handleOpenSupplierApp = useCallback((highlightCat: InventoryCategoryId | null = null) => {
+    soundEngine.init();
+    setSupplierHighlightCategory(highlightCat);
+    setEmptyStockCategory(null);
+    setActiveModal('supplier');
+  }, []);
+
+  const handlePlaceOnlineOrder = useCallback((cart: MarketCart) => {
+    soundEngine.init();
+    const curGame = gameStateRef.current;
+    const curInv = betaInventoryRef.current;
+    const res = placeOnlineSupplierOrder(
+      curInv,
+      cart,
+      curGame.cash,
+      curGame.activeScenery,
+      curGame.equippedCatId
+    );
+    if (!res.ok) {
+      soundEngine.playErrorThud();
+      return;
+    }
+    const theme = getMarketTheme(curGame.activeScenery);
+    soundEngine.playMarketCheckout(theme.sfxProfile);
+    setBetaInventory(res.nextState);
+    setEmptyStockCategory(null);
+    setGameState((prev) => ({
+      ...prev,
+      cash: Math.max(0, prev.cash - res.costDeducted),
+      lastActionFeedback: `${theme.courierLabel} dispatched (-$${res.costDeducted})!`,
+    }));
+  }, []);
+
+  const handleUnpackSupplyCrate = useCallback(() => {
+    soundEngine.init();
+    const res = unpackSupplyCrate(betaInventoryRef.current);
+    if (!res.unpacked) return;
+    soundEngine.playCrateUnpack();
+    setBetaInventory(res.nextState);
+    setEmptyStockCategory(null);
+    setGameState((prev) => ({
+      ...prev,
+      lastActionFeedback: 'Supply crate unpacked — counter stations restocked!',
+    }));
+  }, []);
+
+  const handleClaimEmergencyCarePack = useCallback(() => {
+    soundEngine.init();
+    const curGame = gameStateRef.current;
+    const res = claimEmergencyCarePack(
+      betaInventoryRef.current,
+      curGame.cash,
+      curGame.activeScenery,
+      curGame.equippedCatId
+    );
+    if (!res.claimed) return;
+    soundEngine.playCrateUnpack();
+    setBetaInventory(res.nextState);
+    setEmptyStockCategory(null);
+    setGameState((prev) => ({
+      ...prev,
+      lastActionFeedback: 'Emergency Care Pack unpacked (+8 units to empty essentials)!',
+    }));
+  }, []);
+
+  const handlePurchaseStorageUpgrade = useCallback((upgradeId: StorageUpgradeId) => {
+    soundEngine.init();
+    const curGame = gameStateRef.current;
+    const res = purchaseStorageUpgrade(betaInventoryRef.current, upgradeId, curGame.cash);
+    if (!res.ok) {
+      soundEngine.playErrorThud();
+      return;
+    }
+    soundEngine.playCashRegister();
+    setBetaInventory(res.nextState);
+    setGameState((prev) => ({
+      ...prev,
+      cash: Math.max(0, prev.cash - res.costDeducted),
+      lastActionFeedback: `Storage expanded (-$${res.costDeducted})!`,
+    }));
+  }, []);
+
+  const handleAddWalkupPack = useCallback((category: InventoryCategoryId) => {
+    soundEngine.init();
+    const curInv = betaInventoryRef.current;
+    const scenery = gameStateRef.current.activeScenery;
+    setWalkupCart((prev) => {
+      const currentQty = prev[category] || 0;
+      if (isStockFull(curInv, category, currentQty, scenery)) {
+        soundEngine.playEmptyStockClick();
+        return prev;
+      }
+      soundEngine.playCeramicClink(1.18);
+      return { ...prev, [category]: currentQty + 1 };
+    });
+  }, []);
+
+  const handleCheckoutWalkupCart = useCallback(() => {
+    soundEngine.init();
+    const curGame = gameStateRef.current;
+    const curInv = betaInventoryRef.current;
+    const res = checkoutWalkupMarket(
+      curInv,
+      walkupCart,
+      curGame.cash,
+      curGame.activeScenery,
+      curGame.equippedCatId
+    );
+    if (!res.ok) {
+      soundEngine.playErrorThud();
+      return;
+    }
+    const theme = getMarketTheme(curGame.activeScenery);
+    soundEngine.playMarketCheckout(theme.sfxProfile);
+    setBetaInventory(res.nextState);
+    setWalkupCart({});
+    setEmptyStockCategory(null);
+    setGameState((prev) => ({
+      ...prev,
+      cash: Math.max(0, prev.cash - res.costDeducted),
+      lastActionFeedback: `Restocked at ${theme.stallName} (-$${res.costDeducted}, 0% fee)!`,
+    }));
+  }, [walkupCart]);
+
+  // Stable refs for 3D scene callbacks so scene mount never resets on Beta inventory updates
+  const openSupplierRef = useRef(handleOpenSupplierApp);
+  openSupplierRef.current = handleOpenSupplierApp;
+  const unpackCrateRef = useRef(handleUnpackSupplyCrate);
+  unpackCrateRef.current = handleUnpackSupplyCrate;
+  const addWalkupRef = useRef(handleAddWalkupPack);
+  addWalkupRef.current = handleAddWalkupPack;
 
   const handleSkipTutorial = useCallback(() => {
     writeTutorialStatus('skipped');
@@ -828,8 +1100,30 @@ export default function App() {
       if (!spec) return;
       const now = Date.now();
       const prev = gameStateRef.current;
-      const next = preparePastry(prev, pastryId, now);
       const appVersion = pwaManager.getStatus().appVersion;
+
+      // Beta Market Stock Guard: require Pastries stock > 0 before staging a pastry
+      if (betaInventoryRef.current.enabled) {
+        const stockRes = consumeStockForCategory(
+          betaInventoryRef.current,
+          'pastries',
+          prev.equippedCatId
+        );
+        if (!stockRes.allowed) {
+          soundEngine.playEmptyStockClick();
+          triggerBaristaHaptic('blocked_or_error', appVersion);
+          setEmptyStockCategory('pastries');
+          flashAnimBanner('Out of Fresh Pastries — tap Supplier App to restock!', 1800, false);
+          return;
+        }
+        const nextCheck = preparePastry(prev, pastryId, now);
+        if (nextCheck.preparedPastry === pastryId) {
+          setBetaInventory(stockRes.nextState);
+          setEmptyStockCategory((cur) => (cur === 'pastries' ? null : cur));
+        }
+      }
+
+      const next = preparePastry(prev, pastryId, now);
       if (next.preparedPastry !== pastryId) {
         soundEngine.playErrorThud();
         triggerBaristaHaptic('blocked_or_error', appVersion);
@@ -901,9 +1195,30 @@ export default function App() {
         return;
       }
 
+      // 2.5 Beta Market Stock Guard: require Cups & Lids stock > 0 to serve an order
+      if (betaInventoryRef.current.enabled) {
+        const cupStock = consumeStockForCategory(
+          betaInventoryRef.current,
+          'cups',
+          prev.equippedCatId
+        );
+        if (!cupStock.allowed) {
+          soundEngine.playEmptyStockClick();
+          triggerBaristaHaptic('blocked_or_error', appVersion);
+          setEmptyStockCategory('cups');
+          flashAnimBanner('Out of Cups & Lids — open Supplier App to restock!', 1800, false);
+          return;
+        }
+        setBetaInventory(cupStock.nextState);
+        setEmptyStockCategory((cur) => (cur === 'cups' ? null : cur));
+      }
+
       // 3. Valid Completed Drink — Two-Phase Timed Serve Lock (locks immediately, commits cleanly at completion)
       const serveDuration = getStepDurationMs(prev, 'serve_drink');
-      const earned = Math.max(0, Math.round(previewNext.cash - prev.cash));
+      const tipMult = getBetaTipMultiplier(betaInventoryRef.current, prev.activeScenery);
+      const baseEarned = Math.max(0, Math.round(previewNext.cash - prev.cash));
+      const everestBonus = tipMult > 1 ? Math.round(baseEarned * (tipMult - 1)) : 0;
+      const earned = baseEarned + everestBonus;
       const lock: ActiveStepAction = createActiveStepLock(
         prev,
         'serve_drink',
@@ -949,11 +1264,24 @@ export default function App() {
             { ...latest, activeStepLock: null },
             customerId
           );
-          const finalState: KlasikGameState = { ...committed, activeStepLock: null };
+          const extraTip =
+            everestBonus > 0 && committed.cash > latest.cash ? everestBonus : 0;
+          const finalState: KlasikGameState = {
+            ...committed,
+            cash: committed.cash + extraTip,
+            dailyRevenue: committed.dailyRevenue + extraTip,
+            lifetimeGrossIncome: (committed.lifetimeGrossIncome || 0) + extraTip,
+            lastActionFeedback:
+              extraTip > 0
+                ? `${committed.lastActionFeedback} · Everest Beta Tip +$${extraTip}`
+                : committed.lastActionFeedback,
+            activeStepLock: null,
+          };
           sceneRef.current?.updateGameState(finalState);
           if (
             finalState.lastActionFeedback.includes('Happy Tip') ||
-            finalState.lastActionFeedback.includes('Fast Service!')
+            finalState.lastActionFeedback.includes('Fast Service!') ||
+            extraTip > 0
           ) {
             soundEngine.playSpeedTipChime();
             flashAnimBanner(finalState.lastActionFeedback, 1900, false);
@@ -1062,6 +1390,31 @@ export default function App() {
         setGameState(previewNext);
         flashAnimBanner(`Locked: ${previewNext.lastActionFeedback}`, 1400, false);
         return;
+      }
+
+      // Beta Market Stock Guard: block step cleanly if ingredient pool is at 0
+      if (betaInventoryRef.current.enabled) {
+        const neededCat = getCategoryForBaristaAction(resolvedStep as BaristaStepActionType);
+        if (neededCat) {
+          const stockRes = consumeStockForCategory(
+            betaInventoryRef.current,
+            neededCat,
+            curState.equippedCatId
+          );
+          if (!stockRes.allowed) {
+            soundEngine.playEmptyStockClick();
+            triggerBaristaHaptic('blocked_or_error', appVersion);
+            setEmptyStockCategory(neededCat);
+            flashAnimBanner(
+              `Out of ${INVENTORY_CATEGORIES[neededCat].label} — open Supplier App to restock!`,
+              1800,
+              false
+            );
+            return;
+          }
+          setBetaInventory(stockRes.nextState);
+          setEmptyStockCategory((cur) => (cur === neededCat ? null : cur));
+        }
       }
 
       const stepDur = getStepDurationMs(
@@ -1386,6 +1739,20 @@ export default function App() {
           onEnterGoOutside: () => {
             if (gameStateRef.current.phase !== 'playing') return;
             handleEnterGoOutside();
+          },
+          onOpenSupplierApp: () => {
+            if (gameStateRef.current.phase !== 'playing') return;
+            openSupplierRef.current(null);
+          },
+          onUnpackSupplyCrate: () => {
+            if (gameStateRef.current.phase !== 'playing') return;
+            unpackCrateRef.current();
+          },
+          onTapMarketStallCategory: (cat) => {
+            addWalkupRef.current(cat);
+          },
+          onSelectOutdoorVantage: (vantage) => {
+            setOutdoorVantage(vantage);
           },
         }
       );
@@ -1794,6 +2161,10 @@ export default function App() {
           onOpenPwaModal={() => setActiveModal('pwa')}
           onOpenCodeExportModal={() => setActiveModal('export')}
           onOpenDeveloperNote={() => setActiveModal('devnote')}
+          onOpenWhatsNew={handleOpenWhatsNew}
+          hasUnreadWhatsNew={unreadWhatsNew}
+          betaMarketEnabled={betaInventory.enabled}
+          onToggleBetaMarket={handleToggleBetaMarket}
         />
       )}
 
@@ -1845,8 +2216,20 @@ export default function App() {
           onToggleRealismMode={handleToggleRealismMode}
           onRequestFullscreenLandscape={handleRequestFullscreenLandscape}
           onReplayTutorial={handleReplayTutorial}
+          betaInventory={betaInventory}
+          hasUnreadWhatsNew={unreadWhatsNew}
+          emptyStockCategory={emptyStockCategory}
+          onDismissEmptyStock={() => setEmptyStockCategory(null)}
+          onToggleBetaMarket={handleToggleBetaMarket}
+          onOpenSupplierApp={handleOpenSupplierApp}
+          onUnpackSupplyCrate={handleUnpackSupplyCrate}
+          onClaimEmergencyCarePack={handleClaimEmergencyCarePack}
           onOpenModal={(modal) => {
             if (modal === 'upgrades') setUpgradesInitialTab('upgrades');
+            if (modal === 'whatsnew') {
+              handleOpenWhatsNew();
+              return;
+            }
             setActiveModal(modal);
           }}
         />
@@ -1878,6 +2261,13 @@ export default function App() {
           waitingOrdersCount={
             gameState.customers.filter((c) => c.state === 'ordering').length
           }
+          betaInventory={betaInventory}
+          cash={gameState.cash}
+          equippedCatId={gameState.equippedCatId}
+          walkupCart={walkupCart}
+          onAddWalkupPack={handleAddWalkupPack}
+          onClearWalkupCart={() => setWalkupCart({})}
+          onCheckoutWalkupCart={handleCheckoutWalkupCart}
           onSelectVantage={handleSelectOutdoorVantage}
           onBackInside={handleExitGoOutside}
         />
@@ -1921,7 +2311,13 @@ export default function App() {
           gameState={gameState}
           appVersion={pwaStatus.appVersion}
           onResume={() => setGameState((prev) => ({ ...prev, phase: 'playing' }))}
-          onNextDayOrRetry={() => setGameState((prev) => startNextDayShift(prev))}
+          onNextDayOrRetry={() => {
+            setGameState((prev) => startNextDayShift(prev));
+            setBetaInventory((prev) => ({
+              ...prev,
+              flashSaleCategory: rollFlashSaleCategory(Date.now()),
+            }));
+          }}
           onReturnToTitle={() => setGameState((prev) => ({ ...prev, phase: 'title' }))}
           onOpenSaveExport={() => setActiveModal('export')}
         />
@@ -1990,6 +2386,8 @@ export default function App() {
             sceneRef.current?.getPatronOutfitThumbnail(id, climate) ?? ''
           }
           getCatThumbnail={(id) => sceneRef.current?.getCatThumbnail(id) ?? ''}
+          betaInventory={betaInventory}
+          onPurchaseStorageUpgrade={handlePurchaseStorageUpgrade}
           onClaimLoginReward={(rewardDay) => {
             soundEngine.playCashRegister();
             setGameState((prev) => claimLoginReward(prev, rewardDay));
@@ -2058,6 +2456,37 @@ export default function App() {
         <DeveloperNoteModal
           isFirstLaunch={devNoteFirstLaunchPending}
           onClose={handleCloseDeveloperNote}
+        />
+      )}
+
+      {activeModal === 'whatsnew' && (
+        <WhatsNewModal
+          betaMarketEnabled={betaInventory.enabled}
+          onEnableBetaMarket={() => {
+            if (!betaInventory.enabled) {
+              handleToggleBetaMarket();
+            }
+          }}
+          onClose={handleCloseWhatsNew}
+        />
+      )}
+
+      {activeModal === 'supplier' && betaInventory.enabled && (
+        <SupplierAppModal
+          betaInventory={betaInventory}
+          cash={gameState.cash}
+          activeScenery={gameState.activeScenery}
+          equippedCatId={gameState.equippedCatId}
+          highlightedCategory={supplierHighlightCategory}
+          onPlaceOnlineOrder={handlePlaceOnlineOrder}
+          onUnpackSupplyCrate={handleUnpackSupplyCrate}
+          onClaimEmergencyCarePack={handleClaimEmergencyCarePack}
+          onGoOutsideToStall={() => {
+            setActiveModal(null);
+            handleEnterGoOutside();
+            window.setTimeout(() => handleSelectOutdoorVantage('market'), 160);
+          }}
+          onClose={() => setActiveModal(null)}
         />
       )}
 

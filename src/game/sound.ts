@@ -1826,6 +1826,116 @@ class SoundEngine {
       osc.stop(t0 + 0.68);
     });
   }
+
+  // Market & Inventory Beta: Scenery-specific procedural checkout sound cues (all 9 sceneries)
+  public playMarketCheckout(profile: string): void {
+    if (this.isMuted) return;
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+
+    const melodyMap: Record<string, { type: OscillatorType; notes: number[]; step: number }> = {
+      bodega_bell: { type: 'triangle', notes: [784, 1046.5], step: 0.09 },
+      palengke_chime: { type: 'sine', notes: [587.3, 739.9, 880, 1174.6], step: 0.07 },
+      highland_chime: { type: 'sine', notes: [523.25, 659.25, 987.77], step: 0.085 },
+      konbini_jingle: { type: 'triangle', notes: [740, 587.3, 440, 587.3, 659.25, 880], step: 0.09 },
+      feira_groove: { type: 'triangle', notes: [440, 554.37, 659.25, 880], step: 0.07 },
+      synth_confirm: { type: 'sawtooth', notes: [523.25, 784, 1318.5], step: 0.065 },
+      parisian_bell: { type: 'sine', notes: [659.25, 784, 1046.5, 1318.5], step: 0.08 },
+      alpine_cowbell: { type: 'triangle', notes: [523.25, 659.25, 587.3], step: 0.1 },
+      everest_radio: { type: 'square', notes: [1200, 1520, 1200], step: 0.06 },
+    };
+    const spec = melodyMap[profile] || melodyMap.bodega_bell;
+    spec.notes.forEach((freq, idx) => {
+      const osc = ctx.createOscillator();
+      const filter = ctx.createBiquadFilter();
+      const gain = ctx.createGain();
+      osc.type = spec.type;
+      const t0 = now + idx * spec.step;
+      osc.frequency.setValueAtTime(freq, t0);
+      filter.type = 'lowpass';
+      filter.frequency.setValueAtTime(spec.type === 'sawtooth' || spec.type === 'square' ? 1850 : 3400, t0);
+      gain.gain.setValueAtTime(0.001, t0);
+      gain.gain.linearRampToValueAtTime(spec.type === 'square' ? 0.055 : 0.1, t0 + 0.014);
+      gain.gain.exponentialRampToValueAtTime(0.001, t0 + 0.26);
+      osc.connect(filter).connect(gain).connect(ctx.destination);
+      osc.start(t0);
+      osc.stop(t0 + 0.28);
+    });
+  }
+
+  // Soft muted double-tap when a barista station is blocked by 0 stock in Beta Mode
+  public playEmptyStockClick(): void {
+    if (this.isMuted) return;
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    [0, 0.09].forEach((offset, i) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(i === 0 ? 220 : 168, now + offset);
+      osc.frequency.exponentialRampToValueAtTime(110, now + offset + 0.07);
+      gain.gain.setValueAtTime(0.11, now + offset);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + offset + 0.08);
+      osc.connect(gain).connect(ctx.destination);
+      osc.start(now + offset);
+      osc.stop(now + offset + 0.085);
+    });
+  }
+
+  // Wooden supply crate arrival thud + gentle doorbell chime
+  public playCrateDrop(): void {
+    if (this.isMuted) return;
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const thud = ctx.createOscillator();
+    const tg = ctx.createGain();
+    thud.type = 'sine';
+    thud.frequency.setValueAtTime(135, now);
+    thud.frequency.exponentialRampToValueAtTime(42, now + 0.14);
+    tg.gain.setValueAtTime(0.2, now);
+    tg.gain.exponentialRampToValueAtTime(0.001, now + 0.16);
+    thud.connect(tg).connect(ctx.destination);
+    thud.start(now);
+    thud.stop(now + 0.17);
+
+    [659.25, 880].forEach((freq, idx) => {
+      const bell = ctx.createOscillator();
+      const bg = ctx.createGain();
+      bell.type = 'sine';
+      const t0 = now + 0.1 + idx * 0.11;
+      bell.frequency.setValueAtTime(freq, t0);
+      bg.gain.setValueAtTime(0.001, t0);
+      bg.gain.linearRampToValueAtTime(0.09, t0 + 0.015);
+      bg.gain.exponentialRampToValueAtTime(0.001, t0 + 0.34);
+      bell.connect(bg).connect(ctx.destination);
+      bell.start(t0);
+      bell.stop(t0 + 0.36);
+    });
+  }
+
+  // Crisp crate unpack & station restock confirmation sound
+  public playCrateUnpack(): void {
+    if (this.isMuted) return;
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    [440, 554.37, 659.25, 880].forEach((freq, idx) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'triangle';
+      const t0 = now + idx * 0.055;
+      osc.frequency.setValueAtTime(freq, t0);
+      gain.gain.setValueAtTime(0.001, t0);
+      gain.gain.linearRampToValueAtTime(0.09, t0 + 0.015);
+      gain.gain.exponentialRampToValueAtTime(0.001, t0 + 0.24);
+      osc.connect(gain).connect(ctx.destination);
+      osc.start(t0);
+      osc.stop(t0 + 0.26);
+    });
+  }
 }
 
 export const soundEngine = new SoundEngine();
