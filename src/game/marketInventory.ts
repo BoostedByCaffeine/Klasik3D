@@ -34,6 +34,15 @@ export type MarketSfxProfile =
   | 'alpine_cowbell'
   | 'everest_radio';
 
+export type MarketAccessType =
+  | 'indoor_store'
+  | 'corner_stall'
+  | 'mobile_van'
+  | 'online_only';
+
+/** Brazilian Favela open-back mobile market van spawns randomly on ~40% of shifts. */
+export const FAVELA_VAN_SPAWN_CHANCE = 0.4;
+
 export type MarketCourierStyle =
   | 'standard_scooter'
   | 'local_trike'
@@ -182,9 +191,14 @@ export const STORAGE_UPGRADES: readonly StorageUpgradeSpec[] = [
 
 export interface SceneryMarketTheme {
   readonly sceneryId: SceneryId;
+  readonly accessType: MarketAccessType;
   readonly stallName: string;
+  readonly marketEntryLabel: string;
   readonly vendorSubtitle: string;
+  readonly vendorName: string;
+  readonly vendorRoleLabel: string;
   readonly courierLabel: string;
+  readonly courierDetailLabel: string;
   readonly courierStyle: MarketCourierStyle;
   readonly sfxProfile: MarketSfxProfile;
   readonly regionalPerkLabel: string;
@@ -205,9 +219,14 @@ export interface SceneryMarketTheme {
 export const MARKET_THEMES: Record<SceneryId, SceneryMarketTheme> = {
   busy_street: {
     sceneryId: 'busy_street',
-    stallName: 'Corner Bodega Stand',
-    vendorSubtitle: 'Neighborhood Wholesale Market',
+    accessType: 'indoor_store',
+    stallName: 'Corner Bodega Grocery',
+    marketEntryLabel: 'Enter Grocery',
+    vendorSubtitle: 'Across-the-Road Neighborhood Grocer',
+    vendorName: 'Tito Marco',
+    vendorRoleLabel: 'Neighborhood Grocer',
     courierLabel: 'City Delivery Scooter',
+    courierDetailLabel: 'Express scooter courier with insulated crate',
     courierStyle: 'standard_scooter',
     sfxProfile: 'bodega_bell',
     regionalPerkLabel: 'Balanced standard pricing · 10% off Cups & Lids',
@@ -219,9 +238,14 @@ export const MARKET_THEMES: Record<SceneryId, SceneryMarketTheme> = {
   },
   mayon_volcano: {
     sceneryId: 'mayon_volcano',
-    stallName: 'Bicol Palengke & Sari-Sari',
-    vendorSubtitle: 'String-Lit Roadside Market',
+    accessType: 'corner_stall',
+    stallName: 'Bicol Palengke Corner',
+    marketEntryLabel: 'Souvenir Corner',
+    vendorSubtitle: 'Far-Corner Souvenir Plaza Stall',
+    vendorName: 'Ate Marisol',
+    vendorRoleLabel: 'Bicol Market Vendor',
     courierLabel: 'Local Trike & Scooter',
+    courierDetailLabel: 'Bicol passenger trike outfitted with supply baskets',
     courierStyle: 'local_trike',
     sfxProfile: 'palengke_chime',
     regionalPerkLabel: '25% off Cups & Lids · +15% bundle yield',
@@ -234,12 +258,17 @@ export const MARKET_THEMES: Record<SceneryId, SceneryMarketTheme> = {
   },
   hilltop_city_lights: {
     sceneryId: 'hilltop_city_lights',
-    stallName: 'Highland Ridge Night-Stand',
-    vendorSubtitle: 'Overlook Roastery & Supply',
-    courierLabel: 'Ridge Cafe Moto Courier',
+    accessType: 'online_only',
+    stallName: 'Ridge Express Supply',
+    marketEntryLabel: 'Online Delivery',
+    vendorSubtitle: 'Online Phone Delivery Only',
+    vendorName: 'Kuya Dex',
+    vendorRoleLabel: 'Highland Café-Racer Courier',
+    courierLabel: 'Ridge Café-Racer Moto',
+    courierDetailLabel: 'Night-lit café-racer motorcycle & leather-jacket rider',
     courierStyle: 'ridge_moto',
     sfxProfile: 'highland_chime',
-    regionalPerkLabel: '20% off Coffee Beans & Syrups',
+    regionalPerkLabel: 'Online Only · 20% off Coffee Beans & Syrups',
     accentHex: '#38bdf8',
     canopyPrimaryHex: 0x1e3a5f,
     canopySecondaryHex: 0xe2e8f0,
@@ -248,9 +277,14 @@ export const MARKET_THEMES: Record<SceneryId, SceneryMarketTheme> = {
   },
   japanese_tranquility: {
     sceneryId: 'japanese_tranquility',
-    stallName: 'Shotengai Konbini Stall',
-    vendorSubtitle: 'Lantern-Lit Matcha & Dairy Shop',
+    accessType: 'indoor_store',
+    stallName: 'Kura Machiya Grocery',
+    marketEntryLabel: 'Enter Machiya',
+    vendorSubtitle: 'Ancient Wooden Store Across the Lane',
+    vendorName: 'Master Kenzo',
+    vendorRoleLabel: 'Traditional Machiya Grocer',
     courierLabel: 'Compact Kei-Scooter',
+    courierDetailLabel: 'Vintage Kyoto delivery moped with lacquered box',
     courierStyle: 'kei_scooter',
     sfxProfile: 'konbini_jingle',
     regionalPerkLabel: '25% off Milk & Syrup Packs',
@@ -262,12 +296,17 @@ export const MARKET_THEMES: Record<SceneryId, SceneryMarketTheme> = {
   },
   brazilian_favela: {
     sceneryId: 'brazilian_favela',
-    stallName: 'Feira Street Roaster Stall',
-    vendorSubtitle: 'Fresh-Roasted Highland Beans',
+    accessType: 'mobile_van',
+    stallName: 'Feira Van Market',
+    marketEntryLabel: 'Market Van',
+    vendorSubtitle: 'Rare Roadside Open-Back Roaster Van',
+    vendorName: 'Seu Rafael',
+    vendorRoleLabel: 'Mobile Roaster Vendor',
     courierLabel: 'Nimble Street Moto',
+    courierDetailLabel: 'Hillside delivery bike weaving up favela streets',
     courierStyle: 'street_moto',
     sfxProfile: 'feira_groove',
-    regionalPerkLabel: '30% off Coffee Beans',
+    regionalPerkLabel: '30% off Coffee Beans · Rare ~40% shift van',
     accentHex: '#22c55e',
     canopyPrimaryHex: 0x15803d,
     canopySecondaryHex: 0xfacc15,
@@ -276,9 +315,14 @@ export const MARKET_THEMES: Record<SceneryId, SceneryMarketTheme> = {
   },
   cyberpunk_neon: {
     sceneryId: 'cyberpunk_neon',
-    stallName: 'Holographic Synth-Kiosk',
-    vendorSubtitle: '24/7 Automated Supply Node',
+    accessType: 'indoor_store',
+    stallName: 'Neo-Mart 2099 Counter',
+    marketEntryLabel: 'Enter Neo-Mart',
+    vendorSubtitle: 'Across-the-Road Neon Supply Store',
+    vendorName: 'Nova-7',
+    vendorRoleLabel: 'Cyber-Clerk',
     courierLabel: 'Autonomous Hover-Drone',
+    courierDetailLabel: 'Twin-rotor cyber drone with neon supply pod',
     courierStyle: 'hover_drone',
     sfxProfile: 'synth_confirm',
     regionalPerkLabel: 'Rotating 35% Flash Sale item every shift',
@@ -291,12 +335,17 @@ export const MARKET_THEMES: Record<SceneryId, SceneryMarketTheme> = {
   },
   eiffel_tower: {
     sceneryId: 'eiffel_tower',
-    stallName: 'Marché & Patisserie Cart',
-    vendorSubtitle: 'Parisian Boulangerie Stand',
-    courierLabel: 'Wicker-Basket Bicycle',
+    accessType: 'online_only',
+    stallName: 'Maison Porteur Delivery',
+    marketEntryLabel: 'Online Delivery',
+    vendorSubtitle: 'Online Phone Delivery Only',
+    vendorName: 'Henri',
+    vendorRoleLabel: 'Parisian Cargo Cyclist',
+    courierLabel: 'Parisian Porteur Bicycle',
+    courierDetailLabel: 'Wicker-basket porteur bike & beret-wearing boulanger',
     courierStyle: 'parisian_bicycle',
     sfxProfile: 'parisian_bell',
-    regionalPerkLabel: '30% off Fresh Pastries',
+    regionalPerkLabel: 'Online Only · 30% off Fresh Pastries',
     accentHex: '#fbbf24',
     canopyPrimaryHex: 0x1d4ed8,
     canopySecondaryHex: 0xf8fafc,
@@ -305,12 +354,17 @@ export const MARKET_THEMES: Record<SceneryId, SceneryMarketTheme> = {
   },
   switzerland_hilltop: {
     sceneryId: 'switzerland_hilltop',
-    stallName: 'Alpine Dairy Chalet Stand',
-    vendorSubtitle: 'Snow-Dusted Mountain Creamery',
-    courierLabel: 'Alpine Snow Courier',
+    accessType: 'online_only',
+    stallName: 'Alpine Dairy Express',
+    marketEntryLabel: 'Online Delivery',
+    vendorSubtitle: 'Online Phone Delivery Only',
+    vendorName: 'Lukas',
+    vendorRoleLabel: 'Alpine Snow Courier',
+    courierLabel: 'Alpine Tracked Snow-Sled',
+    courierDetailLabel: 'Twin-ski alpine snow-scooter & winter-parka courier',
     courierStyle: 'alpine_sled',
     sfxProfile: 'alpine_cowbell',
-    regionalPerkLabel: '25% off Milk + 20% extra milk yield',
+    regionalPerkLabel: 'Online Only · 25% off Milk + 20% extra yield',
     accentHex: '#7dd3fc',
     canopyPrimaryHex: 0x991b1b,
     canopySecondaryHex: 0xf1f5f9,
@@ -320,12 +374,17 @@ export const MARKET_THEMES: Record<SceneryId, SceneryMarketTheme> = {
   },
   mt_everest: {
     sceneryId: 'mt_everest',
-    stallName: 'Base-Camp Supply Tent',
-    vendorSubtitle: 'High-Altitude Radio Manifest',
-    courierLabel: 'Expedition Supply Runner',
+    accessType: 'online_only',
+    stallName: 'Khumbu Supply Dispatch',
+    marketEntryLabel: 'Online Delivery',
+    vendorSubtitle: 'Online Phone Delivery Only',
+    vendorName: 'Tenzin',
+    vendorRoleLabel: 'High-Altitude Sherpa Runner',
+    courierLabel: 'Expedition Sherpa Carrier',
+    courierDetailLabel: 'High-altitude sherpa porter with framed expedition pack',
     courierStyle: 'expedition_runner',
     sfxProfile: 'everest_radio',
-    regionalPerkLabel: '+20% high-altitude supply cost · +35% Beta tips',
+    regionalPerkLabel: 'Online Only · +20% altitude cost · +35% Beta tips',
     accentHex: '#93c5fd',
     canopyPrimaryHex: 0xea580c,
     canopySecondaryHex: 0xe2e8f0,
@@ -461,7 +520,24 @@ export interface BetaInventoryState {
   readonly pendingDelivery: PendingSupplyDelivery | null;
   readonly awaitingCrateUnpack: Partial<Record<InventoryCategoryId, number>> | null;
   readonly flashSaleCategory: InventoryCategoryId;
+  /** True when the rare Brazilian Favela mobile market van (~40% per shift) is parked outside. */
+  readonly favelaVanPresent: boolean;
   readonly totalRestocksCompleted: number;
+}
+
+export function rollFavelaVanPresence(randomRoll: number = Math.random()): boolean {
+  return randomRoll < FAVELA_VAN_SPAWN_CHANCE;
+}
+
+export function isPhysicalMarketAvailable(
+  state: Pick<BetaInventoryState, 'enabled' | 'favelaVanPresent'>,
+  sceneryId: SceneryId
+): boolean {
+  if (!state.enabled) return false;
+  const theme = getMarketTheme(sceneryId);
+  if (theme.accessType === 'online_only') return false;
+  if (theme.accessType === 'mobile_van') return Boolean(state.favelaVanPresent);
+  return true;
 }
 
 export function getMarketTheme(sceneryId: SceneryId): SceneryMarketTheme {
@@ -503,7 +579,10 @@ export function buildFullStockRecord(
   };
 }
 
-export function createInitialBetaInventoryState(enabled = false): BetaInventoryState {
+export function createInitialBetaInventoryState(
+  enabled = false,
+  favelaVanRoll: number = Math.random()
+): BetaInventoryState {
   const storageUpgrades: Record<StorageUpgradeId, number> = {
     twin_bean_hopper: 0,
     commercial_mini_fridge: 0,
@@ -518,6 +597,7 @@ export function createInitialBetaInventoryState(enabled = false): BetaInventoryS
     pendingDelivery: null,
     awaitingCrateUnpack: null,
     flashSaleCategory: 'beans',
+    favelaVanPresent: rollFavelaVanPresence(favelaVanRoll),
     totalRestocksCompleted: 0,
   };
 }
@@ -527,9 +607,22 @@ export function rollFlashSaleCategory(seedValue: number = Date.now()): Inventory
   return INVENTORY_CATEGORY_ORDER[idx];
 }
 
+export function rollShiftMarketEvents(
+  state: BetaInventoryState,
+  seedValue: number = Date.now(),
+  favelaVanRoll: number = Math.random()
+): BetaInventoryState {
+  return {
+    ...state,
+    flashSaleCategory: rollFlashSaleCategory(seedValue),
+    favelaVanPresent: rollFavelaVanPresence(favelaVanRoll),
+  };
+}
+
 export function enableBetaMarketMode(
   state: BetaInventoryState,
-  seedValue: number = Date.now()
+  seedValue: number = Date.now(),
+  favelaVanRoll: number = Math.random()
 ): BetaInventoryState {
   if (state.enabled) return state;
   // First activation initializes all 5 pools at 100% full so testers are never soft-locked.
@@ -542,6 +635,9 @@ export function enableBetaMarketMode(
     initializedOnce: true,
     stock: nextStock,
     flashSaleCategory: state.flashSaleCategory || rollFlashSaleCategory(seedValue),
+    favelaVanPresent: state.initializedOnce
+      ? Boolean(state.favelaVanPresent)
+      : rollFavelaVanPresence(favelaVanRoll),
   };
 }
 
@@ -1077,6 +1173,10 @@ export function loadBetaInventoryFromStorage(): BetaInventoryState {
       pendingDelivery: parsed.pendingDelivery ?? null,
       awaitingCrateUnpack: parsed.awaitingCrateUnpack ?? null,
       flashSaleCategory: flash,
+      favelaVanPresent:
+        typeof parsed.favelaVanPresent === 'boolean'
+          ? parsed.favelaVanPresent
+          : rollFavelaVanPresence(),
       totalRestocksCompleted: Math.max(0, Number(parsed.totalRestocksCompleted || 0)),
     };
   } catch {

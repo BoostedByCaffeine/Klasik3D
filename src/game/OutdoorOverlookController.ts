@@ -67,6 +67,51 @@ export function resolveOutdoorVantageForScenery(
   sceneryId: SceneryId
 ): OutdoorVantageSpec {
   const base = OUTDOOR_VANTAGES[key] || OUTDOOR_VANTAGES.porch;
+
+  if (key === 'market') {
+    // 1. Enterable Indoor Grocery / Machiya / Neo-Mart Counter Room (isolated underground bay at 0, -18, 0)
+    if (
+      sceneryId === 'busy_street' ||
+      sceneryId === 'japanese_tranquility' ||
+      sceneryId === 'cyberpunk_neon'
+    ) {
+      return {
+        ...base,
+        label:
+          sceneryId === 'japanese_tranquility'
+            ? 'Machiya Store'
+            : sceneryId === 'cyberpunk_neon'
+            ? 'Neo-Mart 2099'
+            : 'Grocery Counter',
+        pos: [0.0, -16.38, 2.65],
+        baseYaw: 0,
+        basePitch: -0.08,
+      };
+    }
+    // 2. Mayon Volcano: dedicated far-corner souvenir plaza stall (well off the street passerby lane!)
+    if (sceneryId === 'mayon_volcano') {
+      return {
+        ...base,
+        label: 'Souvenir Corner',
+        pos: [15.45, 1.66, -17.35],
+        baseYaw: -0.34,
+        basePitch: -0.09,
+      };
+    }
+    // 3. Brazilian Favela: rare roadside open-back market van facing west (-X) along curb
+    if (sceneryId === 'brazilian_favela') {
+      return {
+        ...base,
+        label: 'Market Van',
+        pos: [7.45, 1.66, -9.2],
+        baseYaw: -Math.PI * 0.5,
+        basePitch: -0.04,
+      };
+    }
+    // 4. Online-Only destinations (Hilltop, Eiffel, Switzerland, Mt. Everest): no physical stall
+    return OUTDOOR_VANTAGES.porch;
+  }
+
   if (key !== 'overlook') return base;
 
   if (sceneryId === 'hilltop_city_lights') {

@@ -1,17 +1,22 @@
 import React, { useEffect, useState } from 'react';
 import {
   AlertTriangle,
+  BatteryFull,
   Coffee,
   Croissant,
   CupSoda,
   LifeBuoy,
+  MapPin,
   Milk,
   Minus,
   PackageCheck,
   Plus,
   ShoppingBag,
+  Signal,
   Sparkles,
+  Store,
   Truck,
+  Wifi,
   X,
 } from 'lucide-react';
 import {
@@ -25,6 +30,7 @@ import {
   getCategoryStockRatio,
   getMarketTheme,
   getMaxCapacity,
+  isPhysicalMarketAvailable,
   isStockFull,
   isStockLow,
   quoteCategoryPack,
@@ -37,6 +43,7 @@ interface SupplierAppModalProps {
   cash: number;
   activeScenery: SceneryId;
   equippedCatId: CafeCatId;
+  cafeClockLabel?: string;
   highlightedCategory?: InventoryCategoryId | null;
   onPlaceOnlineOrder: (cart: MarketCart) => void;
   onUnpackSupplyCrate: () => void;
@@ -50,7 +57,7 @@ const renderCategoryIcon = (cat: InventoryCategoryId) => {
     case 'beans':
       return <Coffee className="w-4 h-4 text-amber-400 shrink-0" strokeWidth={2.1} />;
     case 'milk':
-      return <Milk className="w-4 h-4 text-slate-200 shrink-0" strokeWidth={2.1} />;
+      return <Milk className="w-4 h-4 text-sky-200 shrink-0" strokeWidth={2.1} />;
     case 'syrup':
       return <Sparkles className="w-4 h-4 text-emerald-400 shrink-0" strokeWidth={2.1} />;
     case 'cups':
@@ -65,6 +72,7 @@ export const SupplierAppModal: React.FC<SupplierAppModalProps> = ({
   cash,
   activeScenery,
   equippedCatId,
+  cafeClockLabel = '9:41 AM',
   highlightedCategory = null,
   onPlaceOnlineOrder,
   onUnpackSupplyCrate,
@@ -93,6 +101,7 @@ export const SupplierAppModal: React.FC<SupplierAppModalProps> = ({
   const theme = getMarketTheme(activeScenery);
   const catSpec = getCafeCatSpec(equippedCatId);
   const catPerk = getCatMarketPerk(equippedCatId);
+  const physicalMarketOpen = isPhysicalMarketAvailable(betaInventory, activeScenery);
   const quote = quoteMarketCart(
     cart,
     'online',
@@ -128,301 +137,389 @@ export const SupplierAppModal: React.FC<SupplierAppModalProps> = ({
   return (
     <div
       data-testid="supplier-app-modal"
-      className="absolute inset-0 hud-safe-frame z-50 flex items-center justify-center bg-black/72 p-2.5 sm:p-4"
+      className="absolute inset-0 hud-safe-frame z-50 flex items-center justify-end sm:justify-center sm:pl-[20%] bg-black/52 p-2 sm:p-4"
       role="dialog"
       aria-modal="true"
       aria-labelledby="supplier-app-title"
       onClick={onClose}
     >
+      {/* Realistic Matte-Titanium Smartphone Hardware Chassis */}
       <div
-        className="w-full max-w-2xl max-h-full flex flex-col rounded-2xl bg-[#111114] border border-white/14 text-zinc-100 shadow-[0_24px_64px_-12px_rgba(0,0,0,0.88)] overflow-hidden"
+        className="relative w-full max-w-[392px] h-full max-h-[680px] rounded-[40px] p-[9px] bg-gradient-to-b from-[#3f3f46] via-[#27272a] to-[#18181b] shadow-[0_32px_72px_-12px_rgba(0,0,0,0.92),inset_0_1px_1px_rgba(255,255,255,0.22)] flex flex-col"
         onClick={(e) => e.stopPropagation()}
       >
-        {/* Header */}
-        <div className="flex items-center justify-between gap-3 px-4 py-3.5 border-b border-white/10 shrink-0">
-          <div className="min-w-0">
-            <div className="text-[11px] text-zinc-400 truncate">
-              Online Supplier · Beta · {theme.courierLabel}
-            </div>
-            <h2
-              id="supplier-app-title"
-              className="text-base sm:text-lg font-bold tracking-tight text-white truncate"
-            >
-              Klasik Express Supply
-            </h2>
-          </div>
+        {/* Side machined volume & power buttons */}
+        <div
+          aria-hidden="true"
+          className="hidden sm:block absolute -left-[3px] top-24 w-[3px] h-9 rounded-l bg-[#52525b]"
+        />
+        <div
+          aria-hidden="true"
+          className="hidden sm:block absolute -left-[3px] top-36 w-[3px] h-11 rounded-l bg-[#52525b]"
+        />
+        <div
+          aria-hidden="true"
+          className="hidden sm:block absolute -right-[3px] top-32 w-[3px] h-14 rounded-r bg-[#52525b]"
+        />
 
-          <div className="flex items-center gap-2 shrink-0">
-            <span
-              data-testid="supplier-cash-readout"
-              className="text-xs sm:text-sm font-mono font-bold tabular-nums text-emerald-300 px-2.5 py-1 rounded-lg bg-emerald-950/60 border border-emerald-500/30"
-            >
-              ${Math.round(cash).toLocaleString()}
-            </span>
-            <button
-              type="button"
-              data-testid="btn-close-supplier-app"
-              onClick={onClose}
-              aria-label="Close Supplier App"
-              className="w-9 h-9 rounded-lg bg-white/[0.06] hover:bg-white/[0.14] border border-white/12 flex items-center justify-center text-zinc-200 cursor-pointer transition-colors"
-            >
-              <X className="w-4 h-4" strokeWidth={2.2} />
-            </button>
-          </div>
-        </div>
-
-        {/* Regional Perk + Cat Bonus Summary Strip */}
-        <div className="px-4 py-2.5 bg-white/[0.03] border-b border-white/10 flex flex-wrap items-center justify-between gap-2 text-xs shrink-0">
-          <div className="text-zinc-300">
-            <span className="font-semibold text-amber-300">{theme.stallName}</span>
-            <span className="mx-1.5 text-zinc-600">·</span>
-            <span>{theme.regionalPerkLabel}</span>
-          </div>
-          <div className="text-zinc-400">
-            <span>{catSpec.name}:</span>{' '}
-            <span className="text-zinc-200">{catPerk.summary}</span>
-          </div>
-        </div>
-
-        {/* Pending Courier / Waiting Crate / Broke Care-Pack Action Banners */}
-        <div className="overflow-y-auto no-scrollbar p-4 space-y-3">
-          {deliveryActive && betaInventory.pendingDelivery && (
+        {/* Inner OLED Smartphone Display */}
+        <div className="flex-1 min-h-0 rounded-[32px] bg-[#0B0C10] border border-white/10 text-zinc-100 flex flex-col overflow-hidden">
+          {/* Phone Status Bar + Dynamic Island */}
+          <div className="px-5 pt-2.5 pb-1.5 flex items-center justify-between text-[11px] font-mono font-semibold text-zinc-200 shrink-0 select-none">
+            <span className="tabular-nums tracking-tight">{cafeClockLabel}</span>
             <div
-              data-testid="supplier-delivery-progress"
-              className="p-3 rounded-xl bg-amber-500/12 border border-amber-400/35 flex items-center justify-between gap-3"
+              aria-hidden="true"
+              className="w-24 h-5 rounded-full bg-black border border-white/10 flex items-center justify-end pr-2"
             >
-              <div className="flex items-center gap-2.5 min-w-0">
-                <Truck className="w-4 h-4 text-amber-300 shrink-0" strokeWidth={2.2} />
-                <div className="text-xs min-w-0">
-                  <div className="font-semibold text-amber-200">
-                    {betaInventory.pendingDelivery.courierLabel} en route
-                  </div>
-                  <div className="text-zinc-300">
-                    Supply crate arrives at your front door shortly.
-                  </div>
-                </div>
+              <span className="w-2 h-2 rounded-full bg-[#1e293b] border border-[#38bdf8]/40" />
+            </div>
+            <div className="flex items-center gap-1.5 text-zinc-200">
+              <Signal className="w-3 h-3" strokeWidth={2.3} />
+              <Wifi className="w-3 h-3" strokeWidth={2.3} />
+              <BatteryFull className="w-3.5 h-3.5 text-emerald-400" strokeWidth={2.2} />
+            </div>
+          </div>
+
+          {/* Klasik Express App Top Bar */}
+          <div className="px-4 py-2.5 border-b border-white/10 flex items-center justify-between gap-2 bg-[#111319] shrink-0">
+            <div className="min-w-0">
+              <div className="text-[10px] font-mono uppercase tracking-wider text-amber-300 truncate">
+                Barista Supply Phone · Beta
               </div>
-              <span className="text-sm font-mono font-bold tabular-nums text-amber-300 shrink-0">
-                {Math.ceil(betaInventory.pendingDelivery.etaSec)}s
+              <h2
+                id="supplier-app-title"
+                className="text-sm sm:text-base font-bold tracking-tight text-white truncate"
+              >
+                Klasik Express
+              </h2>
+            </div>
+
+            <div className="flex items-center gap-1.5 shrink-0">
+              <span
+                data-testid="supplier-cash-readout"
+                className="text-xs font-mono font-bold tabular-nums text-emerald-300 px-2 py-1 rounded-lg bg-emerald-950/70 border border-emerald-500/35"
+              >
+                ${Math.round(cash).toLocaleString()}
               </span>
-            </div>
-          )}
-
-          {crateWaiting && (
-            <div
-              data-testid="supplier-crate-ready-banner"
-              className="p-3 rounded-xl bg-emerald-500/12 border border-emerald-400/35 flex items-center justify-between gap-3"
-            >
-              <div className="flex items-center gap-2.5 min-w-0">
-                <PackageCheck className="w-4 h-4 text-emerald-300 shrink-0" strokeWidth={2.2} />
-                <div className="text-xs">
-                  <div className="font-semibold text-emerald-200">Supply Crate Delivered</div>
-                  <div className="text-zinc-300">Unpack now to refill your counter stations.</div>
-                </div>
-              </div>
               <button
                 type="button"
-                data-testid="btn-supplier-unpack-crate"
-                onClick={() => {
-                  onUnpackSupplyCrate();
-                  onClose();
-                }}
-                className="px-3.5 py-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-zinc-950 text-xs font-bold whitespace-nowrap shrink-0 cursor-pointer transition-colors"
+                data-testid="btn-close-supplier-app"
+                onClick={onClose}
+                aria-label="Put Down Barista Phone"
+                className="w-8 h-8 rounded-full bg-white/[0.08] hover:bg-white/[0.16] border border-white/12 flex items-center justify-center text-zinc-200 cursor-pointer transition-colors"
               >
-                Unpack Crate
+                <X className="w-4 h-4" strokeWidth={2.2} />
               </button>
             </div>
-          )}
-
-          {carePackEligible && (
-            <div
-              data-testid="supplier-emergency-care-pack"
-              className="p-3 rounded-xl bg-rose-500/12 border border-rose-400/35 flex flex-wrap items-center justify-between gap-3"
-            >
-              <div className="flex items-center gap-2.5 min-w-0">
-                <LifeBuoy className="w-4 h-4 text-rose-300 shrink-0" strokeWidth={2.2} />
-                <div className="text-xs">
-                  <div className="font-semibold text-rose-200">Low Funds Protection Available</div>
-                  <div className="text-zinc-300">
-                    Claim a free Emergency Care Pack (+8 units for empty essentials) to keep brewing.
-                  </div>
-                </div>
-              </div>
-              <button
-                type="button"
-                data-testid="btn-claim-emergency-care-pack"
-                onClick={() => {
-                  onClaimEmergencyCarePack();
-                  onClose();
-                }}
-                className="px-3.5 py-2 rounded-lg bg-rose-400 hover:bg-rose-300 text-zinc-950 text-xs font-bold whitespace-nowrap shrink-0 cursor-pointer transition-colors"
-              >
-                Claim Free Care Pack
-              </button>
-            </div>
-          )}
-
-          {/* 5 Ingredient Category Rows */}
-          <div className="divide-y divide-white/10 border border-white/10 rounded-xl bg-[#16161A]">
-            {INVENTORY_CATEGORY_ORDER.map((cat) => {
-              const spec = INVENTORY_CATEGORIES[cat];
-              const cur = betaInventory.stock[cat] ?? 0;
-              const max = getMaxCapacity(cat, betaInventory.storageUpgrades);
-              const ratio = getCategoryStockRatio(betaInventory, cat);
-              const pct = Math.round(ratio * 100);
-              const qty = cart[cat] || 0;
-              const lockedFull = isStockFull(betaInventory, cat, 0, activeScenery);
-              const capReachedWithCart = isStockFull(betaInventory, cat, qty, activeScenery);
-              const low = isStockLow(betaInventory, cat);
-              const priceInfo = quoteCategoryPack(
-                cat,
-                activeScenery,
-                equippedCatId,
-                betaInventory.flashSaleCategory
-              );
-              const isHighlighted = highlightedCategory === cat;
-
-              return (
-                <div
-                  key={cat}
-                  data-testid={`supplier-row-${cat}`}
-                  className={`p-3 flex flex-wrap sm:flex-nowrap items-center justify-between gap-3 ${
-                    isHighlighted ? 'bg-amber-500/[0.07]' : ''
-                  }`}
-                >
-                  {/* Left: Category Name & Stock Meter */}
-                  <div className="min-w-0 flex-1 space-y-1.5">
-                    <div className="flex items-center gap-2">
-                      {renderCategoryIcon(cat)}
-                      <span className="text-sm font-semibold text-white truncate">
-                        {spec.label}
-                      </span>
-                      {low && (
-                        <span className="inline-flex items-center gap-1 text-[11px] font-medium text-rose-300">
-                          <AlertTriangle className="w-3 h-3 shrink-0" strokeWidth={2.2} />
-                          <span>{cur === 0 ? 'Empty' : 'Low Stock'}</span>
-                        </span>
-                      )}
-                      {priceInfo.isFlashSale && (
-                        <span className="text-[11px] font-semibold text-cyan-300">
-                          · Flash Sale -{priceInfo.discountPct}%
-                        </span>
-                      )}
-                      {!priceInfo.isFlashSale && priceInfo.discountPct > 0 && (
-                        <span className="text-[11px] font-medium text-emerald-300">
-                          · -{priceInfo.discountPct}%
-                        </span>
-                      )}
-                    </div>
-
-                    <div className="flex items-center gap-2.5">
-                      <div className="flex-1 h-2 rounded-full bg-zinc-800 overflow-hidden max-w-[200px]">
-                        <div
-                          className={`h-full transition-all duration-200 ${
-                            cur === 0
-                              ? 'bg-rose-500'
-                              : low
-                              ? 'bg-amber-400'
-                              : lockedFull
-                              ? 'bg-emerald-400'
-                              : 'bg-zinc-200'
-                          }`}
-                          style={{ width: `${Math.max(0, Math.min(100, pct))}%` }}
-                        />
-                      </div>
-                      <span className="text-xs font-mono tabular-nums text-zinc-300 whitespace-nowrap">
-                        {cur}/{max} ({pct}%)
-                      </span>
-                    </div>
-
-                    <div className="text-[11px] text-zinc-400 tabular-nums">
-                      Pack: +{priceInfo.packUnits} {spec.unitLabel} · ${priceInfo.unitCost}
-                    </div>
-                  </div>
-
-                  {/* Right: Stock Full Lock OR Stepper Controls */}
-                  <div className="flex items-center gap-2 shrink-0">
-                    {lockedFull ? (
-                      <span
-                        data-testid={`supplier-stock-full-${cat}`}
-                        className="px-3 py-1.5 rounded-lg bg-zinc-800/90 border border-white/10 text-xs font-semibold text-zinc-400 whitespace-nowrap"
-                      >
-                        Stock Full
-                      </span>
-                    ) : (
-                      <div className="flex items-center gap-1.5">
-                        <button
-                          type="button"
-                          aria-label={`Remove 1 ${spec.label} pack`}
-                          disabled={qty <= 0 || deliveryActive || crateWaiting}
-                          onClick={() => adjustCart(cat, -1)}
-                          className="w-9 h-9 rounded-lg bg-white/[0.06] hover:bg-white/[0.14] disabled:opacity-35 border border-white/12 flex items-center justify-center text-white cursor-pointer transition-colors"
-                        >
-                          <Minus className="w-3.5 h-3.5" strokeWidth={2.4} />
-                        </button>
-                        <span
-                          data-testid={`supplier-qty-${cat}`}
-                          className="w-7 text-center text-sm font-mono font-bold tabular-nums text-white"
-                        >
-                          {qty}
-                        </span>
-                        <button
-                          type="button"
-                          data-testid={`btn-supplier-add-${cat}`}
-                          aria-label={`Add 1 ${spec.label} pack`}
-                          disabled={capReachedWithCart || deliveryActive || crateWaiting}
-                          onClick={() => adjustCart(cat, 1)}
-                          className="w-9 h-9 rounded-lg bg-amber-500 hover:bg-amber-400 disabled:bg-zinc-800 disabled:text-zinc-500 text-zinc-950 font-bold flex items-center justify-center cursor-pointer transition-colors"
-                        >
-                          <Plus className="w-3.5 h-3.5" strokeWidth={2.5} />
-                        </button>
-                      </div>
-                    )}
-                  </div>
-                </div>
-              );
-            })}
           </div>
-        </div>
 
-        {/* Footer Checkout Bar */}
-        <div className="px-4 py-3 border-t border-white/10 bg-[#0D0D10] flex flex-wrap items-center justify-between gap-3 shrink-0">
-          <div className="text-xs text-zinc-300 space-y-0.5 tabular-nums">
-            <div>
-              Subtotal: <span className="font-mono text-white">${quote.subtotal}</span>
-              <span className="mx-1.5 text-zinc-600">·</span>
-              Rush Fee ({Math.round(quote.deliveryFeeRate * 100)}%):{' '}
-              <span className="font-mono text-amber-300">${quote.deliveryFee}</span>
+          {/* Scrollable Phone App Body */}
+          <div className="flex-1 min-h-0 overflow-y-auto no-scrollbar px-3.5 py-3 space-y-2.5">
+            {/* Regional Dispatch Card: Unique Courier & Vehicle + Cat Perk */}
+            <div className="p-2.5 rounded-2xl bg-[#151821] border border-white/10 space-y-1.5">
+              <div className="flex items-start justify-between gap-2">
+                <div className="flex items-center gap-2 min-w-0">
+                  <div className="w-8 h-8 rounded-xl bg-amber-500/15 border border-amber-400/35 flex items-center justify-center text-amber-300 shrink-0">
+                    <Truck className="w-4 h-4" strokeWidth={2.2} />
+                  </div>
+                  <div className="min-w-0">
+                    <div className="text-xs font-bold text-white truncate">
+                      {theme.courierLabel}
+                    </div>
+                    <div className="text-[11px] text-zinc-400 truncate">
+                      {theme.courierDetailLabel}
+                    </div>
+                  </div>
+                </div>
+                <span className="text-[10px] font-mono font-semibold text-amber-300 whitespace-nowrap shrink-0">
+                  +{Math.round(quote.deliveryFeeRate * 100)}% fee
+                </span>
+              </div>
+
+              <div className="pt-1.5 border-t border-white/8 space-y-0.5 text-[11px]">
+                <div className="text-zinc-300 truncate">{theme.regionalPerkLabel}</div>
+                <div className="text-zinc-400 truncate">
+                  {catSpec.name}: <strong className="text-zinc-200">{catPerk.summary}</strong>
+                </div>
+              </div>
             </div>
+
+            {/* Live Courier ETA Tracking Card */}
+            {deliveryActive && betaInventory.pendingDelivery && (
+              <div
+                data-testid="supplier-delivery-progress"
+                className="p-2.5 rounded-2xl bg-amber-500/14 border border-amber-400/40 space-y-1.5"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <MapPin className="w-4 h-4 text-amber-300 shrink-0" strokeWidth={2.2} />
+                    <div className="min-w-0">
+                      <div className="text-xs font-bold text-amber-200 truncate">
+                        {betaInventory.pendingDelivery.courierLabel} en route
+                      </div>
+                      <div className="text-[11px] text-zinc-300 truncate">
+                        Dropping crate by your front doorway
+                      </div>
+                    </div>
+                  </div>
+                  <span className="text-sm font-mono font-bold tabular-nums text-amber-300 shrink-0">
+                    {Math.ceil(betaInventory.pendingDelivery.etaSec)}s
+                  </span>
+                </div>
+                <div className="w-full h-1.5 rounded-full bg-black/45 overflow-hidden">
+                  <div
+                    className="h-full bg-amber-400 transition-all duration-200"
+                    style={{
+                      width: `${Math.max(
+                        6,
+                        Math.min(
+                          100,
+                          Math.round(
+                            (1 -
+                              betaInventory.pendingDelivery.etaSec /
+                                Math.max(1, betaInventory.pendingDelivery.totalEtaSec)) *
+                              100
+                          )
+                        )
+                      )}%`,
+                    }}
+                  />
+                </div>
+              </div>
+            )}
+
+            {/* Delivered Supply Crate Unpack Card */}
+            {crateWaiting && (
+              <div
+                data-testid="supplier-crate-ready-banner"
+                className="p-2.5 rounded-2xl bg-emerald-500/14 border border-emerald-400/40 flex items-center justify-between gap-2.5"
+              >
+                <div className="flex items-center gap-2 min-w-0">
+                  <PackageCheck className="w-4 h-4 text-emerald-300 shrink-0" strokeWidth={2.2} />
+                  <div className="text-xs min-w-0">
+                    <div className="font-bold text-emerald-200">Crate At Front Door</div>
+                    <div className="text-[11px] text-zinc-300 truncate">
+                      Unpack to refill bar stations
+                    </div>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  data-testid="btn-supplier-unpack-crate"
+                  onClick={() => {
+                    onUnpackSupplyCrate();
+                    onClose();
+                  }}
+                  className="px-3 py-1.5 rounded-xl bg-emerald-400 hover:bg-emerald-300 text-zinc-950 text-xs font-bold whitespace-nowrap shrink-0 cursor-pointer transition-colors"
+                >
+                  Unpack
+                </button>
+              </div>
+            )}
+
+            {/* Broke Safety Net: Emergency Care Pack */}
+            {carePackEligible && (
+              <div
+                data-testid="supplier-emergency-care-pack"
+                className="p-2.5 rounded-2xl bg-rose-500/14 border border-rose-400/40 flex items-center justify-between gap-2.5"
+              >
+                <div className="flex items-center gap-2 min-w-0">
+                  <LifeBuoy className="w-4 h-4 text-rose-300 shrink-0" strokeWidth={2.2} />
+                  <div className="text-xs min-w-0">
+                    <div className="font-bold text-rose-200">Emergency Care Pack</div>
+                    <div className="text-[11px] text-zinc-300">
+                      Free +8 refill for empty essentials
+                    </div>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  data-testid="btn-claim-emergency-care-pack"
+                  onClick={() => {
+                    onClaimEmergencyCarePack();
+                    onClose();
+                  }}
+                  className="px-3 py-1.5 rounded-xl bg-rose-400 hover:bg-rose-300 text-zinc-950 text-xs font-bold whitespace-nowrap shrink-0 cursor-pointer transition-colors"
+                >
+                  Claim Free
+                </button>
+              </div>
+            )}
+
+            {/* 5 Ingredient Category Stock Cards */}
+            <div className="space-y-2">
+              {INVENTORY_CATEGORY_ORDER.map((cat) => {
+                const spec = INVENTORY_CATEGORIES[cat];
+                const cur = betaInventory.stock[cat] ?? 0;
+                const max = getMaxCapacity(cat, betaInventory.storageUpgrades);
+                const ratio = getCategoryStockRatio(betaInventory, cat);
+                const pct = Math.round(ratio * 100);
+                const qty = cart[cat] || 0;
+                const lockedFull = isStockFull(betaInventory, cat, 0, activeScenery);
+                const capReachedWithCart = isStockFull(betaInventory, cat, qty, activeScenery);
+                const low = isStockLow(betaInventory, cat);
+                const priceInfo = quoteCategoryPack(
+                  cat,
+                  activeScenery,
+                  equippedCatId,
+                  betaInventory.flashSaleCategory
+                );
+                const isHighlighted = highlightedCategory === cat;
+
+                return (
+                  <div
+                    key={cat}
+                    data-testid={`supplier-row-${cat}`}
+                    className={`p-2.5 rounded-2xl border flex items-center justify-between gap-2.5 transition-colors ${
+                      isHighlighted
+                        ? 'bg-amber-500/12 border-amber-400/45'
+                        : 'bg-[#141720] border-white/8'
+                    }`}
+                  >
+                    <div className="min-w-0 flex-1 space-y-1">
+                      <div className="flex items-center gap-1.5">
+                        {renderCategoryIcon(cat)}
+                        <span className="text-xs font-bold text-white truncate">
+                          {spec.shortLabel}
+                        </span>
+                        {low && (
+                          <span className="inline-flex items-center gap-0.5 text-[10px] font-semibold text-rose-300 shrink-0">
+                            <AlertTriangle className="w-3 h-3" strokeWidth={2.2} />
+                            <span>{cur === 0 ? 'Empty' : 'Low'}</span>
+                          </span>
+                        )}
+                        {priceInfo.isFlashSale ? (
+                          <span className="text-[10px] font-mono font-bold text-cyan-300 shrink-0">
+                            -{priceInfo.discountPct}%
+                          </span>
+                        ) : priceInfo.discountPct > 0 ? (
+                          <span className="text-[10px] font-mono font-semibold text-emerald-300 shrink-0">
+                            -{priceInfo.discountPct}%
+                          </span>
+                        ) : null}
+                      </div>
+
+                      <div className="flex items-center gap-2">
+                        <div className="flex-1 h-1.5 rounded-full bg-zinc-800 overflow-hidden">
+                          <div
+                            className={`h-full transition-all duration-200 ${
+                              cur === 0
+                                ? 'bg-rose-500'
+                                : low
+                                ? 'bg-amber-400'
+                                : lockedFull
+                                ? 'bg-emerald-400'
+                                : 'bg-zinc-200'
+                            }`}
+                            style={{ width: `${Math.max(0, Math.min(100, pct))}%` }}
+                          />
+                        </div>
+                        <span className="text-[10px] font-mono tabular-nums text-zinc-300 shrink-0">
+                          {cur}/{max}
+                        </span>
+                      </div>
+
+                      <div className="text-[10px] text-zinc-400 font-mono tabular-nums">
+                        +{priceInfo.packUnits} {spec.unitLabel} · ${priceInfo.unitCost}
+                      </div>
+                    </div>
+
+                    <div className="shrink-0">
+                      {lockedFull ? (
+                        <span
+                          data-testid={`supplier-stock-full-${cat}`}
+                          className="px-2.5 py-1.5 rounded-xl bg-zinc-800/90 border border-white/10 text-[11px] font-semibold text-zinc-400 whitespace-nowrap"
+                        >
+                          Stock Full
+                        </span>
+                      ) : (
+                        <div className="flex items-center gap-1">
+                          <button
+                            type="button"
+                            aria-label={`Remove 1 ${spec.label} pack`}
+                            disabled={qty <= 0 || deliveryActive || crateWaiting}
+                            onClick={() => adjustCart(cat, -1)}
+                            className="w-8 h-8 rounded-xl bg-white/[0.07] hover:bg-white/[0.15] disabled:opacity-35 border border-white/10 flex items-center justify-center text-white cursor-pointer transition-colors"
+                          >
+                            <Minus className="w-3.5 h-3.5" strokeWidth={2.4} />
+                          </button>
+                          <span
+                            data-testid={`supplier-qty-${cat}`}
+                            className="w-5 text-center text-xs font-mono font-bold tabular-nums text-white"
+                          >
+                            {qty}
+                          </span>
+                          <button
+                            type="button"
+                            data-testid={`btn-supplier-add-${cat}`}
+                            aria-label={`Add 1 ${spec.label} pack`}
+                            disabled={capReachedWithCart || deliveryActive || crateWaiting}
+                            onClick={() => adjustCart(cat, 1)}
+                            className="w-8 h-8 rounded-xl bg-amber-400 hover:bg-amber-300 disabled:bg-zinc-800 disabled:text-zinc-500 text-zinc-950 font-bold flex items-center justify-center cursor-pointer transition-colors"
+                          >
+                            <Plus className="w-3.5 h-3.5" strokeWidth={2.6} />
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Phone Bottom Checkout Dock + Home Indicator */}
+          <div className="px-3.5 pt-2.5 pb-2 border-t border-white/10 bg-[#111319] space-y-2 shrink-0">
+            <div className="flex items-center justify-between text-[11px] font-mono tabular-nums text-zinc-400">
+              <span>
+                Sub <strong className="text-zinc-100">${quote.subtotal}</strong> · Fee{' '}
+                <strong className="text-amber-300">${quote.deliveryFee}</strong>
+              </span>
+              {physicalMarketOpen ? (
+                <button
+                  type="button"
+                  data-testid="btn-supplier-visit-market"
+                  onClick={() => {
+                    onClose();
+                    onGoOutsideToStall();
+                  }}
+                  className="inline-flex items-center gap-1 text-emerald-300 hover:text-emerald-200 font-sans font-semibold cursor-pointer"
+                >
+                  <Store className="w-3 h-3 shrink-0" strokeWidth={2.2} />
+                  <span>{theme.marketEntryLabel} (0%)</span>
+                </button>
+              ) : (
+                <span className="text-[10px] font-sans text-zinc-400 truncate">
+                  {theme.accessType === 'mobile_van'
+                    ? 'Market van away this shift'
+                    : 'Online delivery zone'}
+                </span>
+              )}
+            </div>
+
             <button
               type="button"
+              data-testid="btn-supplier-place-order"
+              disabled={!canAfford || deliveryActive || crateWaiting}
               onClick={() => {
+                onPlaceOnlineOrder(cart);
                 onClose();
-                onGoOutsideToStall();
               }}
-              className="text-[11px] text-emerald-300 hover:text-emerald-200 underline underline-offset-2 cursor-pointer"
+              className="w-full py-2.5 px-4 rounded-2xl bg-amber-400 hover:bg-amber-300 disabled:bg-zinc-800 disabled:text-zinc-500 text-zinc-950 text-xs font-bold flex items-center justify-center gap-2 cursor-pointer transition-colors"
             >
-              Skip rush fee — walk outside to {theme.stallName} (0% fee)
+              <ShoppingBag className="w-4 h-4 shrink-0" strokeWidth={2.3} />
+              <span className="tabular-nums">
+                {quote.totalPacks > 0
+                  ? `Dispatch ${theme.courierLabel} · $${quote.totalCost}`
+                  : 'Tap + to Build Supply Order'}
+              </span>
             </button>
-          </div>
 
-          <button
-            type="button"
-            data-testid="btn-supplier-place-order"
-            disabled={!canAfford || deliveryActive || crateWaiting}
-            onClick={() => {
-              onPlaceOnlineOrder(cart);
-              onClose();
-            }}
-            className="px-4 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 disabled:bg-zinc-800 disabled:text-zinc-500 text-zinc-950 text-xs sm:text-sm font-bold flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer transition-colors"
-          >
-            <ShoppingBag className="w-4 h-4 shrink-0" strokeWidth={2.3} />
-            <span className="tabular-nums">
-              {quote.totalPacks > 0
-                ? `Order Rush Crate · $${quote.totalCost}`
-                : 'Select Items to Order'}
-            </span>
-          </button>
+            {/* Realistic smartphone bottom home bar */}
+            <div className="pt-0.5 flex justify-center" aria-hidden="true">
+              <div className="w-28 h-1 rounded-full bg-white/25" />
+            </div>
+          </div>
         </div>
       </div>
     </div>

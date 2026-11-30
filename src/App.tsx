@@ -114,11 +114,12 @@ import {
   getCategoryForBaristaAction,
   getMarketTheme,
   getStockRatiosMap,
+  isPhysicalMarketAvailable,
   isStockFull,
   loadBetaInventoryFromStorage,
   placeOnlineSupplierOrder,
   purchaseStorageUpgrade,
-  rollFlashSaleCategory,
+  rollShiftMarketEvents,
   saveBetaInventoryToStorage,
   unpackSupplyCrate,
 } from './game/marketInventory';
@@ -327,9 +328,10 @@ export default function App() {
     saveGameToStorage(gameState);
   }, [gameState, pwaStatus.appVersion]);
 
-  // Sync Diegetic 3D POS Camera Focus when Recipe Book opens or closes
+  // Sync Diegetic 3D POS Camera Focus (Recipe Book) & Dedicated Supply Phone Station (Barista Phone)
   useEffect(() => {
     sceneRef.current?.setCodexFocusMode(activeModal === 'recipes');
+    sceneRef.current?.setSupplyPhoneStationOpen(activeModal === 'supplier');
   }, [activeModal]);
 
   // Persist isolated Beta Market & Inventory state & push 3D diegetic visual state to scene
@@ -353,6 +355,7 @@ export default function App() {
       hasPendingDelivery: Boolean(pending),
       deliveryProgress: progress,
       hasCrateAtDoor: Boolean(betaInventory.awaitingCrateUnpack),
+      favelaVanPresent: Boolean(betaInventory.favelaVanPresent),
     });
   }, [betaInventory, gameState.activeScenery, isSceneReady]);
 
@@ -928,10 +931,21 @@ export default function App() {
   }, [runEspressoFade]);
 
   const handleSelectOutdoorVantage = useCallback((vantage: OutdoorVantageKey) => {
-    const spec = getScenerySpec(gameStateRef.current.activeScenery);
-    const resolvedVantage: OutdoorVantageKey =
+    const activeScenery = gameStateRef.current.activeScenery;
+    const spec = getScenerySpec(activeScenery);
+    let resolvedVantage: OutdoorVantageKey =
       vantage === 'overlook' && !spec.hasScenicOverlook ? 'porch' : vantage;
-    soundEngine.playCeramicClink(1.06);
+    if (
+      resolvedVantage === 'market' &&
+      !isPhysicalMarketAvailable(betaInventoryRef.current, activeScenery)
+    ) {
+      resolvedVantage = 'porch';
+    }
+    if (resolvedVantage === 'market' && getMarketTheme(activeScenery).accessType === 'indoor_store') {
+      soundEngine.playDoorChime();
+    } else {
+      soundEngine.playCeramicClink(1.06);
+    }
     setOutdoorVantage(resolvedVantage);
     sceneRef.current?.setOutdoorVantage(resolvedVantage);
   }, []);
@@ -1754,6 +1768,10 @@ export default function App() {
           onSelectOutdoorVantage: (vantage) => {
             setOutdoorVantage(vantage);
           },
+          onEnterMarketStore: () => {
+            soundEngine.init();
+            soundEngine.playDoorChime();
+          },
         }
       );
       sceneRef.current = scene;
@@ -2313,10 +2331,7 @@ export default function App() {
           onResume={() => setGameState((prev) => ({ ...prev, phase: 'playing' }))}
           onNextDayOrRetry={() => {
             setGameState((prev) => startNextDayShift(prev));
-            setBetaInventory((prev) => ({
-              ...prev,
-              flashSaleCategory: rollFlashSaleCategory(Date.now()),
-            }));
+            setBetaInventory((prev) => rollShiftMarketEvents(prev, Date.now()));
           }}
           onReturnToTitle={() => setGameState((prev) => ({ ...prev, phase: 'title' }))}
           onOpenSaveExport={() => setActiveModal('export')}
@@ -2401,6 +2416,7 @@ export default function App() {
           decor={gameState.decor}
           cash={gameState.cash}
           unlockedInteriorThemes={gameState.unlockedInteriorThemes}
+          unlockedSceneries={gameState.unlockedSceneries}
           weather={gameState.weather}
           timeOfDayMode={gameState.timeOfDayMode}
           rainPreference={gameState.rainPreference}
@@ -2477,6 +2493,7 @@ export default function App() {
           cash={gameState.cash}
           activeScenery={gameState.activeScenery}
           equippedCatId={gameState.equippedCatId}
+          cafeClockLabel={liveClockLabel}
           highlightedCategory={supplierHighlightCategory}
           onPlaceOnlineOrder={handlePlaceOnlineOrder}
           onUnpackSupplyCrate={handleUnpackSupplyCrate}

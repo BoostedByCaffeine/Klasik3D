@@ -37,6 +37,7 @@ import {
   RotateCcw,
   ShoppingBag,
   SlidersHorizontal,
+  Smartphone,
   Smile,
   Snowflake,
   Sparkles,
@@ -1722,6 +1723,29 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
               Audio
             </span>
           </button>
+
+          {/* Dedicated Barista Supply Phone Station Pill (Lined up with Audio Gadgets in Beta Mode) */}
+          {betaEnabled && (
+            <button
+              type="button"
+              data-testid="pill-station-phone"
+              onClick={() => onOpenSupplierApp?.(lowStockCats[0] ?? null)}
+              className={`relative min-w-[44px] sm:min-w-[50px] px-1.5 py-1 rounded-xl border flex flex-col items-center justify-center gap-0.5 cursor-pointer transition-all shrink-0 ${
+                crateWaiting
+                  ? 'bg-emerald-500/20 hover:bg-emerald-500/30 border-emerald-400/50 text-emerald-200'
+                  : lowStockCats.length > 0
+                  ? 'bg-amber-500/18 hover:bg-amber-500/28 border-amber-400/50 text-amber-200'
+                  : 'bg-[#09090B]/78 hover:bg-[#18181B]/92 border-white/14 hover:border-white/35 text-[#A1A1AA] hover:text-white'
+              }`}
+              title="Open Barista Supply Phone Station (Online Orders)"
+              aria-label="Supply Phone Station"
+            >
+              <Smartphone className="w-3.5 h-3.5 shrink-0" strokeWidth={2.2} />
+              <span className="text-[8.5px] sm:text-[9px] font-bold uppercase tracking-wider leading-none">
+                Phone
+              </span>
+            </button>
+          )}
         </div>
 
         {/* Center: Guided One-Tap Next Step Shortcut OR Realism Mode Diegetic Indicator */}

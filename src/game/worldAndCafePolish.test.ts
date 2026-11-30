@@ -386,8 +386,8 @@ test('full-room architectural interior themes build barista-visible walls, raise
   assert.equal(profile.hideDefaultPendants, true);
   rig.dispose();
 
-  // Catalog & save round-trip
-  assert.equal(INTERIOR_THEMES_CATALOG.length, 6);
+  // Catalog & save round-trip (7 architectural themes including Cyberpunk Neon Bar)
+  assert.equal(INTERIOR_THEMES_CATALOG.length, 7);
   let state = createInitialGameState();
   state = { ...state, cash: 500 };
   const unlocked = purchaseOrEquipInteriorTheme(state, 'botanical_greenhouse');
@@ -400,7 +400,7 @@ test('full-room architectural interior themes build barista-visible walls, raise
   assert.equal(restored!.decor.interiorTheme, 'botanical_greenhouse');
 
   const allUnlocked = unlockAllEverythingCheat(state);
-  assert.equal(allUnlocked.unlockedInteriorThemes.length, 6);
+  assert.equal(allUnlocked.unlockedInteriorThemes.length, 7);
 });
 
 test('Title Screen pedestrians curve curbside around the parked red Miata without penetrating its bodywork', () => {

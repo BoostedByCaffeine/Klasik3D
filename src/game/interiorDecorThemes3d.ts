@@ -115,7 +115,67 @@ export const INTERIOR_THEME_LIGHTING: Record<InteriorThemeId, InteriorLightingPr
     hideDefaultPendants: true,
     wallPlasterHex: 0x3b2620,
   },
+  cyberpunk_neon: {
+    warmLightHex: 0x67e8f9,
+    warmLightBoost: 1.22,
+    pastryLightHex: 0xf0abfc,
+    pastryLightBoost: 1.16,
+    seatingLightHex: 0x38bdf8,
+    seatingLightBoost: 1.28,
+    hemiSkyHex: 0x1e293b,
+    hemiGroundHex: 0x090d16,
+    hemiIntensityScale: 0.82,
+    pendantTintHex: 0x22d3ee,
+    hideDefaultPendants: true,
+    wallPlasterHex: 0x0f1420,
+  },
 };
+
+function createCyberHexFloorTexture(): THREE.CanvasTexture | null {
+  return makeProceduralCanvasTexture(
+    256,
+    256,
+    (ctx, w, h) => {
+      ctx.fillStyle = '#0d111a';
+      ctx.fillRect(0, 0, w, h);
+      ctx.strokeStyle = 'rgba(34, 211, 238, 0.16)';
+      ctx.lineWidth = 2;
+      const step = 64;
+      for (let y = 0; y < h; y += step) {
+        for (let x = 0; x < w; x += step) {
+          ctx.fillStyle = (x + y) % 128 === 0 ? '#111827' : '#0f1623';
+          ctx.fillRect(x + 2, y + 2, step - 4, step - 4);
+          ctx.strokeRect(x + 2, y + 2, step - 4, step - 4);
+        }
+      }
+      ctx.fillStyle = 'rgba(232, 121, 249, 0.12)';
+      ctx.fillRect(0, h * 0.5 - 2, w, 4);
+    },
+    6,
+    6
+  );
+}
+
+function createCyberNeonSignTexture(): THREE.CanvasTexture | null {
+  return makeProceduralCanvasTexture(512, 160, (ctx, w, h) => {
+    ctx.fillStyle = '#070a12';
+    ctx.fillRect(0, 0, w, h);
+    ctx.strokeStyle = '#22d3ee';
+    ctx.lineWidth = 6;
+    ctx.strokeRect(8, 8, w - 16, h - 16);
+    ctx.strokeStyle = '#e879f9';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(18, 18, w - 36, h - 36);
+    ctx.fillStyle = '#67e8f9';
+    ctx.font = 'bold 54px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('KLASIK // 2099', w * 0.5, h * 0.44);
+    ctx.fillStyle = '#f0abfc';
+    ctx.font = 'bold 20px monospace';
+    ctx.fillText('SYNTH ESPRESSO · NIGHT ROASTERY', w * 0.5, h * 0.77);
+  });
+}
 
 function makeProceduralCanvasTexture(
   width: number,
@@ -383,6 +443,7 @@ export function buildInteriorDecorThemes3D(
   const lanternMats: THREE.MeshStandardMaterial[] = [];
   const sconceMats: THREE.MeshStandardMaterial[] = [];
   const cageBulbMats: THREE.MeshStandardMaterial[] = [];
+  const cyberNeonMats: THREE.MeshStandardMaterial[] = [];
   const disposableTextures: THREE.Texture[] = [];
 
   const trackTex = (tex: THREE.CanvasTexture | null): THREE.CanvasTexture | undefined => {
@@ -398,6 +459,7 @@ export function buildInteriorDecorThemes3D(
     parisian_bistro: new THREE.Group(),
     kyoto_timber: new THREE.Group(),
     industrial_loft: new THREE.Group(),
+    cyberpunk_neon: new THREE.Group(),
   };
 
   (Object.keys(themeGroups) as InteriorThemeId[]).forEach((key) => {
@@ -1085,6 +1147,181 @@ export function buildInteriorDecorThemes3D(
     });
   }
 
+  // =========================================================================
+  // 6. CYBERPUNK NEON BAR (Obsidian Carbon Panels, Cyan/Magenta Channels & LED Bars)
+  // =========================================================================
+  {
+    const g = themeGroups.cyberpunk_neon;
+    const cyberFloorTex = trackTex(createCyberHexFloorTexture());
+    const cyberSignTex = trackTex(createCyberNeonSignTexture());
+
+    const obsidianMat = new THREE.MeshStandardMaterial({
+      color: 0x111827,
+      roughness: 0.42,
+      metalness: 0.62,
+    });
+    const carbonWallMat = new THREE.MeshStandardMaterial({
+      color: 0x0b101b,
+      roughness: 0.56,
+      metalness: 0.48,
+    });
+    const brushedSlateMat = new THREE.MeshStandardMaterial({
+      color: 0x1e293b,
+      roughness: 0.34,
+      metalness: 0.72,
+    });
+    const cyanNeonMat = new THREE.MeshStandardMaterial({
+      color: 0x67e8f9,
+      emissive: 0x06b6d4,
+      emissiveIntensity: 1.95,
+      roughness: 0.18,
+    });
+    const magentaNeonMat = new THREE.MeshStandardMaterial({
+      color: 0xf5d0fe,
+      emissive: 0xd946ef,
+      emissiveIntensity: 1.75,
+      roughness: 0.2,
+    });
+    const cyberFloorMat = new THREE.MeshStandardMaterial({
+      map: cyberFloorTex,
+      color: 0xffffff,
+      roughness: 0.38,
+      metalness: 0.35,
+    });
+    const cyberGlassTopMat = new THREE.MeshStandardMaterial({
+      color: 0x0f172a,
+      roughness: 0.22,
+      metalness: 0.55,
+    });
+    cyberNeonMats.push(cyanNeonMat, magentaNeonMat);
+
+    // Raised dark cyber-grid floor slab (y = 0.022 above loungeDeck)
+    const floor = new THREE.Mesh(new THREE.PlaneGeometry(10.6, 9.6), cyberFloorMat);
+    floor.rotation.x = -Math.PI / 2;
+    floor.position.set(0, 0.022, -1.25);
+    floor.receiveShadow = true;
+    g.add(floor);
+
+    // Floor edge neon runner strips framing the lounge walkway
+    [-5.05, 5.05].forEach((fx) => {
+      const strip = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.014, 9.2), cyanNeonMat);
+      strip.position.set(fx, 0.028, -1.25);
+      g.add(strip);
+    });
+
+    // Barista countertop obsidian overhaul with glowing electric-cyan edge rail
+    addCounterOverhaul(g, obsidianMat, cyanNeonMat, brushedSlateMat);
+    // Under-counter horizontal magenta accent bar facing lounge
+    const counterUnderNeon = new THREE.Mesh(new THREE.BoxGeometry(6.65, 0.036, 0.03), magentaNeonMat);
+    counterUnderNeon.position.set(-0.525, 0.14, -0.285);
+    g.add(counterUnderNeon);
+
+    // Storefront architectural framing with obsidian mullions & cyan valance strip
+    addStorefrontArchitecturalFrame(g, obsidianMat, cyanNeonMat);
+
+    // Side & Rear Carbon Cladding Walls with Vertical Ribbing & Recessed Neon Channels
+    const leftWall = new THREE.Mesh(new THREE.BoxGeometry(0.08, 3.56, 9.5), carbonWallMat);
+    leftWall.position.set(-5.32, 1.78, -1.25);
+    const rightWall = new THREE.Mesh(new THREE.BoxGeometry(0.08, 3.56, 9.5), carbonWallMat);
+    rightWall.position.set(5.32, 1.78, -1.25);
+    const rearWall = new THREE.Mesh(new THREE.BoxGeometry(10.7, 3.56, 0.08), carbonWallMat);
+    rearWall.position.set(0, 1.78, 3.5);
+    g.add(leftWall, rightWall, rearWall);
+
+    // Vertical armored ribs + alternating cyan/magenta LED channels along left & right walls
+    [-4.8, -3.2, -1.6, 0.0, 1.6, 3.0].forEach((wz, idx) => {
+      [-5.25, 5.25].forEach((wx, sideIdx) => {
+        const rib = new THREE.Mesh(new THREE.BoxGeometry(0.09, 3.4, 0.22), brushedSlateMat);
+        rib.position.set(wx, 1.74, wz);
+        const led = new THREE.Mesh(
+          new THREE.BoxGeometry(0.028, 2.75, 0.032),
+          (idx + sideIdx) % 2 === 0 ? cyanNeonMat : magentaNeonMat
+        );
+        led.position.set(wx + (wx < 0 ? 0.052 : -0.052), 1.82, wz + 0.14);
+        g.add(rib, led);
+      });
+    });
+
+    // Glowing "KLASIK // 2099" Cyber Wall Emblem mounted prominently on left lounge wall
+    if (cyberSignTex) {
+      const signFrame = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.86, 2.52), brushedSlateMat);
+      signFrame.position.set(-5.24, 2.28, -2.55);
+      const signFace = new THREE.Mesh(
+        new THREE.PlaneGeometry(2.4, 0.76),
+        new THREE.MeshStandardMaterial({
+          map: cyberSignTex,
+          emissiveMap: cyberSignTex,
+          emissive: 0xffffff,
+          emissiveIntensity: 0.95,
+          roughness: 0.22,
+        })
+      );
+      signFace.rotation.y = Math.PI / 2;
+      signFace.position.set(-5.19, 2.28, -2.55);
+      g.add(signFrame, signFace);
+    }
+
+    // Overhead Carbon Ceiling Truss Beams
+    [-2.8, 0.0, 2.8].forEach((bx) => {
+      const beam = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.14, 9.2), brushedSlateMat);
+      beam.position.set(bx, 3.45, -1.2);
+      g.add(beam);
+    });
+
+    // Geometric Floating Linear LED Bar Pendants (replacing starter brass domes cleanly inside barista FOV!)
+    const ledBars: Array<[number, number, number, number, boolean]> = [
+      [-1.95, 2.24, -1.65, 1.25, true],
+      [0.05, 2.2, -1.85, 1.35, false],
+      [2.05, 2.24, -1.75, 1.25, true],
+      [0.35, 2.18, -3.55, 1.15, true],
+      [2.55, 2.18, -3.55, 1.15, false],
+      [1.45, 2.24, -4.85, 1.3, true],
+    ];
+    ledBars.forEach(([fx, fy, fz, len, isCyan]) => {
+      const drop = 3.52 - fy;
+      [-len * 0.36, len * 0.36].forEach((sx) => {
+        const wire = new THREE.Mesh(new THREE.CylinderGeometry(0.008, 0.008, drop, 6), brushedSlateMat);
+        wire.position.set(fx + sx, fy + drop * 0.5, fz);
+        g.add(wire);
+      });
+      const housing = new THREE.Mesh(new THREE.BoxGeometry(len, 0.068, 0.09), obsidianMat);
+      housing.position.set(fx, fy + 0.02, fz);
+      const emitter = new THREE.Mesh(
+        new THREE.BoxGeometry(len - 0.08, 0.026, 0.058),
+        isCyan ? cyanNeonMat : magentaNeonMat
+      );
+      emitter.position.set(fx, fy - 0.022, fz);
+      g.add(housing, emitter);
+    });
+
+    // Cyber-Glass Lounge Tabletops with Glowing Rim Rings & Compact Table Beacons
+    loungeTables.forEach((tbl, tIdx) => {
+      const top =
+        tbl.shape === 'rect'
+          ? new THREE.Mesh(new THREE.BoxGeometry(1.12, 0.032, 0.84), cyberGlassTopMat)
+          : new THREE.Mesh(new THREE.CylinderGeometry(0.55, 0.55, 0.032, 22), cyberGlassTopMat);
+      top.position.set(tbl.x, 0.785, tbl.z);
+      const trimMat = tIdx % 2 === 0 ? cyanNeonMat : magentaNeonMat;
+      const neonRim =
+        tbl.shape === 'rect'
+          ? new THREE.Mesh(new THREE.BoxGeometry(1.15, 0.018, 0.87), trimMat)
+          : new THREE.Mesh(new THREE.TorusGeometry(0.55, 0.012, 6, 24), trimMat);
+      if (tbl.shape !== 'rect') neonRim.rotation.x = Math.PI / 2;
+      neonRim.position.set(tbl.x, 0.786, tbl.z);
+      const beaconBase = new THREE.Mesh(new THREE.CylinderGeometry(0.048, 0.058, 0.04, 10), obsidianMat);
+      beaconBase.position.set(tbl.x, 0.82, tbl.z);
+      const beaconCore = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.028, 0.095, 8), trimMat);
+      beaconCore.position.set(tbl.x, 0.885, tbl.z);
+      g.add(top, neonRim, beaconBase, beaconCore);
+
+      tbl.seats.forEach((seat) => {
+        const pad = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.2, 0.042, 14), brushedSlateMat);
+        pad.position.set(seat.x, 0.46, seat.z);
+        g.add(pad);
+      });
+    });
+  }
+
   let activeTheme: InteriorThemeId = 'garage_garden';
 
   const applyTheme = (
@@ -1124,6 +1361,11 @@ export function buildInteriorDecorThemes3D(
       const base = isNight ? 2.35 : 1.5;
       for (let i = 0; i < cageBulbMats.length; i++) {
         cageBulbMats[i].emissiveIntensity = base + Math.sin(elapsed * 4.0 + i) * 0.1;
+      }
+    } else if (themeId === 'cyberpunk_neon') {
+      const base = isNight ? 2.15 : 1.45;
+      for (let i = 0; i < cyberNeonMats.length; i++) {
+        cyberNeonMats[i].emissiveIntensity = base + Math.sin(elapsed * 2.4 + i * 1.6) * 0.14;
       }
     }
 

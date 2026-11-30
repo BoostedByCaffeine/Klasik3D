@@ -189,6 +189,7 @@ export interface SceneInteractionCallbacks {
   onUnpackSupplyCrate?: () => void;
   onTapMarketStallCategory?: (category: InventoryCategoryId) => void;
   onSelectOutdoorVantage?: (vantage: OutdoorVantageKey) => void;
+  onEnterMarketStore?: () => void;
 }
 
 interface StationCameraPreset {
@@ -971,6 +972,7 @@ export class KlasikCafeScene3D {
   private catStationMode: 'pet' | 'comb' | 'treat' | 'customize' = 'pet';
   private catStationCustomizeOpen = false;
   private catStationCamBlend = 0;
+  private supplyPhoneStationOpen = false;
   private catPreviewYawOffset = 0;
   private catBrushGroup: THREE.Group | null = null;
   private catBrushTargetPos = new THREE.Vector3(0, 0.24, 0.14);
@@ -1022,6 +1024,7 @@ export class KlasikCafeScene3D {
     hasPendingDelivery: boolean;
     deliveryProgress: number;
     hasCrateAtDoor: boolean;
+    favelaVanPresent: boolean;
   } = {
     enabled: false,
     stockRatios: { beans: 1, milk: 1, syrup: 1, cups: 1, pastries: 1 },
@@ -1029,6 +1032,7 @@ export class KlasikCafeScene3D {
     hasPendingDelivery: false,
     deliveryProgress: 0,
     hasCrateAtDoor: false,
+    favelaVanPresent: false,
   };
   private matchaBowlSpoutTip!: THREE.Object3D;
   private matchaPowderMoundMesh!: THREE.Mesh;
@@ -1225,8 +1229,17 @@ export class KlasikCafeScene3D {
     hasPendingDelivery: boolean;
     deliveryProgress: number;
     hasCrateAtDoor: boolean;
+    favelaVanPresent: boolean;
   }): void {
     this.marketVisualState = next;
+  }
+
+  public setSupplyPhoneStationOpen(open: boolean): void {
+    this.supplyPhoneStationOpen = open;
+    if (open) {
+      this.manualCameraYawOffset = 0;
+      this.manualCameraZoomOffset = 0;
+    }
   }
 
   public setCodexFocusMode(active: boolean) {
@@ -12475,6 +12488,21 @@ export class KlasikCafeScene3D {
       this.camera.lookAt(this.currentLookAt);
     }
     this.syncOutdoorBiomeAndLod(true);
+    if (this.marketRig) {
+      this.marketRig.update(0, this.elapsed, {
+        enabled: this.marketVisualState.enabled,
+        sceneryId: sc,
+        stockRatios: this.marketVisualState.stockRatios,
+        deliveryProgress: this.marketVisualState.hasPendingDelivery
+          ? this.marketVisualState.deliveryProgress
+          : null,
+        awaitingCrateUnpack: this.marketVisualState.hasCrateAtDoor,
+        isOutdoorMode: this.outdoorOverlook.active,
+        isInMarketInterior:
+          this.outdoorOverlook.active && this.outdoorOverlook.vantageKey === 'market',
+        favelaVanPresent: this.marketVisualState.favelaVanPresent,
+      });
+    }
     if (this.renderer && this.scene && this.camera) {
       this.renderer.render(this.scene, this.camera);
     }
@@ -12482,6 +12510,21 @@ export class KlasikCafeScene3D {
 
   public setOutdoorVantage(vantage: OutdoorVantageKey) {
     this.outdoorOverlook.setVantage(vantage, false);
+    if (this.marketRig) {
+      this.marketRig.update(0, this.elapsed, {
+        enabled: this.marketVisualState.enabled,
+        sceneryId: this.gameState.activeScenery || 'busy_street',
+        stockRatios: this.marketVisualState.stockRatios,
+        deliveryProgress: this.marketVisualState.hasPendingDelivery
+          ? this.marketVisualState.deliveryProgress
+          : null,
+        awaitingCrateUnpack: this.marketVisualState.hasCrateAtDoor,
+        isOutdoorMode: this.outdoorOverlook.active,
+        isInMarketInterior:
+          this.outdoorOverlook.active && this.outdoorOverlook.vantageKey === 'market',
+        favelaVanPresent: this.marketVisualState.favelaVanPresent,
+      });
+    }
     if (vantage === 'market' && this.renderer && this.scene && this.camera) {
       this.renderer.render(this.scene, this.camera);
     }
@@ -13525,6 +13568,21 @@ export class KlasikCafeScene3D {
           const dx = isPortraitRotated ? rawDy : rawDx;
           const dy = isPortraitRotated ? -rawDx : rawDy;
           this.outdoorOverlook.onDrag(dx, dy);
+        } else if (e.pointerType === 'mouse' && this.marketVisualState.enabled && this.marketRig) {
+          const now = performance.now();
+          if (now - this.lastRaycastTime >= 60) {
+            this.lastRaycastTime = now;
+            updateNdc(e.clientX, e.clientY);
+            this.raycaster.setFromCamera(this.pointerNdc, this.camera);
+            const outdoorTargets = [
+              ...this.marketRig.getMarketDoorClickTargets(),
+              ...this.marketRig.getStallPropClickTargets(),
+            ];
+            const hitOutdoor =
+              outdoorTargets.length > 0 &&
+              this.raycaster.intersectObjects(outdoorTargets, true).length > 0;
+            dom.style.cursor = hitOutdoor ? 'pointer' : 'grab';
+          }
         }
         return;
       }
@@ -13627,7 +13685,7 @@ export class KlasikCafeScene3D {
             this.callbacks.onHoverToolChange(
               action === 'unpack_supply_crate'
                 ? 'Tap Supply Crate to Unpack'
-                : 'Tap Supplier Tablet (Beta Market)'
+                : 'Tap Barista Supply Phone (Online Orders)'
             );
             return;
           }
@@ -13650,10 +13708,24 @@ export class KlasikCafeScene3D {
       const travelDist = Math.hypot(e.clientX - this.pointerDownX, e.clientY - this.pointerDownY);
 
       if (this.outdoorOverlook.active) {
-        // Outdoor Walk-Up Market Stall 3D prop raycasting in Beta Mode!
+        // Outdoor Market Doorway (across the road) & Dedicated Market Counter 3D prop raycasting
         if (travelDist < 12 && this.marketVisualState.enabled && this.marketRig) {
           updateNdc(e.clientX, e.clientY);
           this.raycaster.setFromCamera(this.pointerNdc, this.camera);
+
+          // 1. Across-the-road clickable storefront door -> enter dedicated 3D indoor grocery counter
+          const doorTargets = this.marketRig.getMarketDoorClickTargets();
+          if (doorTargets.length > 0) {
+            const doorHits = this.raycaster.intersectObjects(doorTargets, true);
+            if (doorHits.length > 0) {
+              this.outdoorOverlook.setVantage('market');
+              this.callbacks.onSelectOutdoorVantage?.('market');
+              this.callbacks.onEnterMarketStore?.();
+              return;
+            }
+          }
+
+          // 2. Clickable 3D supply goods inside the grocery / corner stall / Favela market van
           const stallTargets = this.marketRig.getStallPropClickTargets();
           if (stallTargets.length > 0) {
             const stallHits = this.raycaster.intersectObjects(stallTargets, true);
@@ -14871,6 +14943,10 @@ export class KlasikCafeScene3D {
         _targetPos.set(-2.82, 1.35, 0.94);
         _targetLook.set(-2.90, 1.20, 0.24);
       }
+    } else if (this.supplyPhoneStationOpen) {
+      // Dedicated Barista Supply Phone Station beside the Audio gadgets (x = 2.04, z = 0.28)
+      _targetPos.set(1.94, 1.38, 1.06);
+      _targetLook.set(2.14, 1.12, 0.26);
     } else if (this.isCodexFocused && this.posDisplayMesh) {
       // Diegetic 3D POS Terminal Focus: smoothly zoom right up to the Station 1 POS screen!
       this.posDisplayMesh.getWorldPosition(_codexCenter);
@@ -14901,7 +14977,7 @@ export class KlasikCafeScene3D {
     if (this.outdoorOverlook.active) {
       this.outdoorOverlook.update(dt);
     } else if (!this.titleGlide.active) {
-      const camDamp = this.catStationOpen
+      const camDamp = this.catStationOpen || this.supplyPhoneStationOpen
         ? 1 - Math.exp(-16.0 * dt)
         : this.isCodexFocused
         ? 1 - Math.exp(-9.0 * dt)
@@ -15211,21 +15287,21 @@ export class KlasikCafeScene3D {
       if (this.seatingPoolLight) this.seatingPoolLight.color.setHex(lightProfile.seatingLightHex);
     }
 
-    // Market & Inventory Beta: Sync 3D outdoor stall, Supplier Tablet, Supply Crate, courier & diegetic hopper level
+    // Market & Inventory Beta: Sync 3D Barista Phone Dock, Scenery-Distinct Markets, Supply Crate & Articulated Couriers
     if (this.marketRig) {
-      this.marketRig.sync(
-        {
-          enabled: this.marketVisualState.enabled,
-          sceneryId: this.gameState.activeScenery || 'busy_street',
-          stockRatios: this.marketVisualState.stockRatios,
-          stockFullFlags: this.marketVisualState.stockFullFlags,
-          hasPendingDelivery: this.marketVisualState.hasPendingDelivery,
-          deliveryProgress: this.marketVisualState.deliveryProgress,
-          hasCrateAtDoor: this.marketVisualState.hasCrateAtDoor,
-          elapsed: this.elapsed,
-        },
-        dt
-      );
+      this.marketRig.update(dt, this.elapsed, {
+        enabled: this.marketVisualState.enabled,
+        sceneryId: this.gameState.activeScenery || 'busy_street',
+        stockRatios: this.marketVisualState.stockRatios,
+        deliveryProgress: this.marketVisualState.hasPendingDelivery
+          ? this.marketVisualState.deliveryProgress
+          : null,
+        awaitingCrateUnpack: this.marketVisualState.hasCrateAtDoor,
+        isOutdoorMode: this.outdoorOverlook.active,
+        isInMarketInterior:
+          this.outdoorOverlook.active && this.outdoorOverlook.vantageKey === 'market',
+        favelaVanPresent: this.marketVisualState.favelaVanPresent,
+      });
     }
     if (this.hopperBeansGroup) {
       const beanRatio = this.marketVisualState.enabled
@@ -15486,11 +15562,16 @@ export class KlasikCafeScene3D {
         true
       );
     }
-    // Precompute active pedestrian footprints + unified static street obstacles (trees, lamps, planters, benches, Title Miata)
-    const sceneryStaticObstacles = getSceneryStaticObstacles(
+    // Precompute active pedestrian footprints + unified static street obstacles (trees, lamps, planters, benches, Title Miata, Favela Mobile Market Van)
+    const baseStaticObstacles = getSceneryStaticObstacles(
       activeSceneryNow,
       isPlayerOutsideNow ? isMiataOutsideNow : false
     );
+    const dynamicMarketObstacles = this.marketRig ? this.marketRig.getActiveStreetObstacles() : [];
+    const sceneryStaticObstacles =
+      dynamicMarketObstacles.length > 0
+        ? [...baseStaticObstacles, ...dynamicMarketObstacles]
+        : baseStaticObstacles;
     this.pedFootprintsScratch.length = 0;
     for (let i = 0; i < this.pedestrianPool.length; i++) {
       const pi = this.pedestrianPool[i];

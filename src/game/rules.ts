@@ -1442,7 +1442,8 @@ export type InteriorThemeId =
   | 'midnight_vinyl'
   | 'parisian_bistro'
   | 'kyoto_timber'
-  | 'industrial_loft';
+  | 'industrial_loft'
+  | 'cyberpunk_neon';
 
 export interface InteriorThemeSpec {
   id: InteriorThemeId;
@@ -1450,6 +1451,8 @@ export interface InteriorThemeSpec {
   tagline: string;
   architecturalHighlights: string;
   cost: number;
+  /** Optional scenery that automatically grants this interior decor theme when unlocked. */
+  unlockedByScenery?: SceneryId;
   swatchHex: string;
   accentHex: string;
 }
@@ -1509,6 +1512,16 @@ export const INTERIOR_THEMES_CATALOG: readonly InteriorThemeSpec[] = [
     swatchHex: '#c99c68',
     accentHex: '#ffb74d',
   },
+  {
+    id: 'cyberpunk_neon',
+    name: 'Cyberpunk Neon Bar',
+    tagline: 'Obsidian Tech & Electric Cyan',
+    architecturalHighlights: 'Carbon wall ribs · Cyan & magenta light channels · Geometric LED pendants',
+    cost: 0,
+    unlockedByScenery: 'cyberpunk_neon',
+    swatchHex: '#0f172a',
+    accentHex: '#22d3ee',
+  },
 ] as const;
 
 export const ALL_INTERIOR_THEME_IDS: readonly InteriorThemeId[] = INTERIOR_THEMES_CATALOG.map(
@@ -1523,6 +1536,20 @@ export function getInteriorThemeSpec(themeId: InteriorThemeId): InteriorThemeSpe
   return (
     INTERIOR_THEMES_CATALOG.find((t) => t.id === themeId) || INTERIOR_THEMES_CATALOG[0]
   );
+}
+
+export function isInteriorThemeUnlocked(
+  state: Pick<KlasikGameState, 'unlockedInteriorThemes' | 'unlockedSceneries'>,
+  themeId: InteriorThemeId
+): boolean {
+  const spec = getInteriorThemeSpec(themeId);
+  if (spec.unlockedByScenery) {
+    return (
+      (state.unlockedSceneries || []).includes(spec.unlockedByScenery) ||
+      (state.unlockedInteriorThemes || []).includes(themeId)
+    );
+  }
+  return spec.cost <= 0 || (state.unlockedInteriorThemes || []).includes(themeId);
 }
 
 export interface DecorCustomization {
@@ -3353,7 +3380,7 @@ export function purchaseOrEquipInteriorTheme(
 ): KlasikGameState {
   const spec = getInteriorThemeSpec(themeId);
   const unlocked = state.unlockedInteriorThemes || ['garage_garden'];
-  const alreadyUnlocked = spec.cost <= 0 || unlocked.includes(themeId);
+  const alreadyUnlocked = isInteriorThemeUnlocked(state, themeId);
 
   if (alreadyUnlocked) {
     return {
@@ -3364,6 +3391,14 @@ export function purchaseOrEquipInteriorTheme(
       },
       unlockedInteriorThemes: unlocked.includes(themeId) ? unlocked : [...unlocked, themeId],
       lastActionFeedback: `Cafe architecture transformed: ${spec.name}!`,
+    };
+  }
+
+  if (spec.unlockedByScenery) {
+    const sceneryName = getScenerySpec(spec.unlockedByScenery).name;
+    return {
+      ...state,
+      lastActionFeedback: `Unlock ${sceneryName} scenery to automatically unlock ${spec.name} decor!`,
     };
   }
 
@@ -4119,6 +4154,17 @@ export function purchaseOrEquipScenery(
     }
   }
 
+  // Auto-grant any interior decor theme linked to newly unlocked sceneries (e.g. Cyberpunk Neon Bar)
+  const existingInteriorThemes = state.unlockedInteriorThemes || ['garage_garden'];
+  const autoGrantedThemes = INTERIOR_THEMES_CATALOG.filter(
+    (t) => t.unlockedByScenery && nextUnlocked.includes(t.unlockedByScenery)
+  ).map((t) => t.id);
+  const nextUnlockedInteriorThemes = Array.from(
+    new Set<InteriorThemeId>([...existingInteriorThemes, ...autoGrantedThemes])
+  );
+  const newlyGrantedCyberDecor =
+    sceneryId === 'cyberpunk_neon' && !existingInteriorThemes.includes('cyberpunk_neon');
+
   // Enforce Weather Exclusivity & Auto-Clamp rules on scenery switch
   const nextRainPref = clampRainPreferenceForScenery(sceneryId, state.rainPreference);
   const withScenery: KlasikGameState = {
@@ -4126,6 +4172,7 @@ export function purchaseOrEquipScenery(
     cash: nextCash,
     activeScenery: sceneryId,
     unlockedSceneries: nextUnlocked,
+    unlockedInteriorThemes: nextUnlockedInteriorThemes,
   };
   const weatherAdjusted = applyWeatherPreferences(
     withScenery,
@@ -4138,7 +4185,9 @@ export function purchaseOrEquipScenery(
   return {
     ...weatherAdjusted,
     lastActionFeedback: !alreadyUnlocked
-      ? `Unlocked & moved cafe to ${spec.name}!`
+      ? newlyGrantedCyberDecor
+        ? `Unlocked ${spec.name} & Cyberpunk Neon Bar interior decor!`
+        : `Unlocked & moved cafe to ${spec.name}!`
       : `Relocated cafe view to ${spec.name}.`,
   };
 }
@@ -5239,14 +5288,18 @@ export function importSaveJson(jsonStr: string): KlasikGameState | null {
               : 'garage_garden',
           }
         : base.decor,
-      unlockedInteriorThemes: Array.isArray(d.unlockedInteriorThemes)
-        ? Array.from(
-            new Set<InteriorThemeId>([
-              'garage_garden',
-              ...d.unlockedInteriorThemes.filter(isValidInteriorThemeId),
-            ])
-          )
-        : ['garage_garden'],
+      unlockedInteriorThemes: Array.from(
+        new Set<InteriorThemeId>([
+          'garage_garden',
+          ...(Array.isArray(d.unlockedInteriorThemes)
+            ? d.unlockedInteriorThemes.filter(isValidInteriorThemeId)
+            : []),
+          ...INTERIOR_THEMES_CATALOG.filter(
+            (t) =>
+              t.unlockedByScenery && scenerySync.unlockedSceneries.includes(t.unlockedByScenery)
+          ).map((t) => t.id),
+        ])
+      ),
       unlockedCats: syncedCats,
       secretCatsUnlocked: catSync.secretCatsUnlocked,
       equippedCatId: restoredEquippedCat,

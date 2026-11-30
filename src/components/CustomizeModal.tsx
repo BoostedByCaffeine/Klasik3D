@@ -37,6 +37,7 @@ interface CustomizeModalProps {
   decor: DecorCustomization;
   cash?: number;
   unlockedInteriorThemes?: InteriorThemeId[];
+  unlockedSceneries?: SceneryId[];
   weather: WeatherMode;
   timeOfDayMode: TimeOfDayMode;
   rainPreference: RainPreference;
@@ -61,6 +62,7 @@ export const CustomizeModal: React.FC<CustomizeModalProps> = ({
   decor,
   cash = 0,
   unlockedInteriorThemes = ['garage_garden'],
+  unlockedSceneries = ['busy_street'],
   weather,
   timeOfDayMode,
   rainPreference,
@@ -120,12 +122,12 @@ export const CustomizeModal: React.FC<CustomizeModalProps> = ({
         </div>
 
         <div className="space-y-3.5">
-          {/* Architectural Interior Themes (Free Starter + 5 Cash-Unlockable 3D Makeovers) */}
+          {/* Architectural Interior Themes (7 Full 3D Makeovers including Cyberpunk Neon Bar) */}
           <div className="space-y-2">
             <div className="flex items-center justify-between gap-2">
               <label className="text-xs font-semibold text-[#E4E4E7] flex items-center gap-1.5 glass-text-crisp">
                 <Building2 className="w-3.5 h-3.5 text-amber-300 shrink-0" strokeWidth={2.2} />
-                <span>Architectural Interior Themes (6 Full 3D Makeovers)</span>
+                <span>Architectural Interior Themes (7 Full 3D Makeovers)</span>
               </label>
               <span className="text-[11px] font-mono tabular-nums font-bold text-[#34D399]">
                 Cash: ${cash.toFixed(0)}
@@ -133,18 +135,27 @@ export const CustomizeModal: React.FC<CustomizeModalProps> = ({
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
               {INTERIOR_THEMES_CATALOG.map((theme) => {
-                const isUnlocked =
-                  theme.cost === 0 || unlockedInteriorThemes.includes(theme.id);
+                const lockedByScenery =
+                  Boolean(theme.unlockedByScenery) &&
+                  !unlockedInteriorThemes.includes(theme.id) &&
+                  !(theme.unlockedByScenery && unlockedSceneries.includes(theme.unlockedByScenery));
+                const isUnlocked = theme.unlockedByScenery
+                  ? !lockedByScenery
+                  : theme.cost === 0 || unlockedInteriorThemes.includes(theme.id);
                 const isEquipped = activeInteriorTheme === theme.id;
-                const canAfford = cash >= theme.cost;
+                const canAfford = !lockedByScenery && cash >= theme.cost;
 
                 return (
                   <button
                     key={theme.id}
                     type="button"
                     data-testid={`btn-interior-theme-${theme.id}`}
-                    disabled={!isUnlocked && !canAfford}
+                    disabled={!isUnlocked && !canAfford && !lockedByScenery}
                     onClick={() => {
+                      if (lockedByScenery) {
+                        onOpenSceneries?.();
+                        return;
+                      }
                       if (onSelectInteriorTheme) {
                         onSelectInteriorTheme(theme.id);
                       } else if (isUnlocked) {
@@ -156,12 +167,16 @@ export const CustomizeModal: React.FC<CustomizeModalProps> = ({
                         ? 'bg-white/[0.13] border border-white/60 shadow-[0_0_18px_rgba(255,255,255,0.12)] cursor-pointer'
                         : isUnlocked || canAfford
                         ? 'glass-btn-inner hover:bg-white/[0.09] cursor-pointer'
+                        : lockedByScenery
+                        ? 'bg-[#121622] border border-cyan-400/30 hover:border-cyan-300/60 cursor-pointer'
                         : 'bg-[#121216] border border-white/10 cursor-not-allowed'
                     }`}
                   >
                     <div
                       className={`w-9 h-9 rounded-lg shrink-0 border flex flex-col overflow-hidden mt-0.5 ${
-                        !isUnlocked && !canAfford ? 'border-white/10 saturate-75' : 'border-white/20'
+                        !isUnlocked && !canAfford && !lockedByScenery
+                          ? 'border-white/10 saturate-75'
+                          : 'border-white/20'
                       }`}
                       aria-hidden="true"
                     >
@@ -178,7 +193,9 @@ export const CustomizeModal: React.FC<CustomizeModalProps> = ({
                       <div className="flex items-center justify-between gap-1.5">
                         <span
                           className={`text-xs font-bold truncate ${
-                            isEquipped || isUnlocked || canAfford ? 'text-white' : 'text-[#C4C4CC]'
+                            isEquipped || isUnlocked || canAfford || lockedByScenery
+                              ? 'text-white'
+                              : 'text-[#C4C4CC]'
                           }`}
                         >
                           {theme.name}
@@ -191,6 +208,11 @@ export const CustomizeModal: React.FC<CustomizeModalProps> = ({
                         ) : isUnlocked ? (
                           <span className="text-[10px] font-semibold text-[#D4D4D8] shrink-0">
                             Equip
+                          </span>
+                        ) : lockedByScenery ? (
+                          <span className="inline-flex items-center gap-0.5 text-[10px] font-semibold text-cyan-300 shrink-0 whitespace-nowrap">
+                            <Lock className="w-2.5 h-2.5" strokeWidth={2.3} />
+                            Cyberpunk Scenery
                           </span>
                         ) : (
                           <span
@@ -205,10 +227,14 @@ export const CustomizeModal: React.FC<CustomizeModalProps> = ({
                       </div>
                       <p
                         className={`text-[10px] leading-snug line-clamp-2 ${
-                          isEquipped || isUnlocked || canAfford ? 'text-[#A1A1AA]' : 'text-[#7C7C86]'
+                          isEquipped || isUnlocked || canAfford || lockedByScenery
+                            ? 'text-[#A1A1AA]'
+                            : 'text-[#7C7C86]'
                         }`}
                       >
-                        {theme.tagline} · {theme.architecturalHighlights}
+                        {lockedByScenery
+                          ? 'Unlocks automatically with Cyberpunk Neon Scenery — tap to open Sceneries.'
+                          : `${theme.tagline} · ${theme.architecturalHighlights}`}
                       </p>
                     </div>
                   </button>

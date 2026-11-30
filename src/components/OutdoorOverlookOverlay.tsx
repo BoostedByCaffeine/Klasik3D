@@ -26,6 +26,8 @@ import {
   BetaInventoryState,
   InventoryCategoryId,
   MarketCart,
+  getMarketTheme,
+  isPhysicalMarketAvailable,
 } from '../game/marketInventory';
 import { WalkupMarketBar } from './WalkupMarketBar';
 
@@ -66,6 +68,14 @@ export const OutdoorOverlookOverlay: React.FC<OutdoorOverlookOverlayProps> = ({
   const scenerySpec = getScenerySpec(activeScenery);
   const alwaysWinter = isAlwaysWinterScenery(activeScenery);
   const betaEnabled = Boolean(betaInventory?.enabled);
+  const marketTheme = getMarketTheme(activeScenery);
+  const physicalMarketOpen = Boolean(
+    betaInventory && isPhysicalMarketAvailable(betaInventory, activeScenery)
+  );
+  const isInsideMarketStore =
+    betaEnabled &&
+    activeVantage === 'market' &&
+    marketTheme.accessType === 'indoor_store';
 
   const renderVantageIcon = (key: OutdoorVantageKey) => {
     if (key === 'porch') return <Home className="w-3.5 h-3.5 shrink-0" strokeWidth={2.2} />;
@@ -73,6 +83,24 @@ export const OutdoorOverlookOverlay: React.FC<OutdoorOverlookOverlayProps> = ({
     if (key === 'market') return <ShoppingBag className="w-3.5 h-3.5 shrink-0" strokeWidth={2.2} />;
     return <Store className="w-3.5 h-3.5 shrink-0" strokeWidth={2.2} />;
   };
+
+  const hintText = (() => {
+    if (betaEnabled && activeVantage === 'market' && physicalMarketOpen) {
+      return marketTheme.accessType === 'indoor_store'
+        ? `Inside ${marketTheme.stallName} (${marketTheme.vendorName}) · Tap 3D goods or use the cart bar · 0% fee`
+        : `${marketTheme.stallName} (${marketTheme.vendorName}) · Tap 3D goods or use the cart bar · 0% fee`;
+    }
+    if (betaEnabled && marketTheme.accessType === 'indoor_store') {
+      return `Click the ${marketTheme.stallName} door across the road or tap ${marketTheme.marketEntryLabel}`;
+    }
+    if (betaEnabled && marketTheme.accessType === 'mobile_van' && !physicalMarketOpen) {
+      return 'Mobile Market Van is away this shift · Order online via your Barista Phone';
+    }
+    if (betaEnabled && marketTheme.accessType === 'online_only') {
+      return `Online-only supply zone · Order on your Barista Phone (${marketTheme.courierDetailLabel})`;
+    }
+    return 'Drag to look · Pinch / scroll to zoom';
+  })();
 
   if (photoModeHidden) {
     return (
@@ -99,27 +127,43 @@ export const OutdoorOverlookOverlay: React.FC<OutdoorOverlookOverlayProps> = ({
       className="absolute inset-0 z-30 pointer-events-none hud-safe-frame flex flex-col justify-between p-2.5 sm:p-4 overflow-hidden"
       data-testid="outdoor-overlook-overlay"
     >
-      {/* TOP BAR: Back Inside | Scenery Title & Subtitle | Mood Paused + Hide HUD */}
+      {/* TOP BAR: Back Inside (+ Exit Store when inside Grocery) | Scenery Header | Mood Paused + Hide HUD */}
       <div className="flex items-start justify-between gap-2 pointer-events-none">
-        <button
-          type="button"
-          data-testid="btn-outdoor-back-inside"
-          onClick={onBackInside}
-          className="pointer-events-auto px-3 py-1.5 rounded-xl bg-[#09090B]/88 hover:bg-[#18181B]/95 border border-white/15 hover:border-white/35 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer shadow-lg transition-colors whitespace-nowrap"
-        >
-          <ArrowLeft className="w-3.5 h-3.5 text-[#E4E4E7] shrink-0" strokeWidth={2.4} />
-          <span>Back Inside</span>
-        </button>
+        <div className="pointer-events-auto flex items-center gap-1.5 shrink-0">
+          <button
+            type="button"
+            data-testid="btn-outdoor-back-inside"
+            onClick={onBackInside}
+            className="px-3 py-1.5 rounded-xl bg-[#09090B]/88 hover:bg-[#18181B]/95 border border-white/15 hover:border-white/35 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer shadow-lg transition-colors whitespace-nowrap"
+          >
+            <ArrowLeft className="w-3.5 h-3.5 text-[#E4E4E7] shrink-0" strokeWidth={2.4} />
+            <span>Back Inside</span>
+          </button>
+
+          {isInsideMarketStore && (
+            <button
+              type="button"
+              data-testid="btn-outdoor-exit-store"
+              onClick={() => onSelectVantage('porch')}
+              className="px-3 py-1.5 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/45 text-amber-200 text-xs font-bold flex items-center gap-1.5 cursor-pointer shadow-lg transition-colors whitespace-nowrap"
+            >
+              <Store className="w-3.5 h-3.5 shrink-0" strokeWidth={2.2} />
+              <span>Exit Store</span>
+            </button>
+          )}
+        </div>
 
         {/* Active Scenery Header */}
         <div
           data-testid="outdoor-scenery-badge"
-          className="pointer-events-auto px-3.5 py-1.5 rounded-2xl bg-[#09090B]/86 border border-white/15 shadow-lg text-center max-w-[48%] sm:max-w-md"
+          className="pointer-events-auto px-3.5 py-1.5 rounded-2xl bg-[#09090B]/86 border border-white/15 shadow-lg text-center max-w-[46%] sm:max-w-md"
         >
           <div className="flex items-center justify-center gap-1.5 text-xs sm:text-sm font-bold text-white glass-text-crisp truncate">
             <Compass className="w-3.5 h-3.5 text-[#E4E4E7] shrink-0" strokeWidth={2.2} />
-            <span className="truncate">{scenerySpec.name}</span>
-            {(alwaysWinter || isSnowing) && (
+            <span className="truncate">
+              {isInsideMarketStore ? marketTheme.stallName : scenerySpec.name}
+            </span>
+            {(alwaysWinter || isSnowing) && !isInsideMarketStore && (
               <span className="inline-flex items-center gap-0.5 text-[10px] font-mono text-[#BAE6FD] shrink-0">
                 <CloudSnow className="w-3 h-3 shrink-0" strokeWidth={2.2} />
                 <span>{alwaysWinter ? 'Winter' : 'Snow'}</span>
@@ -127,8 +171,11 @@ export const OutdoorOverlookOverlay: React.FC<OutdoorOverlookOverlayProps> = ({
             )}
           </div>
           <div className="text-[10px] text-[#A1A1AA] truncate">
-            {scenerySpec.subtitle} · {scenerySpec.badgeText}
-            {!alwaysWinter && climateState === 'winter' ? ' · Winter' : ''}
+            {isInsideMarketStore
+              ? `${marketTheme.vendorName} · ${marketTheme.vendorRoleLabel} · 0% Walk-In Fee`
+              : `${scenerySpec.subtitle} · ${scenerySpec.badgeText}${
+                  !alwaysWinter && climateState === 'winter' ? ' · Winter' : ''
+                }`}
           </div>
         </div>
 
@@ -160,10 +207,11 @@ export const OutdoorOverlookOverlay: React.FC<OutdoorOverlookOverlayProps> = ({
         </div>
       </div>
 
-      {/* BOTTOM BAR: Walk-Up Market Cart Dock (when at Market Stall) + Vantage Switcher */}
+      {/* BOTTOM BAR: Walk-Up Market Cart Dock (when at Physical Market) + Vantage Switcher */}
       <div className="flex flex-col items-center gap-1.5 pointer-events-none">
         {betaEnabled &&
           activeVantage === 'market' &&
+          physicalMarketOpen &&
           betaInventory &&
           onAddWalkupPack &&
           onClearWalkupCart &&
@@ -180,10 +228,8 @@ export const OutdoorOverlookOverlay: React.FC<OutdoorOverlookOverlayProps> = ({
             />
           )}
 
-        <div className="px-3 py-0.5 rounded-full bg-[#09090B]/80 border border-white/12 text-[10px] text-[#A1A1AA]">
-          {betaEnabled && activeVantage === 'market'
-            ? 'Tap 3D goods on the stall or use the cart bar below · 0% delivery fee'
-            : 'Drag to look · Pinch / scroll to zoom'}
+        <div className="px-3 py-0.5 rounded-full bg-[#09090B]/85 border border-white/12 text-[10px] text-[#D4D4D8] text-center">
+          {hintText}
         </div>
 
         <div
@@ -193,10 +239,12 @@ export const OutdoorOverlookOverlay: React.FC<OutdoorOverlookOverlayProps> = ({
         >
           {OUTDOOR_VANTAGE_LIST.filter((vantage) => {
             if (vantage.key === 'overlook' && !scenerySpec.hasScenicOverlook) return false;
-            if (vantage.key === 'market' && !betaEnabled) return false;
+            if (vantage.key === 'market' && !physicalMarketOpen) return false;
             return true;
           }).map((vantage) => {
             const active = activeVantage === vantage.key;
+            const buttonLabel =
+              vantage.key === 'market' ? marketTheme.marketEntryLabel : vantage.label;
             return (
               <button
                 key={vantage.key}
@@ -212,7 +260,7 @@ export const OutdoorOverlookOverlay: React.FC<OutdoorOverlookOverlayProps> = ({
                 }`}
               >
                 {renderVantageIcon(vantage.key)}
-                <span>{vantage.label}</span>
+                <span>{buttonLabel}</span>
               </button>
             );
           })}
@@ -221,4 +269,5 @@ export const OutdoorOverlookOverlay: React.FC<OutdoorOverlookOverlayProps> = ({
     </div>
   );
 };
+
 

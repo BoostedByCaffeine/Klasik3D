@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   CAT_MARKET_PERKS,
   EMERGENCY_CARE_PACK_UNITS,
+  FAVELA_VAN_SPAWN_CHANCE,
   INVENTORY_CATEGORIES,
   INVENTORY_CATEGORY_ORDER,
   LOW_STOCK_THRESHOLD_RATIO,
@@ -24,12 +25,15 @@ import {
   getLowStockCategories,
   getMaxCapacity,
   getPackYieldUnits,
+  isPhysicalMarketAvailable,
   isStockFull,
   isStockLow,
   placeOnlineSupplierOrder,
   purchaseStorageUpgrade,
   quoteCategoryPack,
   quoteMarketCart,
+  rollFavelaVanPresence,
+  rollShiftMarketEvents,
   unpackSupplyCrate,
 } from './marketInventory';
 import {
@@ -39,8 +43,15 @@ import {
   shouldAutoOpenWhatsNewOnLaunch,
 } from './whatsNew';
 import { SCENERY_CATALOG } from './sceneryData';
-import { CAFE_CATS } from './rules';
+import {
+  CAFE_CATS,
+  createInitialGameState,
+  isInteriorThemeUnlocked,
+  purchaseOrEquipInteriorTheme,
+  purchaseOrEquipScenery,
+} from './rules';
 import { APP_VERSION } from './appVersion';
+import { MarketProps3DRig } from './marketStalls3d';
 
 test('Market Beta starts disabled (Classic infinite-stock mode) and initializes 100% full on first opt-in', () => {
   const initial = createInitialBetaInventoryState(false);
@@ -316,3 +327,111 @@ test('What\'s New changelog matches active app version and auto-opens once per v
     false
   );
 });
+
+test('All 9 sceneries enforce distinct market access types, Favela van ~40% shift spawns + obstacle footprints, and Cyberpunk decor auto-unlocks with Cyberpunk scenery', () => {
+  // 1. Access type matrix across all 9 sceneries
+  assert.equal(MARKET_THEMES.busy_street.accessType, 'indoor_store');
+  assert.equal(MARKET_THEMES.japanese_tranquility.accessType, 'indoor_store');
+  assert.equal(MARKET_THEMES.cyberpunk_neon.accessType, 'indoor_store');
+  assert.equal(MARKET_THEMES.mayon_volcano.accessType, 'corner_stall');
+  assert.equal(MARKET_THEMES.brazilian_favela.accessType, 'mobile_van');
+  assert.equal(MARKET_THEMES.hilltop_city_lights.accessType, 'online_only');
+  assert.equal(MARKET_THEMES.eiffel_tower.accessType, 'online_only');
+  assert.equal(MARKET_THEMES.switzerland_hilltop.accessType, 'online_only');
+  assert.equal(MARKET_THEMES.mt_everest.accessType, 'online_only');
+
+  // 2. Physical market availability & Favela van ~40% cadence
+  assert.equal(FAVELA_VAN_SPAWN_CHANCE, 0.4);
+  const betaBase = enableBetaMarketMode(createInitialBetaInventoryState(false), 123);
+  assert.equal(isPhysicalMarketAvailable(betaBase, 'busy_street'), true);
+  assert.equal(isPhysicalMarketAvailable(betaBase, 'mayon_volcano'), true);
+  assert.equal(isPhysicalMarketAvailable(betaBase, 'hilltop_city_lights'), false);
+  assert.equal(isPhysicalMarketAvailable(betaBase, 'eiffel_tower'), false);
+  assert.equal(isPhysicalMarketAvailable(betaBase, 'switzerland_hilltop'), false);
+  assert.equal(isPhysicalMarketAvailable(betaBase, 'mt_everest'), false);
+
+  const vanHere = { ...betaBase, favelaVanPresent: true };
+  const vanAway = { ...betaBase, favelaVanPresent: false };
+  assert.equal(isPhysicalMarketAvailable(vanHere, 'brazilian_favela'), true);
+  assert.equal(isPhysicalMarketAvailable(vanAway, 'brazilian_favela'), false);
+
+  // Verify exact 40% spawn threshold across normalized 0..1 rolls
+  let hits = 0;
+  for (let i = 0; i < 200; i++) {
+    if (rollFavelaVanPresence((i + 0.5) / 200)) hits++;
+  }
+  assert.equal(hits, 80, `Expected exact 40% spawn rate (80/200), got ${hits}`);
+  const rolled = rollShiftMarketEvents(betaBase, 42, 0.25);
+  assert.equal(rolled.favelaVanPresent, true);
+  const rolledAway = rollShiftMarketEvents(betaBase, 42, 0.75);
+  assert.equal(rolledAway.favelaVanPresent, false);
+
+  // 3. 3D MarketProps3DRig exposes active pedestrian avoidance obstacles ONLY when Favela van is parked
+  const rig = new MarketProps3DRig();
+  const fullStock = { beans: 1, milk: 1, syrup: 1, cups: 1, pastries: 1 };
+  rig.update(0.016, 1.0, {
+    enabled: true,
+    sceneryId: 'brazilian_favela',
+    stockRatios: fullStock,
+    deliveryProgress: null,
+    awaitingCrateUnpack: false,
+    isOutdoorMode: true,
+    isInMarketInterior: false,
+    favelaVanPresent: true,
+  });
+  assert.equal(rig.getActiveStreetObstacles().length, 2);
+
+  rig.update(0.016, 1.0, {
+    enabled: true,
+    sceneryId: 'brazilian_favela',
+    stockRatios: fullStock,
+    deliveryProgress: null,
+    awaitingCrateUnpack: false,
+    isOutdoorMode: true,
+    isInMarketInterior: false,
+    favelaVanPresent: false,
+  });
+  assert.equal(rig.getActiveStreetObstacles().length, 0);
+
+  // Busy Street exposes clickable storefront door when outside and hides it when inside the grocery room
+  rig.update(0.016, 1.0, {
+    enabled: true,
+    sceneryId: 'busy_street',
+    stockRatios: fullStock,
+    deliveryProgress: null,
+    awaitingCrateUnpack: false,
+    isOutdoorMode: true,
+    isInMarketInterior: false,
+    favelaVanPresent: false,
+  });
+  assert.equal(rig.getMarketDoorClickTargets().length, 1);
+
+  rig.update(0.016, 1.0, {
+    enabled: true,
+    sceneryId: 'busy_street',
+    stockRatios: fullStock,
+    deliveryProgress: null,
+    awaitingCrateUnpack: false,
+    isOutdoorMode: true,
+    isInMarketInterior: true,
+    favelaVanPresent: false,
+  });
+  assert.equal(rig.getMarketDoorClickTargets().length, 0);
+  assert.equal(rig.getStallPropClickTargets().length, 5);
+  rig.dispose();
+
+  // 4. Cyberpunk Neon Bar interior decor auto-unlocks with Cyberpunk Neon scenery
+  let game = createInitialGameState();
+  assert.equal(isInteriorThemeUnlocked(game, 'cyberpunk_neon'), false);
+  const blockedAttempt = purchaseOrEquipInteriorTheme(game, 'cyberpunk_neon');
+  assert.notEqual(blockedAttempt.decor.interiorTheme, 'cyberpunk_neon');
+
+  game = { ...game, cash: 20000 };
+  const afterCyberScenery = purchaseOrEquipScenery(game, 'cyberpunk_neon');
+  assert.equal(afterCyberScenery.unlockedSceneries.includes('cyberpunk_neon'), true);
+  assert.equal(isInteriorThemeUnlocked(afterCyberScenery, 'cyberpunk_neon'), true);
+  const equippedCyberDecor = purchaseOrEquipInteriorTheme(afterCyberScenery, 'cyberpunk_neon');
+  assert.equal(equippedCyberDecor.decor.interiorTheme, 'cyberpunk_neon');
+  assert.equal(equippedCyberDecor.cash, afterCyberScenery.cash); // $0 free auto-unlock!
+});
+
