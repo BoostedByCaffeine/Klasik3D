@@ -50,8 +50,14 @@ import {
   purchaseOrEquipInteriorTheme,
   purchaseOrEquipScenery,
 } from './rules';
+import * as THREE from 'three';
 import { APP_VERSION } from './appVersion';
 import { MarketProps3DRig } from './marketStalls3d';
+import { OutdoorOverlookController } from './OutdoorOverlookController';
+import { resolveDeliveryArrivalState } from './marketDeliveryChoreography';
+import { buildPrecisionDeliveryRig } from './marketDetailAssets3d';
+import { buildInteriorDecorThemes3D } from './interiorDecorThemes3d';
+import { LOUNGE_TABLE_LAYOUT } from './rules';
 
 test('Market Beta starts disabled (Classic infinite-stock mode) and initializes 100% full on first opt-in', () => {
   const initial = createInitialBetaInventoryState(false);
@@ -434,4 +440,128 @@ test('All 9 sceneries enforce distinct market access types, Favela van ~40% shif
   assert.equal(equippedCyberDecor.decor.interiorTheme, 'cyberpunk_neon');
   assert.equal(equippedCyberDecor.cash, afterCyberScenery.cash); // $0 free auto-unlock!
 });
+
+test('Full 360-degree indoor store free-look allows unclamped yaw inside Busy Street, Kyoto Machiya, and Cyberpunk Neo-Mart', () => {
+  const cam = new THREE.PerspectiveCamera(58, 16 / 9, 0.1, 100);
+  const ctrl = new OutdoorOverlookController(cam);
+
+  for (const sc of ['busy_street', 'japanese_tranquility', 'cyberpunk_neon'] as const) {
+    ctrl.setSceneryId(sc);
+    ctrl.enter('market');
+    assert.equal(ctrl.isFull360IndoorRoom(), true);
+    // Drag past 180° (Math.PI ≈ 3.14 rad) — should never clamp to 2.6!
+    ctrl.onDrag(-800, 0);
+    for (let i = 0; i < 60; i++) ctrl.update(0.05);
+    assert.ok(
+      Math.abs(cam.rotation.y) > Math.PI,
+      `Expected full 360° yaw rotation (> Math.PI) inside ${sc}, got ${cam.rotation.y}`
+    );
+  }
+
+  // Outdoor porch stays clamped to ±2.6 rad
+  ctrl.setSceneryId('busy_street');
+  ctrl.enter('porch');
+  assert.equal(ctrl.isFull360IndoorRoom(), false);
+  ctrl.onDrag(-1000, 0);
+  for (let i = 0; i < 60; i++) ctrl.update(0.05);
+  assert.ok(Math.abs(cam.rotation.y) <= 2.65);
+});
+
+test('Delivery choreography transitions cleanly through approach -> brake -> dismount & carry crate -> return across all 9 styles', () => {
+  const styles = Object.values(MARKET_THEMES).map((t) => t.courierStyle);
+  assert.equal(styles.length, 9);
+
+  for (const style of styles) {
+    const start = resolveDeliveryArrivalState(0.05, style, 1.0);
+    const mid = resolveDeliveryArrivalState(0.35, style, 2.0);
+    const carry = resolveDeliveryArrivalState(0.75, style, 3.0);
+    const ret = resolveDeliveryArrivalState(0.95, style, 4.0);
+
+    assert.equal(start.phase, 'approaching');
+    assert.equal(mid.phase, 'approaching');
+    assert.ok(mid.vehicleX > start.vehicleX, `${style} vehicle must advance along curb toward window`);
+    assert.equal(carry.phase, 'dismount_carry');
+    assert.equal(ret.phase, 'returning');
+
+    if (style === 'hover_drone') {
+      assert.ok(carry.droneDropOffset > 0.1, 'Hover drone must lower magnetic drop pod');
+      assert.ok(carry.rotorSpinFactor > 0.5);
+    } else {
+      assert.equal(carry.courierDismounted, true, `${style} courier must step off vehicle`);
+      assert.equal(carry.carryCrateInHands, true, `${style} courier must hold supply crate while walking to door`);
+      assert.equal(carry.crateOnVehicle, false, `${style} vehicle cargo rack crate hides while carried`);
+      assert.ok(carry.courierOffsetZ > 0.5, `${style} courier must walk toward front cafe entrance (+Z)`);
+      assert.equal(ret.carryCrateInHands, false, `${style} courier returns empty-handed after drop-off`);
+    }
+  }
+});
+
+test('Microscopic-precision 3D markets and all 9 delivery vehicles assemble multi-part geometry hierarchies', () => {
+  const countMeshes = (obj: THREE.Object3D): number => {
+    let n = 0;
+    obj.traverse((child) => {
+      if ((child as THREE.Mesh).isMesh) n++;
+    });
+    return n;
+  };
+
+  // Every single one of the 9 scenery delivery vehicles must have rich multi-part detail
+  for (const scenery of SCENERY_CATALOG) {
+    const style = MARKET_THEMES[scenery.id].courierStyle;
+    const deliveryRig = buildPrecisionDeliveryRig(style);
+    const totalMeshes = countMeshes(deliveryRig.vehicleRoot) + countMeshes(deliveryRig.courierRoot);
+    assert.ok(
+      totalMeshes >= 18,
+      `Expected rich multi-part delivery rig (>=18 meshes) for ${style}, got ${totalMeshes}`
+    );
+  }
+
+  // Indoor store rooms must contain enclosed rear entrance wall, checkout POS hardware & rich 5-category goods
+  const marketRig = new MarketProps3DRig();
+  const fullStock = { beans: 1, milk: 1, syrup: 1, cups: 1, pastries: 1 };
+  for (const sc of ['busy_street', 'japanese_tranquility', 'cyberpunk_neon'] as const) {
+    marketRig.update(0.016, 1.0, {
+      enabled: true,
+      sceneryId: sc,
+      stockRatios: fullStock,
+      deliveryProgress: null,
+      awaitingCrateUnpack: false,
+      isOutdoorMode: true,
+      isInMarketInterior: true,
+      favelaVanPresent: false,
+    });
+    const room = marketRig.rootGroup.getObjectByName('market_indoor_grocery_room');
+    assert.ok(room, `Missing indoor room for ${sc}`);
+    assert.ok(room.getObjectByName('indoor_store_rear_entrance_wall'), `Missing rear entrance wall in ${sc}`);
+    assert.ok(room.getObjectByName('checkout_pos_hardware'), `Missing checkout POS hardware in ${sc}`);
+    assert.ok(countMeshes(room) >= 120, `Expected high-precision indoor room (>=120 meshes) in ${sc}, got ${countMeshes(room)}`);
+  }
+  marketRig.dispose();
+});
+
+test('Neo-Tokyo Cyber Lounge interior decor builds holo menu, server walls, ducts, spinning fans, and animates them', () => {
+  const decorRig = buildInteriorDecorThemes3D(LOUNGE_TABLE_LAYOUT);
+  const cyberGroup = decorRig.themeGroups.cyberpunk_neon;
+  assert.ok(cyberGroup);
+  assert.ok(cyberGroup.getObjectByName('cyber_holo_menu_console'), 'Missing suspended holographic menu console');
+  assert.ok(cyberGroup.getObjectByName('cyber_ceiling_ducts_and_fans'), 'Missing ceiling air ducts & spinning fans');
+  assert.ok(cyberGroup.getObjectByName('cyber_armored_bar_bulkhead'), 'Missing armored bar bulkhead');
+  assert.ok(cyberGroup.getObjectByName('cyber_server_rack_0_0'), 'Missing server rack cabinets');
+  assert.ok(cyberGroup.getObjectByName('cyber_neon_blade_sign_0'), 'Missing Neo-Tokyo neon blade signs');
+  assert.ok(cyberGroup.getObjectByName('cyber_bonsai_0'), 'Missing cyber-bonsai lounge centerpieces');
+
+  assert.ok(decorRig.cyberFanBlades.length >= 3, 'Expected >=3 spinning ceiling exhaust fans');
+  assert.ok(decorRig.cyberServerLedMats.length >= 16, 'Expected >=16 blinking server-rack LEDs');
+  assert.ok(decorRig.cyberEqBars.length >= 8, 'Expected >=8 animated acoustic equalizer bars');
+
+  // Verify live animation ticks rotate fans and modulate equalizer bars
+  decorRig.applyTheme('cyberpunk_neon', true, 1.0);
+  const rot1 = decorRig.cyberFanBlades[0].rotation.y;
+  const eq1 = decorRig.cyberEqBars[0].scale.y;
+  decorRig.applyTheme('cyberpunk_neon', true, 2.5);
+  assert.notEqual(decorRig.cyberFanBlades[0].rotation.y, rot1, 'Ceiling exhaust fan blades must spin');
+  assert.notEqual(decorRig.cyberEqBars[0].scale.y, eq1, 'Holo menu equalizer bars must animate');
+  decorRig.dispose();
+});
+
 

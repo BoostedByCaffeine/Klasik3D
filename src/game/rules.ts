@@ -1514,9 +1514,10 @@ export const INTERIOR_THEMES_CATALOG: readonly InteriorThemeSpec[] = [
   },
   {
     id: 'cyberpunk_neon',
-    name: 'Cyberpunk Neon Bar',
-    tagline: 'Obsidian Tech & Electric Cyan',
-    architecturalHighlights: 'Carbon wall ribs · Cyan & magenta light channels · Geometric LED pendants',
+    name: 'Neo-Tokyo Cyber Lounge',
+    tagline: 'Holo Menu, Server Walls & Neon Ducts',
+    architecturalHighlights:
+      'Suspended holographic menu · Blinking server-rack walls & coolant tubes · Spinning ceiling exhaust fans · Cyber-bonsai lounge',
     cost: 0,
     unlockedByScenery: 'cyberpunk_neon',
     swatchHex: '#0f172a',

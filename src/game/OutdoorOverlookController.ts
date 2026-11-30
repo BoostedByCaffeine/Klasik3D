@@ -83,9 +83,9 @@ export function resolveOutdoorVantageForScenery(
             : sceneryId === 'cyberpunk_neon'
             ? 'Neo-Mart 2099'
             : 'Grocery Counter',
-        pos: [0.0, -16.38, 2.65],
+        pos: [0.0, -16.42, 1.95],
         baseYaw: 0,
-        basePitch: -0.08,
+        basePitch: -0.06,
       };
     }
     // 2. Mayon Volcano: dedicated far-corner souvenir plaza stall (well off the street passerby lane!)
@@ -209,11 +209,27 @@ export class OutdoorOverlookController {
     }
   }
 
+  public isFull360IndoorRoom(): boolean {
+    return (
+      this.active &&
+      this.vantageKey === 'market' &&
+      (this.activeScenery === 'busy_street' ||
+        this.activeScenery === 'japanese_tranquility' ||
+        this.activeScenery === 'cyberpunk_neon')
+    );
+  }
+
   public onDrag(dx: number, dy: number): void {
     if (!this.active) return;
-    // ±150° panoramic yaw (~2.61 rad), -35° (-0.61 rad) to +45° (+0.78 rad) pitch
-    this.targetYawOffset = THREE.MathUtils.clamp(this.targetYawOffset - dx * 0.0052, -2.6, 2.6);
-    this.targetPitchOffset = THREE.MathUtils.clamp(this.targetPitchOffset - dy * 0.0042, -0.61, 0.78);
+    if (this.isFull360IndoorRoom()) {
+      // Unclamped full 360° horizontal inspection inside enclosed indoor stores!
+      this.targetYawOffset = this.targetYawOffset - dx * 0.0056;
+      this.targetPitchOffset = THREE.MathUtils.clamp(this.targetPitchOffset - dy * 0.0042, -0.58, 0.72);
+    } else {
+      // ±150° panoramic yaw (~2.61 rad), -35° (-0.61 rad) to +45° (+0.78 rad) pitch
+      this.targetYawOffset = THREE.MathUtils.clamp(this.targetYawOffset - dx * 0.0052, -2.6, 2.6);
+      this.targetPitchOffset = THREE.MathUtils.clamp(this.targetPitchOffset - dy * 0.0042, -0.61, 0.78);
+    }
   }
 
   public onZoom(deltaFov: number): void {

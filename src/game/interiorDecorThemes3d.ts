@@ -9,6 +9,9 @@ export interface InteriorDecorTheme3DRig {
   lanternMats: THREE.MeshStandardMaterial[];
   sconceMats: THREE.MeshStandardMaterial[];
   cageBulbMats: THREE.MeshStandardMaterial[];
+  cyberFanBlades: THREE.Object3D[];
+  cyberServerLedMats: THREE.MeshStandardMaterial[];
+  cyberEqBars: THREE.Mesh[];
   applyTheme: (themeId: InteriorThemeId, isNight: boolean, elapsed: number) => InteriorLightingProfile;
   dispose: () => void;
 }
@@ -136,20 +139,35 @@ function createCyberHexFloorTexture(): THREE.CanvasTexture | null {
     256,
     256,
     (ctx, w, h) => {
-      ctx.fillStyle = '#0d111a';
+      ctx.fillStyle = '#090d16';
       ctx.fillRect(0, 0, w, h);
-      ctx.strokeStyle = 'rgba(34, 211, 238, 0.16)';
-      ctx.lineWidth = 2;
       const step = 64;
       for (let y = 0; y < h; y += step) {
         for (let x = 0; x < w; x += step) {
-          ctx.fillStyle = (x + y) % 128 === 0 ? '#111827' : '#0f1623';
+          ctx.fillStyle = (x + y) % 128 === 0 ? '#111827' : '#0d1422';
           ctx.fillRect(x + 2, y + 2, step - 4, step - 4);
+          ctx.strokeStyle = 'rgba(34, 211, 238, 0.22)';
+          ctx.lineWidth = 1.5;
           ctx.strokeRect(x + 2, y + 2, step - 4, step - 4);
+          // Micro industrial anti-slip vent louvers inside alternating tiles
+          if ((x + y) % 128 === 0) {
+            ctx.fillStyle = 'rgba(148, 163, 184, 0.14)';
+            for (let r = 0; r < 3; r++) {
+              ctx.fillRect(x + 12, y + 16 + r * 14, step - 24, 4);
+            }
+          } else {
+            // Corner metallic hex rivets
+            ctx.fillStyle = 'rgba(56, 189, 248, 0.28)';
+            ctx.fillRect(x + 7, y + 7, 4, 4);
+            ctx.fillRect(x + step - 11, y + step - 11, 4, 4);
+          }
         }
       }
-      ctx.fillStyle = 'rgba(232, 121, 249, 0.12)';
-      ctx.fillRect(0, h * 0.5 - 2, w, 4);
+      // Glowing recessed circuit trace channel
+      ctx.fillStyle = 'rgba(34, 211, 238, 0.24)';
+      ctx.fillRect(0, h * 0.5 - 1.5, w, 3);
+      ctx.fillStyle = 'rgba(232, 121, 249, 0.18)';
+      ctx.fillRect(w * 0.5 - 1.5, 0, 3, h);
     },
     6,
     6
@@ -157,23 +175,136 @@ function createCyberHexFloorTexture(): THREE.CanvasTexture | null {
 }
 
 function createCyberNeonSignTexture(): THREE.CanvasTexture | null {
-  return makeProceduralCanvasTexture(512, 160, (ctx, w, h) => {
-    ctx.fillStyle = '#070a12';
+  return makeProceduralCanvasTexture(512, 176, (ctx, w, h) => {
+    ctx.fillStyle = '#050811';
     ctx.fillRect(0, 0, w, h);
+    // Subtle scanline grid
+    ctx.fillStyle = 'rgba(34, 211, 238, 0.06)';
+    for (let y = 0; y < h; y += 6) {
+      ctx.fillRect(0, y, w, 2);
+    }
     ctx.strokeStyle = '#22d3ee';
-    ctx.lineWidth = 6;
+    ctx.lineWidth = 5;
     ctx.strokeRect(8, 8, w - 16, h - 16);
     ctx.strokeStyle = '#e879f9';
     ctx.lineWidth = 2;
     ctx.strokeRect(18, 18, w - 36, h - 36);
     ctx.fillStyle = '#67e8f9';
+    ctx.font = 'bold 48px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('珈琲 · KLASIK 2099', w * 0.5, h * 0.42);
+    ctx.fillStyle = '#f0abfc';
+    ctx.font = 'bold 19px monospace';
+    ctx.fillText('NEO-TOKYO CYBER LOUNGE // SECTOR 09', w * 0.5, h * 0.77);
+  });
+}
+
+function createCyberHoloMenuTexture(): THREE.CanvasTexture | null {
+  return makeProceduralCanvasTexture(512, 256, (ctx, w, h) => {
+    ctx.fillStyle = '#04121f';
+    ctx.fillRect(0, 0, w, h);
+    // Holographic scanlines
+    ctx.fillStyle = 'rgba(34, 211, 238, 0.09)';
+    for (let y = 0; y < h; y += 5) {
+      ctx.fillRect(0, y, w, 2);
+    }
+    // Outer targeting frame
+    ctx.strokeStyle = '#22d3ee';
+    ctx.lineWidth = 5;
+    ctx.strokeRect(6, 6, w - 12, h - 12);
+    // Header ribbon
+    ctx.fillStyle = 'rgba(6, 182, 212, 0.28)';
+    ctx.fillRect(10, 10, w - 20, 46);
+    ctx.fillStyle = '#67e8f9';
+    ctx.font = 'bold 26px sans-serif';
+    ctx.textAlign = 'left';
+    ctx.fillText('珈琲  NEO-TOKYO BREW MENU', 24, 42);
+    ctx.fillStyle = '#f0abfc';
+    ctx.font = 'bold 18px monospace';
+    ctx.textAlign = 'right';
+    ctx.fillText('SYS//ONLINE', w - 24, 40);
+
+    // Menu rows (Japanese + English + credits)
+    const items: Array<[string, string, string]> = [
+      ['01  SYNTH ESPRESSO', 'エスプレッソ', '¥480'],
+      ['02  CYBER MATCHA LATTE', '抹茶ラテ', '¥560'],
+      ['03  VELVET NITRO COLD', 'コールドブリュー', '¥540'],
+      ['04  TOKYO CHAI INFUSION', 'スパイスチャイ', '¥520'],
+      ['05  NEON CROISSANT', 'クロワッサン', '¥390'],
+    ];
+    items.forEach(([name, jp, price], idx) => {
+      const y = 90 + idx * 31;
+      ctx.fillStyle = idx % 2 === 0 ? 'rgba(34, 211, 238, 0.08)' : 'rgba(232, 121, 249, 0.06)';
+      ctx.fillRect(16, y - 20, w - 32, 26);
+      ctx.fillStyle = '#e0f2fe';
+      ctx.font = 'bold 17px monospace';
+      ctx.textAlign = 'left';
+      ctx.fillText(name, 24, y);
+      ctx.fillStyle = '#94a3b8';
+      ctx.font = 'bold 15px sans-serif';
+      ctx.fillText(jp, 290, y);
+      ctx.fillStyle = idx % 2 === 0 ? '#34d399' : '#f0abfc';
+      ctx.font = 'bold 18px monospace';
+      ctx.textAlign = 'right';
+      ctx.fillText(price, w - 24, y);
+    });
+  });
+}
+
+function createCyberBladeSignTexture(kanji: string, sub: string, accent: string): THREE.CanvasTexture | null {
+  return makeProceduralCanvasTexture(128, 384, (ctx, w, h) => {
+    ctx.fillStyle = '#060a14';
+    ctx.fillRect(0, 0, w, h);
+    ctx.strokeStyle = accent;
+    ctx.lineWidth = 6;
+    ctx.strokeRect(6, 6, w - 12, h - 12);
+    ctx.fillStyle = accent;
     ctx.font = 'bold 54px sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText('KLASIK // 2099', w * 0.5, h * 0.44);
-    ctx.fillStyle = '#f0abfc';
+    const chars = Array.from(kanji);
+    chars.forEach((ch, idx) => {
+      ctx.fillText(ch, w * 0.5, 68 + idx * 66);
+    });
+    ctx.fillStyle = '#f8fafc';
     ctx.font = 'bold 20px monospace';
-    ctx.fillText('SYNTH ESPRESSO · NIGHT ROASTERY', w * 0.5, h * 0.77);
+    ctx.fillText(sub, w * 0.5, h - 38);
+  });
+}
+
+function createServerRackFaceTexture(): THREE.CanvasTexture | null {
+  return makeProceduralCanvasTexture(256, 512, (ctx, w, h) => {
+    ctx.fillStyle = '#0a0f1a';
+    ctx.fillRect(0, 0, w, h);
+    // Vertical rack mounting rails with screw holes
+    ctx.fillStyle = '#1e293b';
+    ctx.fillRect(4, 0, 14, h);
+    ctx.fillRect(w - 18, 0, 14, h);
+    // 8 High-density blade server chassis units
+    const unitH = 58;
+    for (let u = 0; u < 8; u++) {
+      const y = 16 + u * (unitH + 4);
+      ctx.fillStyle = u % 2 === 0 ? '#111827' : '#0f172a';
+      ctx.fillRect(22, y, w - 44, unitH);
+      ctx.strokeStyle = '#334155';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(22, y, w - 44, unitH);
+      // Perforated cooling mesh vents on left half
+      ctx.fillStyle = '#020617';
+      for (let vx = 32; vx < 140; vx += 10) {
+        ctx.fillRect(vx, y + 10, 5, unitH - 20);
+      }
+      // Patch ports & drive handle on right half
+      ctx.fillStyle = '#475569';
+      ctx.fillRect(150, y + 12, 68, 12);
+      ctx.fillStyle = u % 3 === 0 ? '#22d3ee' : u % 3 === 1 ? '#10b981' : '#f59e0b';
+      ctx.fillRect(156, y + 36, 10, 6);
+      ctx.fillStyle = '#38bdf8';
+      ctx.fillRect(172, y + 36, 10, 6);
+      ctx.fillStyle = '#e879f9';
+      ctx.fillRect(188, y + 36, 10, 6);
+    }
   });
 }
 
@@ -444,6 +575,9 @@ export function buildInteriorDecorThemes3D(
   const sconceMats: THREE.MeshStandardMaterial[] = [];
   const cageBulbMats: THREE.MeshStandardMaterial[] = [];
   const cyberNeonMats: THREE.MeshStandardMaterial[] = [];
+  const cyberFanBlades: THREE.Object3D[] = [];
+  const cyberServerLedMats: THREE.MeshStandardMaterial[] = [];
+  const cyberEqBars: THREE.Mesh[] = [];
   const disposableTextures: THREE.Texture[] = [];
 
   const trackTex = (tex: THREE.CanvasTexture | null): THREE.CanvasTexture | undefined => {
@@ -1148,139 +1282,442 @@ export function buildInteriorDecorThemes3D(
   }
 
   // =========================================================================
-  // 6. CYBERPUNK NEON BAR (Obsidian Carbon Panels, Cyan/Magenta Channels & LED Bars)
+  // 6. NEO-TOKYO CYBER LOUNGE (Holo Menu Console, Server-Rack Walls + Blinking LEDs,
+  //    Exposed Gunmetal Air Ducts & Spinning Exhaust Fans, Braided Conduits,
+  //    Armored Bar Bulkheads, Vertical Neon Blade Signs & Cyber-Bonsai Lounge)
   // =========================================================================
   {
     const g = themeGroups.cyberpunk_neon;
     const cyberFloorTex = trackTex(createCyberHexFloorTexture());
     const cyberSignTex = trackTex(createCyberNeonSignTexture());
+    const holoMenuTex = trackTex(createCyberHoloMenuTexture());
+    const serverRackTex = trackTex(createServerRackFaceTexture());
+    const bladeLeftTex = trackTex(createCyberBladeSignTexture('珈琲店', '2099', '#22d3ee'));
+    const bladeRightTex = trackTex(createCyberBladeSignTexture('電脳茶', 'SYNC', '#e879f9'));
 
     const obsidianMat = new THREE.MeshStandardMaterial({
-      color: 0x111827,
-      roughness: 0.42,
-      metalness: 0.62,
+      color: 0x0f172a,
+      roughness: 0.34,
+      metalness: 0.76,
     });
     const carbonWallMat = new THREE.MeshStandardMaterial({
-      color: 0x0b101b,
-      roughness: 0.56,
-      metalness: 0.48,
+      color: 0x070b14,
+      roughness: 0.62,
+      metalness: 0.44,
     });
-    const brushedSlateMat = new THREE.MeshStandardMaterial({
+    const brushedTitaniumMat = new THREE.MeshStandardMaterial({
+      color: 0x334155,
+      roughness: 0.24,
+      metalness: 0.88,
+    });
+    const gunmetalDuctMat = new THREE.MeshStandardMaterial({
       color: 0x1e293b,
-      roughness: 0.34,
-      metalness: 0.72,
+      roughness: 0.38,
+      metalness: 0.82,
     });
     const cyanNeonMat = new THREE.MeshStandardMaterial({
       color: 0x67e8f9,
       emissive: 0x06b6d4,
-      emissiveIntensity: 1.95,
-      roughness: 0.18,
+      emissiveIntensity: 2.0,
+      roughness: 0.16,
     });
     const magentaNeonMat = new THREE.MeshStandardMaterial({
       color: 0xf5d0fe,
       emissive: 0xd946ef,
-      emissiveIntensity: 1.75,
-      roughness: 0.2,
+      emissiveIntensity: 1.85,
+      roughness: 0.18,
+    });
+    const coolantGlassMat = new THREE.MeshStandardMaterial({
+      color: 0xbae6fd,
+      transparent: true,
+      opacity: 0.28,
+      roughness: 0.08,
+      metalness: 0.2,
+      depthWrite: false,
     });
     const cyberFloorMat = new THREE.MeshStandardMaterial({
       map: cyberFloorTex,
       color: 0xffffff,
-      roughness: 0.38,
-      metalness: 0.35,
+      roughness: 0.36,
+      metalness: 0.38,
     });
     const cyberGlassTopMat = new THREE.MeshStandardMaterial({
       color: 0x0f172a,
-      roughness: 0.22,
-      metalness: 0.55,
+      roughness: 0.18,
+      metalness: 0.65,
+    });
+    const cableMat = new THREE.MeshStandardMaterial({
+      color: 0x18181b,
+      roughness: 0.78,
+      metalness: 0.22,
     });
     cyberNeonMats.push(cyanNeonMat, magentaNeonMat);
 
-    // Raised dark cyber-grid floor slab (y = 0.022 above loungeDeck)
-    const floor = new THREE.Mesh(new THREE.PlaneGeometry(10.6, 9.6), cyberFloorMat);
+    // -----------------------------------------------------------------------
+    // A. RAISED TECH-GRID FLOOR + DUAL NEON WALKWAY RUNNERS
+    // -----------------------------------------------------------------------
+    const floor = new THREE.Mesh(new THREE.PlaneGeometry(10.8, 9.8), cyberFloorMat);
     floor.rotation.x = -Math.PI / 2;
     floor.position.set(0, 0.022, -1.25);
     floor.receiveShadow = true;
     g.add(floor);
 
-    // Floor edge neon runner strips framing the lounge walkway
-    [-5.05, 5.05].forEach((fx) => {
-      const strip = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.014, 9.2), cyanNeonMat);
+    [-5.02, 5.02].forEach((fx) => {
+      const strip = new THREE.Mesh(new THREE.BoxGeometry(0.055, 0.014, 9.4), cyanNeonMat);
       strip.position.set(fx, 0.028, -1.25);
       g.add(strip);
     });
+    // Floor recessed cable channel guide strip leading from entrance to counter
+    const walkwayChannel = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.008, 5.1), magentaNeonMat);
+    walkwayChannel.position.set(-1.15, 0.026, -3.15);
+    g.add(walkwayChannel);
 
-    // Barista countertop obsidian overhaul with glowing electric-cyan edge rail
-    addCounterOverhaul(g, obsidianMat, cyanNeonMat, brushedSlateMat);
-    // Under-counter horizontal magenta accent bar facing lounge
-    const counterUnderNeon = new THREE.Mesh(new THREE.BoxGeometry(6.65, 0.036, 0.03), magentaNeonMat);
-    counterUnderNeon.position.set(-0.525, 0.14, -0.285);
-    g.add(counterUnderNeon);
+    // -----------------------------------------------------------------------
+    // B. ARMORED NEO-TOKYO BAR COUNTER BULKHEAD, LIGHT TROUGH & TITANIUM KICKPLATE
+    // -----------------------------------------------------------------------
+    addCounterOverhaul(g, obsidianMat, cyanNeonMat, obsidianMat);
 
-    // Storefront architectural framing with obsidian mullions & cyan valance strip
+    // Layered beveled armor bulkhead plates + machined rivets along the counter front fascia
+    const bulkheadGroup = new THREE.Group();
+    bulkheadGroup.name = 'cyber_armored_bar_bulkhead';
+    for (let i = 0; i < 5; i++) {
+      const bx = -3.12 + i * 1.3;
+      const armorPlate = new THREE.Mesh(new THREE.BoxGeometry(1.18, 0.62, 0.055), brushedTitaniumMat);
+      armorPlate.position.set(bx, 0.52, -0.295);
+      const recessGroove = new THREE.Mesh(new THREE.BoxGeometry(1.06, 0.036, 0.065), obsidianMat);
+      recessGroove.position.set(bx, 0.56, -0.3);
+      const microLed = new THREE.Mesh(
+        new THREE.BoxGeometry(0.28, 0.02, 0.068),
+        i % 2 === 0 ? cyanNeonMat : magentaNeonMat
+      );
+      microLed.position.set(bx, 0.74, -0.3);
+      bulkheadGroup.add(armorPlate, recessGroove, microLed);
+      // Corner hex titanium bolts
+      [-0.52, 0.52].forEach((rx) => {
+        [0.28, 0.76].forEach((ry) => {
+          const bolt = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.014, 0.02, 6), brushedTitaniumMat);
+          bolt.rotation.x = Math.PI / 2;
+          bolt.position.set(bx + rx, ry, -0.325);
+          bulkheadGroup.add(bolt);
+        });
+      });
+    }
+    // Under-bar glowing cyan light trough & brushed titanium floor kickplate
+    const underTrough = new THREE.Mesh(new THREE.BoxGeometry(6.78, 0.036, 0.045), cyanNeonMat);
+    underTrough.position.set(-0.525, 0.91, -0.3);
+    const kickplate = new THREE.Mesh(new THREE.BoxGeometry(6.82, 0.14, 0.05), brushedTitaniumMat);
+    kickplate.position.set(-0.525, 0.08, -0.295);
+    const lowerAccent = new THREE.Mesh(new THREE.BoxGeometry(6.72, 0.028, 0.055), magentaNeonMat);
+    lowerAccent.position.set(-0.525, 0.165, -0.3);
+    bulkheadGroup.add(underTrough, kickplate, lowerAccent);
+    g.add(bulkheadGroup);
+
+    // -----------------------------------------------------------------------
+    // C. STOREFRONT ARCHITECTURAL FRAME + VERTICAL NEO-TOKYO NEON BLADE SIGNS
+    // -----------------------------------------------------------------------
     addStorefrontArchitecturalFrame(g, obsidianMat, cyanNeonMat);
 
-    // Side & Rear Carbon Cladding Walls with Vertical Ribbing & Recessed Neon Channels
+    // Twin vertical Japanese Neo-Tokyo blade signs suspended inward off storefront pilasters!
+    [
+      { x: -2.42, tex: bladeLeftTex, border: cyanNeonMat, sideSign: 1 },
+      { x: 3.0, tex: bladeRightTex, border: magentaNeonMat, sideSign: -1 },
+    ].forEach(({ x, tex, border, sideSign }, idx) => {
+      const bladeGroup = new THREE.Group();
+      bladeGroup.name = `cyber_neon_blade_sign_${idx}`;
+      bladeGroup.position.set(x + sideSign * 0.28, 2.38, -5.66);
+
+      // Steel wall mounting struts back to pilaster
+      [-0.42, 0.42].forEach((sy) => {
+        const strut = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.045, 0.045), brushedTitaniumMat);
+        strut.position.set(-sideSign * 0.16, sy, -0.06);
+        bladeGroup.add(strut);
+      });
+      const housing = new THREE.Mesh(new THREE.BoxGeometry(0.42, 1.24, 0.075), obsidianMat);
+      const edgeTrim = new THREE.Mesh(new THREE.BoxGeometry(0.45, 1.27, 0.035), border);
+      bladeGroup.add(housing, edgeTrim);
+
+      if (tex) {
+        const faceMat = new THREE.MeshStandardMaterial({
+          map: tex,
+          emissiveMap: tex,
+          emissive: 0xffffff,
+          emissiveIntensity: 1.05,
+          roughness: 0.2,
+        });
+        const face = new THREE.Mesh(new THREE.PlaneGeometry(0.38, 1.18), faceMat);
+        face.position.z = 0.042;
+        bladeGroup.add(face);
+      }
+      g.add(bladeGroup);
+    });
+
+    // -----------------------------------------------------------------------
+    // D. SUSPENDED HOLOGRAPHIC MENU CONSOLE + ANIMATED ACOUSTIC SPECTRUM BARS
+    //    (Framed cleanly above patrons at y = 2.48, z = -2.85 inside barista FOV!)
+    // -----------------------------------------------------------------------
+    const holoGroup = new THREE.Group();
+    holoGroup.name = 'cyber_holo_menu_console';
+    holoGroup.position.set(0.28, 2.24, -2.92);
+    holoGroup.scale.setScalar(0.86);
+
+    // Twin ceiling gimbal downrods reaching cleanly into the overhead ceiling slab
+    [-0.95, 0.95].forEach((rx) => {
+      const rod = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, 1.56, 8), brushedTitaniumMat);
+      rod.position.set(rx, 0.84, 0);
+      const collar = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.055, 0.06, 10), gunmetalDuctMat);
+      collar.position.set(rx, 0.48, 0);
+      holoGroup.add(rod, collar);
+    });
+    // Upper & lower armored projector emitter rails
+    const topEmitter = new THREE.Mesh(new THREE.BoxGeometry(2.34, 0.09, 0.14), gunmetalDuctMat);
+    topEmitter.position.set(0, 0.48, 0);
+    const botEmitter = new THREE.Mesh(new THREE.BoxGeometry(2.34, 0.085, 0.14), gunmetalDuctMat);
+    botEmitter.position.set(0, -0.52, 0);
+    const topBeamGlow = new THREE.Mesh(new THREE.BoxGeometry(2.18, 0.024, 0.045), cyanNeonMat);
+    topBeamGlow.position.set(0, 0.43, 0);
+    const botBeamGlow = new THREE.Mesh(new THREE.BoxGeometry(2.18, 0.024, 0.045), magentaNeonMat);
+    botBeamGlow.position.set(0, -0.47, 0);
+    holoGroup.add(topEmitter, botEmitter, topBeamGlow, botBeamGlow);
+
+    // Translucent glowing holographic menu screen (readable from barista counter!)
+    const holoScreen = new THREE.Mesh(
+      new THREE.PlaneGeometry(2.16, 0.88),
+      new THREE.MeshStandardMaterial({
+        map: holoMenuTex,
+        emissiveMap: holoMenuTex,
+        emissive: 0xffffff,
+        emissiveIntensity: 1.05,
+        transparent: true,
+        opacity: 0.92,
+        roughness: 0.12,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      })
+    );
+    holoScreen.position.set(0, -0.02, 0);
+    holoGroup.add(holoScreen);
+
+    // 10 Live Animated Holographic Acoustic Equalizer Bars under the lower emitter rail!
+    for (let b = 0; b < 10; b++) {
+      const bx = -0.9 + b * 0.2;
+      const bar = new THREE.Mesh(
+        new THREE.BoxGeometry(0.11, 0.14, 0.025),
+        b % 2 === 0 ? cyanNeonMat : magentaNeonMat
+      );
+      bar.position.set(bx, -0.64, 0.02);
+      cyberEqBars.push(bar);
+      holoGroup.add(bar);
+    }
+    g.add(holoGroup);
+
+    // -----------------------------------------------------------------------
+    // E. FLOOR-TO-CEILING SERVER RACK WALLS, BLINKING LEDS, COOLANT TUBES & BRAIDED CONDUITS
+    // -----------------------------------------------------------------------
     const leftWall = new THREE.Mesh(new THREE.BoxGeometry(0.08, 3.56, 9.5), carbonWallMat);
-    leftWall.position.set(-5.32, 1.78, -1.25);
+    leftWall.position.set(-5.34, 1.78, -1.25);
     const rightWall = new THREE.Mesh(new THREE.BoxGeometry(0.08, 3.56, 9.5), carbonWallMat);
-    rightWall.position.set(5.32, 1.78, -1.25);
+    rightWall.position.set(5.34, 1.78, -1.25);
     const rearWall = new THREE.Mesh(new THREE.BoxGeometry(10.7, 3.56, 0.08), carbonWallMat);
     rearWall.position.set(0, 1.78, 3.5);
     g.add(leftWall, rightWall, rearWall);
 
-    // Vertical armored ribs + alternating cyan/magenta LED channels along left & right walls
-    [-4.8, -3.2, -1.6, 0.0, 1.6, 3.0].forEach((wz, idx) => {
-      [-5.25, 5.25].forEach((wx, sideIdx) => {
-        const rib = new THREE.Mesh(new THREE.BoxGeometry(0.09, 3.4, 0.22), brushedSlateMat);
-        rib.position.set(wx, 1.74, wz);
-        const led = new THREE.Mesh(
-          new THREE.BoxGeometry(0.028, 2.75, 0.032),
-          (idx + sideIdx) % 2 === 0 ? cyanNeonMat : magentaNeonMat
+    const serverFaceMat = new THREE.MeshStandardMaterial({
+      map: serverRackTex,
+      color: 0xffffff,
+      roughness: 0.42,
+      metalness: 0.58,
+    });
+    const ledPalette = [0x10b981, 0x22d3ee, 0xf59e0b, 0xe879f9];
+
+    // Mount 4 Floor-to-Ceiling Server Rack Cabinets + Illuminated Coolant Tubes + Overhead Fiber Conduits per side wall!
+    const rackZs = [-4.65, -3.05, -1.1, 0.9];
+    [-5.24, 5.24].forEach((wx, sideIdx) => {
+      const inward = wx < 0 ? 1 : -1;
+
+      rackZs.forEach((rz, rIdx) => {
+        // Skip center-left bay at z=-3.05 so the hero KLASIK 2099 emblem sits cleanly there, place coolant & console below it
+        const rackGroup = new THREE.Group();
+        rackGroup.name = `cyber_server_rack_${sideIdx}_${rIdx}`;
+        rackGroup.position.set(wx + inward * 0.14, 0, rz);
+
+        // Cabinet outer chassis shell (depth 0.34, height 3.22, width 1.12)
+        const cabH = sideIdx === 0 && rIdx === 1 ? 1.65 : 3.16;
+        const chassis = new THREE.Mesh(new THREE.BoxGeometry(0.34, cabH, 1.12), gunmetalDuctMat);
+        chassis.position.set(0, cabH * 0.5 + 0.04, 0);
+        rackGroup.add(chassis);
+
+        // Textured server blade face facing inward toward the cafe
+        const face = new THREE.Mesh(new THREE.PlaneGeometry(1.0, cabH - 0.18), serverFaceMat);
+        face.rotation.y = inward > 0 ? Math.PI / 2 : -Math.PI / 2;
+        face.position.set(inward * 0.175, cabH * 0.5 + 0.04, 0);
+        rackGroup.add(face);
+
+        // Vertical brushed titanium rack rails flanking cabinet
+        [-0.54, 0.54].forEach((oz) => {
+          const stile = new THREE.Mesh(new THREE.BoxGeometry(0.38, cabH + 0.04, 0.055), brushedTitaniumMat);
+          stile.position.set(0, cabH * 0.5 + 0.04, oz);
+          rackGroup.add(stile);
+        });
+
+        // 3 Individual Animated Blinking Status LEDs per Server Rack!
+        for (let l = 0; l < 3; l++) {
+          const hex = ledPalette[(sideIdx + rIdx + l) % ledPalette.length];
+          const ledMat = new THREE.MeshStandardMaterial({
+            color: hex,
+            emissive: hex,
+            emissiveIntensity: 2.2,
+            roughness: 0.2,
+          });
+          cyberServerLedMats.push(ledMat);
+          const led = new THREE.Mesh(new THREE.BoxGeometry(0.025, 0.045, 0.09), ledMat);
+          led.position.set(inward * 0.185, 0.55 + l * 0.45, -0.32 + l * 0.28);
+          rackGroup.add(led);
+        }
+
+        // Curved Overhead Braided Fiber-Optic Cable Bundle curving from top of rack up into the ceiling duct!
+        const cableCurve = new THREE.CatmullRomCurve3([
+          new THREE.Vector3(wx + inward * 0.14, cabH + 0.02, rz - 0.18),
+          new THREE.Vector3(wx + inward * 0.42, 3.22, rz - 0.12),
+          new THREE.Vector3(wx + inward * 1.45, 3.42, rz),
+          new THREE.Vector3(wx + inward * 2.65, 3.42, rz + 0.1),
+        ]);
+        const cableMesh = new THREE.Mesh(new THREE.TubeGeometry(cableCurve, 14, 0.036, 7, false), cableMat);
+        g.add(rackGroup, cableMesh);
+      });
+
+      // Illuminated Vertical Coolant Tubes mounted between server racks!
+      [-3.85, -2.08, -0.1].forEach((cz, cIdx) => {
+        const core = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.034, 0.034, 2.75, 10),
+          (cIdx + sideIdx) % 2 === 0 ? cyanNeonMat : magentaNeonMat
         );
-        led.position.set(wx + (wx < 0 ? 0.052 : -0.052), 1.82, wz + 0.14);
-        g.add(rib, led);
+        core.position.set(wx + inward * 0.14, 1.72, cz);
+        const glassSleeve = new THREE.Mesh(new THREE.CylinderGeometry(0.064, 0.064, 2.78, 12), coolantGlassMat);
+        glassSleeve.position.set(wx + inward * 0.14, 1.72, cz);
+        [0.34, 1.72, 3.1].forEach((cy) => {
+          const clamp = new THREE.Mesh(new THREE.CylinderGeometry(0.082, 0.082, 0.09, 10), brushedTitaniumMat);
+          clamp.position.set(wx + inward * 0.14, cy, cz);
+          g.add(clamp);
+        });
+        g.add(core, glassSleeve);
       });
     });
 
-    // Glowing "KLASIK // 2099" Cyber Wall Emblem mounted prominently on left lounge wall
+    // Hero "珈琲 · KLASIK 2099" Neo-Tokyo Wall Emblem mounted above the lower left server console (very clear in Station 2!)
     if (cyberSignTex) {
-      const signFrame = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.86, 2.52), brushedSlateMat);
-      signFrame.position.set(-5.24, 2.28, -2.55);
+      const signFrame = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.94, 2.66), brushedTitaniumMat);
+      signFrame.position.set(-5.16, 2.42, -2.95);
       const signFace = new THREE.Mesh(
-        new THREE.PlaneGeometry(2.4, 0.76),
+        new THREE.PlaneGeometry(2.5, 0.82),
         new THREE.MeshStandardMaterial({
           map: cyberSignTex,
           emissiveMap: cyberSignTex,
           emissive: 0xffffff,
-          emissiveIntensity: 0.95,
-          roughness: 0.22,
+          emissiveIntensity: 1.0,
+          roughness: 0.2,
         })
       );
       signFace.rotation.y = Math.PI / 2;
-      signFace.position.set(-5.19, 2.28, -2.55);
+      signFace.position.set(-5.09, 2.42, -2.95);
       g.add(signFrame, signFace);
     }
 
-    // Overhead Carbon Ceiling Truss Beams
-    [-2.8, 0.0, 2.8].forEach((bx) => {
-      const beam = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.14, 9.2), brushedSlateMat);
-      beam.position.set(bx, 3.45, -1.2);
-      g.add(beam);
+    // -----------------------------------------------------------------------
+    // F. EXPOSED GUNMETAL CEILING AIR DUCTS, CABLE TRAYS & 3 SPINNING CAGED EXHAUST FANS
+    // -----------------------------------------------------------------------
+    const ductsGroup = new THREE.Group();
+    ductsGroup.name = 'cyber_ceiling_ducts_and_fans';
+
+    // Twin Heavy Rectangular Galvanized Ceiling Air Ducts with Bolted Flange Collar Rings!
+    [-2.25, 2.25].forEach((dx, dIdx) => {
+      const mainDuct = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.34, 9.2), gunmetalDuctMat);
+      mainDuct.position.set(dx, 3.36, -1.2);
+      ductsGroup.add(mainDuct);
+
+      // Underside continuous neon accent channel along each air duct
+      const underStrip = new THREE.Mesh(
+        new THREE.BoxGeometry(0.05, 0.025, 8.9),
+        dIdx === 0 ? cyanNeonMat : magentaNeonMat
+      );
+      underStrip.position.set(dx, 3.175, -1.2);
+      ductsGroup.add(underStrip);
+
+      // Bolted flange collar rings every 1.6m
+      for (let fz = -5.2; fz <= 2.8; fz += 1.6) {
+        const flange = new THREE.Mesh(new THREE.BoxGeometry(0.64, 0.4, 0.06), brushedTitaniumMat);
+        flange.position.set(dx, 3.36, fz);
+        ductsGroup.add(flange);
+      }
     });
 
-    // Geometric Floating Linear LED Bar Pendants (replacing starter brass domes cleanly inside barista FOV!)
+    // Central Ceiling Steel Cable Tray carrying glowing cyan & magenta fiber-optic pipes
+    const trayRailL = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.08, 9.2), brushedTitaniumMat);
+    trayRailL.position.set(-0.34, 3.44, -1.2);
+    const trayRailR = trayRailL.clone();
+    trayRailR.position.x = 0.34;
+    const fiberPipe1 = new THREE.Mesh(new THREE.CylinderGeometry(0.024, 0.024, 9.2, 8), cyanNeonMat);
+    fiberPipe1.rotation.x = Math.PI / 2;
+    fiberPipe1.position.set(-0.14, 3.44, -1.2);
+    const fiberPipe2 = new THREE.Mesh(new THREE.CylinderGeometry(0.024, 0.024, 9.2, 8), magentaNeonMat);
+    fiberPipe2.rotation.x = Math.PI / 2;
+    fiberPipe2.position.set(0.14, 3.44, -1.2);
+    ductsGroup.add(trayRailL, trayRailR, fiberPipe1, fiberPipe2);
+
+    // 3 Caged Spinning Industrial Ceiling Exhaust Fans (clearly visible spinning overhead!)
+    const fanPositions: Array<[number, number, number]> = [
+      [-2.25, 3.04, -2.3],
+      [2.25, 3.04, -2.3],
+      [0.0, 3.16, -4.35],
+    ];
+    fanPositions.forEach(([fx, fy, fz], fIdx) => {
+      const fanHousing = new THREE.Group();
+      fanHousing.name = `cyber_exhaust_fan_${fIdx}`;
+      fanHousing.position.set(fx, fy, fz);
+
+      const shroud = new THREE.Mesh(new THREE.TorusGeometry(0.42, 0.055, 8, 20), brushedTitaniumMat);
+      shroud.rotation.x = Math.PI / 2;
+      const neonRing = new THREE.Mesh(
+        new THREE.TorusGeometry(0.41, 0.016, 6, 20),
+        fIdx % 2 === 0 ? cyanNeonMat : magentaNeonMat
+      );
+      neonRing.rotation.x = Math.PI / 2;
+      neonRing.position.y = -0.048;
+      // Crossed protective intake grille bars
+      const guard1 = new THREE.Mesh(new THREE.BoxGeometry(0.82, 0.015, 0.022), gunmetalDuctMat);
+      guard1.position.y = -0.055;
+      const guard2 = new THREE.Mesh(new THREE.BoxGeometry(0.022, 0.015, 0.82), gunmetalDuctMat);
+      guard2.position.y = -0.055;
+      fanHousing.add(shroud, neonRing, guard1, guard2);
+
+      // Spinning 5-Blade Hub
+      const rotor = new THREE.Group();
+      const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.09, 0.08, 12), brushedTitaniumMat);
+      rotor.add(hub);
+      for (let b = 0; b < 5; b++) {
+        const ang = (b / 5) * Math.PI * 2;
+        const blade = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.016, 0.11), gunmetalDuctMat);
+        blade.position.set(Math.cos(ang) * 0.2, 0, Math.sin(ang) * 0.2);
+        blade.rotation.y = -ang;
+        blade.rotation.x = 0.26;
+        rotor.add(blade);
+      }
+      fanHousing.add(rotor);
+      cyberFanBlades.push(rotor);
+      ductsGroup.add(fanHousing);
+    });
+    g.add(ductsGroup);
+
+    // Geometric Floating Dual-Tone LED Track Fixtures over seating flanks
     const ledBars: Array<[number, number, number, number, boolean]> = [
-      [-1.95, 2.24, -1.65, 1.25, true],
-      [0.05, 2.2, -1.85, 1.35, false],
-      [2.05, 2.24, -1.75, 1.25, true],
-      [0.35, 2.18, -3.55, 1.15, true],
-      [2.55, 2.18, -3.55, 1.15, false],
-      [1.45, 2.24, -4.85, 1.3, true],
+      [-1.95, 2.26, -1.65, 1.15, true],
+      [2.15, 2.26, -1.75, 1.15, false],
+      [2.55, 2.22, -3.55, 1.08, false],
+      [-0.75, 2.22, -3.95, 1.08, true],
     ];
     ledBars.forEach(([fx, fy, fz, len, isCyan]) => {
       const drop = 3.52 - fy;
       [-len * 0.36, len * 0.36].forEach((sx) => {
-        const wire = new THREE.Mesh(new THREE.CylinderGeometry(0.008, 0.008, drop, 6), brushedSlateMat);
+        const wire = new THREE.Mesh(new THREE.CylinderGeometry(0.008, 0.008, drop, 6), brushedTitaniumMat);
         wire.position.set(fx + sx, fy + drop * 0.5, fz);
         g.add(wire);
       });
@@ -1294,30 +1731,57 @@ export function buildInteriorDecorThemes3D(
       g.add(housing, emitter);
     });
 
-    // Cyber-Glass Lounge Tabletops with Glowing Rim Rings & Compact Table Beacons
+    // -----------------------------------------------------------------------
+    // G. CYBER-GLASS LOUNGE TABLES, SCULPTED CYBER-BONSAI CENTERPIECES & TECH SEATS
+    // -----------------------------------------------------------------------
     loungeTables.forEach((tbl, tIdx) => {
+      const isCyan = tIdx % 2 === 0;
+      const trimMat = isCyan ? cyanNeonMat : magentaNeonMat;
+      const altTrimMat = isCyan ? magentaNeonMat : cyanNeonMat;
+
       const top =
         tbl.shape === 'rect'
-          ? new THREE.Mesh(new THREE.BoxGeometry(1.12, 0.032, 0.84), cyberGlassTopMat)
-          : new THREE.Mesh(new THREE.CylinderGeometry(0.55, 0.55, 0.032, 22), cyberGlassTopMat);
+          ? new THREE.Mesh(new THREE.BoxGeometry(1.12, 0.034, 0.84), cyberGlassTopMat)
+          : new THREE.Mesh(new THREE.CylinderGeometry(0.55, 0.55, 0.034, 22), cyberGlassTopMat);
       top.position.set(tbl.x, 0.785, tbl.z);
-      const trimMat = tIdx % 2 === 0 ? cyanNeonMat : magentaNeonMat;
       const neonRim =
         tbl.shape === 'rect'
-          ? new THREE.Mesh(new THREE.BoxGeometry(1.15, 0.018, 0.87), trimMat)
-          : new THREE.Mesh(new THREE.TorusGeometry(0.55, 0.012, 6, 24), trimMat);
+          ? new THREE.Mesh(new THREE.BoxGeometry(1.16, 0.018, 0.88), trimMat)
+          : new THREE.Mesh(new THREE.TorusGeometry(0.55, 0.014, 6, 24), trimMat);
       if (tbl.shape !== 'rect') neonRim.rotation.x = Math.PI / 2;
       neonRim.position.set(tbl.x, 0.786, tbl.z);
-      const beaconBase = new THREE.Mesh(new THREE.CylinderGeometry(0.048, 0.058, 0.04, 10), obsidianMat);
-      beaconBase.position.set(tbl.x, 0.82, tbl.z);
-      const beaconCore = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.028, 0.095, 8), trimMat);
-      beaconCore.position.set(tbl.x, 0.885, tbl.z);
-      g.add(top, neonRim, beaconBase, beaconCore);
+
+      // Sculpted Neo-Tokyo Cyber-Bonsai Centerpiece (hex titanium planter + glowing moss ring + alloy trunk + holo foliage!)
+      const bonsai = new THREE.Group();
+      bonsai.name = `cyber_bonsai_${tIdx}`;
+      bonsai.position.set(tbl.x, 0.802, tbl.z);
+      const pot = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.085, 0.085, 6), brushedTitaniumMat);
+      pot.position.y = 0.042;
+      const potGlow = new THREE.Mesh(new THREE.TorusGeometry(0.095, 0.009, 6, 6), trimMat);
+      potGlow.rotation.x = Math.PI / 2;
+      potGlow.position.y = 0.086;
+      const trunk1 = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.022, 0.16, 6), obsidianMat);
+      trunk1.position.set(-0.01, 0.15, 0);
+      trunk1.rotation.z = 0.28;
+      const trunk2 = new THREE.Mesh(new THREE.CylinderGeometry(0.01, 0.015, 0.11, 6), obsidianMat);
+      trunk2.position.set(0.025, 0.2, 0.01);
+      trunk2.rotation.z = -0.38;
+      const foliage1 = new THREE.Mesh(new THREE.OctahedronGeometry(0.085, 0), altTrimMat);
+      foliage1.scale.set(1.35, 0.6, 1.0);
+      foliage1.position.set(-0.045, 0.25, 0);
+      const foliage2 = new THREE.Mesh(new THREE.OctahedronGeometry(0.062, 0), trimMat);
+      foliage2.scale.set(1.25, 0.55, 1.0);
+      foliage2.position.set(0.055, 0.265, 0.015);
+      bonsai.add(pot, potGlow, trunk1, trunk2, foliage1, foliage2);
+      g.add(top, neonRim, bonsai);
 
       tbl.seats.forEach((seat) => {
-        const pad = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.2, 0.042, 14), brushedSlateMat);
+        const pad = new THREE.Mesh(new THREE.CylinderGeometry(0.21, 0.21, 0.044, 6), brushedTitaniumMat);
         pad.position.set(seat.x, 0.46, seat.z);
-        g.add(pad);
+        const padRing = new THREE.Mesh(new THREE.TorusGeometry(0.205, 0.01, 6, 6), trimMat);
+        padRing.rotation.x = Math.PI / 2;
+        padRing.position.set(seat.x, 0.484, seat.z);
+        g.add(pad, padRing);
       });
     });
   }
@@ -1363,9 +1827,23 @@ export function buildInteriorDecorThemes3D(
         cageBulbMats[i].emissiveIntensity = base + Math.sin(elapsed * 4.0 + i) * 0.1;
       }
     } else if (themeId === 'cyberpunk_neon') {
-      const base = isNight ? 2.15 : 1.45;
+      const base = isNight ? 2.15 : 1.5;
       for (let i = 0; i < cyberNeonMats.length; i++) {
-        cyberNeonMats[i].emissiveIntensity = base + Math.sin(elapsed * 2.4 + i * 1.6) * 0.14;
+        cyberNeonMats[i].emissiveIntensity = base + Math.sin(elapsed * 2.4 + i * 1.6) * 0.16;
+      }
+      // Spin caged overhead ceiling exhaust fans smoothly
+      for (let i = 0; i < cyberFanBlades.length; i++) {
+        cyberFanBlades[i].rotation.y = elapsed * (3.2 + (i % 2) * 0.9) * (i % 2 === 0 ? 1 : -1);
+      }
+      // Staggered server-rack diagnostic LED blink pulses
+      for (let i = 0; i < cyberServerLedMats.length; i++) {
+        const pulse = Math.sin(elapsed * (3.5 + (i % 5) * 1.1) + i * 1.7);
+        cyberServerLedMats[i].emissiveIntensity = pulse > -0.15 ? 2.4 : 0.25;
+      }
+      // Rhythmic acoustic equalizer bars beneath the holographic menu console
+      for (let i = 0; i < cyberEqBars.length; i++) {
+        const wave = 0.45 + Math.abs(Math.sin(elapsed * 4.4 + i * 0.85)) * 1.25;
+        cyberEqBars[i].scale.y = wave;
       }
     }
 
@@ -1384,6 +1862,9 @@ export function buildInteriorDecorThemes3D(
     lanternMats,
     sconceMats,
     cageBulbMats,
+    cyberFanBlades,
+    cyberServerLedMats,
+    cyberEqBars,
     applyTheme,
     dispose,
   };

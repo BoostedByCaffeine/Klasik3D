@@ -87,7 +87,7 @@ export const OutdoorOverlookOverlay: React.FC<OutdoorOverlookOverlayProps> = ({
   const hintText = (() => {
     if (betaEnabled && activeVantage === 'market' && physicalMarketOpen) {
       return marketTheme.accessType === 'indoor_store'
-        ? `Inside ${marketTheme.stallName} (${marketTheme.vendorName}) · Tap 3D goods or use the cart bar · 0% fee`
+        ? `Inside ${marketTheme.stallName} (${marketTheme.vendorName}) · Drag 360° to look around · Tap 3D goods · 0% fee`
         : `${marketTheme.stallName} (${marketTheme.vendorName}) · Tap 3D goods or use the cart bar · 0% fee`;
     }
     if (betaEnabled && marketTheme.accessType === 'indoor_store') {

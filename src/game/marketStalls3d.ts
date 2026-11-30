@@ -6,12 +6,21 @@ import {
   MarketCourierStyle,
   getMarketTheme,
 } from './marketInventory';
-import {
-  ArticulatedOutdoorNpcRig,
-  createArticulatedOutdoorNpc,
-  updateArticulatedNpcPose,
-} from './outdoorNpcRig';
+import { ArticulatedOutdoorNpcRig, updateArticulatedNpcPose } from './outdoorNpcRig';
 import type { StaticObstacleCircle } from './npcPhysicsAndSteering';
+import { resolveDeliveryArrivalState } from './marketDeliveryChoreography';
+import {
+  PrecisionDeliveryRigResult,
+  buildCheckoutCounterHardware,
+  buildPrecisionCounterGoods,
+  buildPrecisionDeliveryRig,
+  buildPrecisionVendorNpc,
+  createChalkboardTexture,
+  createLabelTexture,
+  createStoreFloorTexture,
+  createStoreWallTexture,
+  createStreetWindowBackdropTexture,
+} from './marketDetailAssets3d';
 
 export interface MarketPropsUpdateState {
   enabled: boolean;
@@ -35,14 +44,9 @@ const FAR_SHOP_DOOR_BY_SCENERY: Partial<Record<SceneryId, [number, number, numbe
 const DEFAULT_FAR_SHOP_DOOR_POS = new THREE.Vector3(0.95, 0.08, -17.92);
 
 /**
- * Market & Inventory Beta 3D Rig (V2 — Dedicated Scenery Markets, Barista Smartphone Dock & Articulated NPCs):
- *  - Sleek 3D Barista Smartphone on angled charging stand lined up beside the Audio Deck (serving tray 100% clear!)
- *  - Across-the-road clickable Storefront Doorways for Busy Street, Japanese Tranquility & Cyberpunk Neon
- *  - 3 dedicated 3D Indoor Grocery / Machiya / Neo-Mart Counter Rooms (zero sidewalk passerby clipping!)
- *  - Mayon Volcano dedicated Palengke Stall tucked into the far corner of the souvenir plaza
- *  - Brazilian Favela rare open-back Mobile Market Van (~40% shifts) with live pedestrian obstacle registration
- *  - Entrance Supply Crate beside the front cafe doorway when an online rush order lands
- *  - 9 bespoke Delivery Vehicles & full articulated Couriers (highlighting Hilltop, Eiffel, Switzerland, Everest)
+ * Market & Inventory Beta 3D Rig (V3 — Microscopic-Precision 360° Indoor Stores,
+ * Detailed Counter Merchandise, Rich Vendors, Upgraded Mayon/Favela Markets &
+ * Curbside Delivery Vehicle + Courier Dismount Choreography).
  */
 export class MarketProps3DRig {
   public readonly rootGroup = new THREE.Group();
@@ -63,9 +67,9 @@ export class MarketProps3DRig {
   private activeBuiltScenery: SceneryId | null = null;
   private activeCourierStyle: MarketCourierStyle | null = null;
   private activeVendorRig: ArticulatedOutdoorNpcRig | null = null;
-  private activeCourierNpcRig: ArticulatedOutdoorNpcRig | null = null;
-  private courierWheels: THREE.Mesh[] = [];
-  private courierRotors: THREE.Mesh[] = [];
+  private activeDeliveryRig: PrecisionDeliveryRigResult | null = null;
+  private indoorSpinningFans: THREE.Object3D[] = [];
+  private indoorSwayingLanterns: THREE.Object3D[] = [];
   private favelaVanCurrentlyActive = false;
 
   private phoneScreenCanvas: HTMLCanvasElement | null = null;
@@ -92,7 +96,7 @@ export class MarketProps3DRig {
     this.farDoorGroup.visible = false;
     this.rootGroup.add(this.farDoorGroup);
 
-    // 3. Dedicated off-street 3D Indoor Grocery / Machiya / Neo-Mart Counter Room
+    // 3. Dedicated Full 360° 3D Indoor Grocery / Machiya / Neo-Mart Counter Room
     this.indoorRoomGroup.name = 'market_indoor_grocery_room';
     this.indoorRoomGroup.position.copy(INDOOR_ROOM_ORIGIN);
     this.indoorRoomGroup.visible = false;
@@ -108,7 +112,7 @@ export class MarketProps3DRig {
     // 5. Brazilian Favela rare open-back roadside mobile market van
     this.favelaVanGroup.name = 'market_favela_mobile_van';
     this.favelaVanGroup.position.copy(FAVELA_VAN_POS);
-    this.favelaVanGroup.rotation.y = -Math.PI * 0.5; // Rear cargo doors face west (-X) along curb
+    this.favelaVanGroup.rotation.y = -Math.PI * 0.5;
     this.favelaVanGroup.visible = false;
     this.rootGroup.add(this.favelaVanGroup);
 
@@ -120,7 +124,7 @@ export class MarketProps3DRig {
     this.supplyCrateGroup.visible = false;
     this.rootGroup.add(this.supplyCrateGroup);
 
-    // 7. Bespoke Scenery-Themed Delivery Vehicle & Articulated Courier
+    // 7. Bespoke Scenery-Themed Delivery Vehicle & Dismountable Articulated Courier
     this.courierGroup.name = 'market_delivery_courier';
     this.courierGroup.visible = false;
     this.rootGroup.add(this.courierGroup);
@@ -163,7 +167,7 @@ export class MarketProps3DRig {
       },
       {
         id: 'favela-market-van-front',
-        x: FAVELA_VAN_POS.x + 1.05,
+        x: FAVELA_VAN_POS.x + 1.55,
         z: FAVELA_VAN_POS.z,
         radius: 1.35,
         preferredSide: 1,
@@ -175,54 +179,58 @@ export class MarketProps3DRig {
     this.stallItemBounce.set(category, 1.0);
   }
 
-  private trackTexture(tex: THREE.Texture | null): THREE.Texture | null {
-    if (tex) this.disposableTextures.push(tex);
+  private trackTexture = (tex: THREE.Texture): THREE.Texture => {
+    this.disposableTextures.push(tex);
     return tex;
-  }
+  };
 
   // =========================================================================
-  // 1. SLEEK 3D BARISTA SMARTPHONE DOCK (LINED UP WITH AUDIO GADGETS)
+  // 1. BARISTA SMARTPHONE DOCK (LINED UP BESIDE AUDIO DECK ON COUNTER)
   // =========================================================================
   private buildBaristaPhoneDock(): void {
     const dockMetalMat = new THREE.MeshStandardMaterial({
-      color: 0x3f3f46,
+      color: 0x334155,
       roughness: 0.28,
-      metalness: 0.82,
-    });
-    const rubberPadMat = new THREE.MeshStandardMaterial({
-      color: 0x18181b,
-      roughness: 0.85,
-      metalness: 0.05,
+      metalness: 0.78,
     });
     const chassisMat = new THREE.MeshStandardMaterial({
       color: 0x18181b,
-      roughness: 0.24,
-      metalness: 0.78,
+      roughness: 0.22,
+      metalness: 0.72,
+    });
+    const rubberPadMat = new THREE.MeshStandardMaterial({
+      color: 0x09090b,
+      roughness: 0.88,
     });
     const lensMat = new THREE.MeshStandardMaterial({
-      color: 0x09090b,
+      color: 0x0f172a,
       roughness: 0.1,
       metalness: 0.9,
     });
 
-    // Weighted circular aluminum MagSafe dock base
-    const base = new THREE.Mesh(new THREE.CylinderGeometry(0.062, 0.068, 0.012, 20), dockMetalMat);
-    base.position.set(0, 0.006, 0);
-    base.userData.marketAction = 'open_supplier_app';
-    this.phoneDockGroup.add(base);
+    const dockBase = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.012, 0.105), dockMetalMat);
+    dockBase.position.set(0, 0.006, 0);
+    dockBase.userData.marketAction = 'open_supplier_app';
+    this.phoneDockGroup.add(dockBase);
 
-    const rubberRing = new THREE.Mesh(new THREE.CylinderGeometry(0.052, 0.052, 0.004, 18), rubberPadMat);
-    rubberRing.position.set(0, 0.013, 0);
-    this.phoneDockGroup.add(rubberRing);
+    const cradleLip = new THREE.Mesh(new THREE.BoxGeometry(0.096, 0.016, 0.022), rubberPadMat);
+    cradleLip.position.set(0, 0.016, 0.036);
+    cradleLip.userData.marketAction = 'open_supplier_app';
+    this.phoneDockGroup.add(cradleLip);
 
-    // Angled anodized aluminum stem
-    const stem = new THREE.Mesh(new THREE.BoxGeometry(0.028, 0.105, 0.014), dockMetalMat);
-    stem.position.set(0, 0.06, -0.022);
-    stem.rotation.x = -0.26;
-    stem.userData.marketAction = 'open_supplier_app';
-    this.phoneDockGroup.add(stem);
+    const riser = new THREE.Mesh(new THREE.BoxGeometry(0.044, 0.125, 0.014), dockMetalMat);
+    riser.position.set(0, 0.068, -0.018);
+    riser.rotation.x = -0.34;
+    riser.userData.marketAction = 'open_supplier_app';
+    this.phoneDockGroup.add(riser);
 
-    // Portrait Smartphone Chassis angled toward the barista
+    const chargeLed = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.0045, 0.0045, 0.004, 8),
+      new THREE.MeshBasicMaterial({ color: 0x34d399 })
+    );
+    chargeLed.position.set(0.036, 0.013, 0.044);
+    this.phoneDockGroup.add(chargeLed);
+
     const phonePivot = new THREE.Group();
     phonePivot.position.set(0, 0.125, 0.008);
     phonePivot.rotation.x = -0.34;
@@ -231,7 +239,6 @@ export class MarketProps3DRig {
     phoneBody.userData.marketAction = 'open_supplier_app';
     phonePivot.add(phoneBody);
 
-    // Subtle machined side power button & rear triple-camera island
     const powerBtn = new THREE.Mesh(new THREE.BoxGeometry(0.004, 0.024, 0.004), dockMetalMat);
     powerBtn.position.set(0.047, 0.02, 0);
     phonePivot.add(powerBtn);
@@ -250,7 +257,6 @@ export class MarketProps3DRig {
       phonePivot.add(lens);
     });
 
-    // Live procedural smartphone UI canvas texture (SRGBColorSpace)
     if (typeof document !== 'undefined') {
       const canvas = document.createElement('canvas');
       canvas.width = 180;
@@ -274,7 +280,6 @@ export class MarketProps3DRig {
     screen.userData.marketAction = 'open_supplier_app';
     phonePivot.add(screen);
 
-    // Generous invisible touch hitbox around the docked phone so it's effortless to tap
     const hitProxy = new THREE.Mesh(
       new THREE.BoxGeometry(0.18, 0.25, 0.14),
       new THREE.MeshBasicMaterial({ visible: false })
@@ -305,7 +310,6 @@ export class MarketProps3DRig {
     ctx.fillStyle = '#09090b';
     ctx.fillRect(0, 0, w, h);
 
-    // Top Dynamic Island + Status Bar
     ctx.fillStyle = '#18181b';
     ctx.fillRect(w * 0.34, 10, w * 0.32, 12);
     ctx.fillStyle = '#e4e4e7';
@@ -314,7 +318,6 @@ export class MarketProps3DRig {
     ctx.fillStyle = '#34d399';
     ctx.fillRect(w - 30, 12, 16, 8);
 
-    // App Header
     ctx.fillStyle = '#f59e0b';
     ctx.font = 'bold 11px sans-serif';
     ctx.fillText('KLASIK EXPRESS', 14, 48);
@@ -322,7 +325,6 @@ export class MarketProps3DRig {
     ctx.font = 'bold 17px sans-serif';
     ctx.fillText('Supply App', 14, 70);
 
-    // 5 live miniature stock meters
     const colors: Record<InventoryCategoryId, string> = {
       beans: '#f59e0b',
       milk: '#e2e8f0',
@@ -351,7 +353,6 @@ export class MarketProps3DRig {
       ctx.fillRect(18, y + 18, Math.max(4, (w - 36) * r), 5);
     });
 
-    // Bottom Order CTA button
     ctx.fillStyle = hasCrateOrCourier ? '#10b981' : '#f59e0b';
     ctx.fillRect(14, h - 58, w - 28, 32);
     ctx.fillStyle = '#09090b';
@@ -360,7 +361,6 @@ export class MarketProps3DRig {
     ctx.fillText(hasCrateOrCourier ? 'DELIVERY ACTIVE' : 'TAP TO ORDER', w * 0.5, h - 38);
     ctx.textAlign = 'left';
 
-    // Home bar
     ctx.fillStyle = '#71717a';
     ctx.fillRect(w * 0.34, h - 14, w * 0.32, 4);
 
@@ -417,280 +417,6 @@ export class MarketProps3DRig {
     this.supplyCrateGroup.add(ring);
   }
 
-  // =========================================================================
-  // 3. SHARED INTERACTIVE 5-CATEGORY PRODUCT PROPS
-  // =========================================================================
-  private populateClickableCounterGoods(
-    parent: THREE.Group,
-    counterTopY: number,
-    counterZ: number,
-    spreadScale = 1.0
-  ): void {
-    this.stallClickableGroups.clear();
-
-    const makeInteractive = (
-      category: InventoryCategoryId,
-      xOffset: number,
-      builder: (g: THREE.Group) => void
-    ) => {
-      const g = new THREE.Group();
-      g.position.set(xOffset * spreadScale, counterTopY, counterZ);
-      g.userData.marketCategory = category;
-      builder(g);
-      // Generous invisible tap box for effortless 3D shopping
-      const hitBox = new THREE.Mesh(
-        new THREE.BoxGeometry(0.44 * spreadScale, 0.44, 0.44),
-        new THREE.MeshBasicMaterial({ visible: false })
-      );
-      hitBox.position.set(0, 0.2, 0);
-      hitBox.userData.marketCategory = category;
-      g.add(hitBox);
-      g.traverse((obj) => {
-        obj.userData.marketCategory = category;
-      });
-      parent.add(g);
-      this.stallClickableGroups.set(category, g);
-    };
-
-    // 1. Beans (Burlap roast sack + specialty roast bag)
-    makeInteractive('beans', -0.96, (g) => {
-      const sackMat = new THREE.MeshStandardMaterial({ color: 0xc29b6c, roughness: 0.92 });
-      const beanMat = new THREE.MeshStandardMaterial({ color: 0x3b1f12, roughness: 0.65 });
-      const sack = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.17, 0.3, 12), sackMat);
-      sack.position.set(-0.04, 0.15, 0);
-      const mouth = new THREE.Mesh(new THREE.SphereGeometry(0.135, 10, 6), beanMat);
-      mouth.scale.set(1, 0.32, 1);
-      mouth.position.set(-0.04, 0.295, 0);
-      const bag = new THREE.Mesh(
-        new THREE.BoxGeometry(0.13, 0.22, 0.085),
-        new THREE.MeshStandardMaterial({ color: 0x7c2d12, roughness: 0.7 })
-      );
-      bag.position.set(0.13, 0.11, 0.06);
-      bag.rotation.y = -0.25;
-      g.add(sack, mouth, bag);
-    });
-
-    // 2. Milk (Blue dairy crate + 4 chilled milk cartons)
-    makeInteractive('milk', -0.48, (g) => {
-      const crateMat = new THREE.MeshStandardMaterial({ color: 0x3b82f6, roughness: 0.55 });
-      const cartonMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.4 });
-      const capMat = new THREE.MeshStandardMaterial({ color: 0x1d4ed8, roughness: 0.4 });
-      const crate = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.12, 0.28), crateMat);
-      crate.position.set(0, 0.06, 0);
-      g.add(crate);
-      [
-        [-0.08, -0.05],
-        [0.08, -0.05],
-        [-0.08, 0.05],
-        [0.08, 0.05],
-      ].forEach(([cx, cz]) => {
-        const carton = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.22, 0.085), cartonMat);
-        carton.position.set(cx, 0.16, cz);
-        const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 0.026, 8), capMat);
-        cap.position.set(cx, 0.28, cz);
-        g.add(carton, cap);
-      });
-    });
-
-    // 3. Syrups & Matcha (Wood caddy + vanilla/caramel/matcha pump bottles)
-    makeInteractive('syrup', 0.0, (g) => {
-      const caddy = new THREE.Mesh(
-        new THREE.BoxGeometry(0.38, 0.06, 0.22),
-        new THREE.MeshStandardMaterial({ color: 0x5c3d28, roughness: 0.8 })
-      );
-      caddy.position.set(0, 0.03, 0);
-      g.add(caddy);
-      const colors = [0xd97706, 0xf59e0b, 0x10b981];
-      colors.forEach((hex, idx) => {
-        const bottle = new THREE.Mesh(
-          new THREE.CylinderGeometry(0.042, 0.045, 0.25, 10),
-          new THREE.MeshStandardMaterial({ color: hex, roughness: 0.24, metalness: 0.12 })
-        );
-        bottle.position.set(-0.11 + idx * 0.11, 0.16, 0);
-        const pump = new THREE.Mesh(
-          new THREE.CylinderGeometry(0.012, 0.012, 0.055, 8),
-          new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.4 })
-        );
-        pump.position.set(-0.11 + idx * 0.11, 0.31, 0);
-        g.add(bottle, pump);
-      });
-    });
-
-    // 4. Cups & Lids (Double kraft cup sleeves + matte black lid stack)
-    makeInteractive('cups', 0.48, (g) => {
-      const cupMat = new THREE.MeshStandardMaterial({ color: 0xd6b588, roughness: 0.72 });
-      const lidMat = new THREE.MeshStandardMaterial({ color: 0x18181b, roughness: 0.45 });
-      [-0.08, 0.08].forEach((cx, idx) => {
-        const stack = new THREE.Mesh(
-          new THREE.CylinderGeometry(0.06, 0.048, 0.26 + idx * 0.04, 12),
-          cupMat
-        );
-        stack.position.set(cx, 0.13 + idx * 0.02, -0.02);
-        g.add(stack);
-      });
-      const lids = new THREE.Mesh(new THREE.CylinderGeometry(0.065, 0.065, 0.12, 12), lidMat);
-      lids.position.set(0.02, 0.06, 0.11);
-      g.add(lids);
-    });
-
-    // 5. Pastries (Bakery wooden tray + croissants & glazed donuts)
-    makeInteractive('pastries', 0.96, (g) => {
-      const tray = new THREE.Mesh(
-        new THREE.BoxGeometry(0.4, 0.055, 0.28),
-        new THREE.MeshStandardMaterial({ color: 0x92400e, roughness: 0.76 })
-      );
-      tray.position.set(0, 0.028, 0);
-      g.add(tray);
-      const crustMat = new THREE.MeshStandardMaterial({ color: 0xf59e0b, roughness: 0.56 });
-      const glazeMat = new THREE.MeshStandardMaterial({ color: 0xf472b6, roughness: 0.35 });
-      [-0.1, 0.08].forEach((px) => {
-        const croissant = new THREE.Mesh(new THREE.CapsuleGeometry(0.038, 0.09, 5, 8), crustMat);
-        croissant.rotation.z = Math.PI / 2;
-        croissant.position.set(px, 0.09, -0.05);
-        g.add(croissant);
-      });
-      [-0.09, 0.09].forEach((px) => {
-        const donut = new THREE.Mesh(new THREE.TorusGeometry(0.045, 0.018, 7, 14), glazeMat);
-        donut.rotation.x = Math.PI / 2;
-        donut.position.set(px, 0.075, 0.06);
-        g.add(donut);
-      });
-    });
-  }
-
-  // =========================================================================
-  // 4. RICH ARTICULATED MARKET VENDOR NPC BUILDER (ZERO STICKMEN!)
-  // =========================================================================
-  private buildDetailedVendorNpc(sceneryId: SceneryId): ArticulatedOutdoorNpcRig {
-    if (sceneryId === 'japanese_tranquility') {
-      const rig = createArticulatedOutdoorNpc({
-        shirtHex: 0x1e3a5f,
-        pantsHex: 0x1e293b,
-        skinHex: 0xebc6a8,
-        hairHex: 0x262626,
-        hairStyle: 'short',
-        isKimono: true,
-        obiHex: 0xb91c1c,
-        seed: 41,
-      });
-      // Crisp white traditional hachimaki headband around forehead (headwear slot sits at y=0.24 crown)
-      const headband = new THREE.Mesh(
-        new THREE.TorusGeometry(0.146, 0.018, 6, 16),
-        new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.72 })
-      );
-      headband.rotation.x = Math.PI / 2;
-      headband.position.set(0, -0.045, 0);
-      rig.slots.headwear.add(headband);
-      return rig;
-    }
-
-    if (sceneryId === 'cyberpunk_neon') {
-      const rig = createArticulatedOutdoorNpc({
-        shirtHex: 0x0f172a,
-        pantsHex: 0x18181b,
-        skinHex: 0xe6be9e,
-        hairHex: 0x6d28d9,
-        hairStyle: 'bob',
-        collarNeonHex: 0x22d3ee,
-        seed: 77,
-      });
-      // Glowing holographic cyber-visor mounted cleanly over the eyes
-      const visor = new THREE.Mesh(
-        new THREE.BoxGeometry(0.22, 0.052, 0.08),
-        new THREE.MeshStandardMaterial({
-          color: 0x67e8f9,
-          emissive: 0x06b6d4,
-          emissiveIntensity: 1.45,
-          roughness: 0.14,
-          metalness: 0.65,
-        })
-      );
-      visor.position.set(0, -0.105, 0.125);
-      rig.slots.headwear.add(visor);
-      return rig;
-    }
-
-    if (sceneryId === 'mayon_volcano') {
-      const rig = createArticulatedOutdoorNpc({
-        shirtHex: 0xf97316,
-        pantsHex: 0x334155,
-        skinHex: 0xd69f7e,
-        hairHex: 0x1c1917,
-        hairStyle: 'bun',
-        apronHex: 0xfef3c7,
-        seed: 22,
-      });
-      // Traditional woven Bicol salakot hat resting snugly on the crown
-      const salakot = new THREE.Mesh(
-        new THREE.ConeGeometry(0.28, 0.16, 12),
-        new THREE.MeshStandardMaterial({ color: 0xc29252, roughness: 0.85 })
-      );
-      salakot.position.set(0, 0.06, 0);
-      const brimBand = new THREE.Mesh(
-        new THREE.TorusGeometry(0.15, 0.015, 6, 14),
-        new THREE.MeshStandardMaterial({ color: 0xb91c1c, roughness: 0.7 })
-      );
-      brimBand.rotation.x = Math.PI / 2;
-      brimBand.position.set(0, -0.015, 0);
-      rig.slots.headwear.add(salakot, brimBand);
-      return rig;
-    }
-
-    if (sceneryId === 'brazilian_favela') {
-      const rig = createArticulatedOutdoorNpc({
-        shirtHex: 0xf8fafc,
-        pantsHex: 0x1e3a5f,
-        skinHex: 0xb97c58,
-        hairHex: 0x1c1917,
-        hairStyle: 'short',
-        apronHex: 0x15803d,
-        seed: 55,
-      });
-      // Sun-gold woven Panama street-roaster hat with green ribbon resting snugly on the crown
-      const hatBrim = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.24, 0.24, 0.018, 16),
-        new THREE.MeshStandardMaterial({ color: 0xe7d2a8, roughness: 0.85 })
-      );
-      hatBrim.position.set(0, -0.01, 0);
-      const hatCrown = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.135, 0.155, 0.11, 14),
-        new THREE.MeshStandardMaterial({ color: 0xe7d2a8, roughness: 0.85 })
-      );
-      hatCrown.position.set(0, 0.05, 0);
-      const hatRibbon = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.152, 0.156, 0.028, 14),
-        new THREE.MeshStandardMaterial({ color: 0x15803d, roughness: 0.65 })
-      );
-      hatRibbon.position.set(0, 0.015, 0);
-      rig.slots.headwear.add(hatBrim, hatCrown, hatRibbon);
-      return rig;
-    }
-
-    // Busy Street: Neighborhood Grocer Tito Marco (burgundy shirt, green grocer apron, flat cap)
-    const rig = createArticulatedOutdoorNpc({
-      shirtHex: 0x991b1b,
-      pantsHex: 0x27272a,
-      skinHex: 0xdca785,
-      hairHex: 0x3b2618,
-      hairStyle: 'short',
-      apronHex: 0x166534,
-      seed: 12,
-    });
-    const capCrown = new THREE.Mesh(
-      new THREE.SphereGeometry(0.16, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.52),
-      new THREE.MeshStandardMaterial({ color: 0x3f2e21, roughness: 0.78 })
-    );
-    capCrown.position.set(0, -0.095, 0);
-    const capVisor = new THREE.Mesh(
-      new THREE.BoxGeometry(0.19, 0.018, 0.11),
-      new THREE.MeshStandardMaterial({ color: 0x2b1e15, roughness: 0.72 })
-    );
-    capVisor.position.set(0, -0.062, 0.13);
-    capVisor.rotation.x = 0.12;
-    rig.slots.headwear.add(capCrown, capVisor);
-    return rig;
-  }
-
   private createSignTexture(
     title: string,
     subtitle: string,
@@ -724,7 +450,7 @@ export class MarketProps3DRig {
   }
 
   // =========================================================================
-  // 5. ACROSS-THE-ROAD CLICKABLE STOREFRONT DOOR (Busy Street / Japanese / Cyberpunk)
+  // 3. ACROSS-THE-ROAD CLICKABLE STOREFRONT DOOR (Busy Street / Japanese / Cyberpunk)
   // =========================================================================
   private buildFarSideMarketDoor(sceneryId: SceneryId): void {
     this.farDoorGroup.clear();
@@ -756,18 +482,15 @@ export class MarketProps3DRig {
       roughness: 0.24,
     });
 
-    // Architectural door surround projecting slightly onto the far promenade edge
     const surround = new THREE.Mesh(new THREE.BoxGeometry(2.7, 3.0, 0.34), frameMat);
     surround.position.set(0, 1.5, -0.05);
     this.farDoorGroup.add(surround);
 
-    // Warm backlit entrance door panel (double grocery glass / shoji sliding / neon glass)
     const doorPanel = new THREE.Mesh(new THREE.BoxGeometry(1.78, 2.34, 0.14), doorGlassMat);
     doorPanel.position.set(0, 1.18, 0.1);
     this.farDoorGroup.add(doorPanel);
 
     if (isJapan) {
-      // Shoji lattice crossbars + hanging indigo Noren split curtain
       for (let i = -2; i <= 2; i++) {
         const barH = new THREE.Mesh(new THREE.BoxGeometry(1.78, 0.04, 0.16), frameMat);
         barH.position.set(0, 1.18 + i * 0.42, 0.11);
@@ -778,7 +501,6 @@ export class MarketProps3DRig {
         noren.position.set(c * 0.62, 2.15, 0.24);
         this.farDoorGroup.add(noren);
       }
-      // Glowing hanging paper lantern beside entrance
       const lantern = new THREE.Mesh(
         new THREE.SphereGeometry(0.19, 10, 8),
         new THREE.MeshStandardMaterial({
@@ -792,7 +514,6 @@ export class MarketProps3DRig {
       lantern.position.set(1.18, 2.25, 0.32);
       this.farDoorGroup.add(lantern);
     } else if (isCyber) {
-      // Neon perimeter frame + magenta accent bar
       const neonTop = new THREE.Mesh(new THREE.BoxGeometry(2.5, 0.06, 0.12), accentMat);
       neonTop.position.set(0, 2.45, 0.2);
       const neonSideMat = new THREE.MeshStandardMaterial({
@@ -807,7 +528,6 @@ export class MarketProps3DRig {
       });
       this.farDoorGroup.add(neonTop);
     } else {
-      // Busy Street striped grocery awning + brass door handles
       const awning = new THREE.Mesh(new THREE.BoxGeometry(2.85, 0.1, 0.9), accentMat);
       awning.position.set(0, 2.55, 0.42);
       awning.rotation.x = 0.26;
@@ -831,7 +551,6 @@ export class MarketProps3DRig {
       this.farDoorGroup.add(awning);
     }
 
-    // Crisp glowing "CLICK TO ENTER" transom signboard
     const signTex = this.createSignTexture(
       theme.stallName,
       'CLICK DOOR TO ENTER · 0% FEE',
@@ -852,7 +571,6 @@ export class MarketProps3DRig {
     signBoard.position.set(0, 3.06, 0.22);
     this.farDoorGroup.add(signBoard);
 
-    // Generous click proxy over the doorway so clicking from across the road is effortless
     const hitProxy = new THREE.Mesh(
       new THREE.BoxGeometry(3.2, 3.6, 1.2),
       new THREE.MeshBasicMaterial({ visible: false })
@@ -866,66 +584,417 @@ export class MarketProps3DRig {
   }
 
   // =========================================================================
-  // 6. DEDICATED 3D INDOOR GROCERY / MACHIYA / NEO-MART COUNTER ROOMS
+  // 4. FULL 360° LIVED-IN INDOOR MARKET ROOMS (DOORS, WINDOWS, FRIDGES, POS, CEILING!)
   // =========================================================================
   private buildIndoorMarketRoom(sceneryId: SceneryId): void {
     this.indoorRoomGroup.clear();
+    this.indoorSpinningFans = [];
+    this.indoorSwayingLanterns = [];
+
     const theme = getMarketTheme(sceneryId);
     const isCyber = sceneryId === 'cyberpunk_neon';
     const isJapan = sceneryId === 'japanese_tranquility';
+    const kind: 'bodega' | 'machiya' | 'neomart' = isCyber
+      ? 'neomart'
+      : isJapan
+      ? 'machiya'
+      : 'bodega';
 
-    const wallMat = new THREE.MeshStandardMaterial({
-      color: isCyber ? 0x0b101b : isJapan ? 0x3e2a1d : 0x3b2f28,
-      roughness: isCyber ? 0.48 : 0.86,
-      metalness: isCyber ? 0.5 : 0.04,
-    });
+    const floorTex = createStoreFloorTexture(kind, this.trackTexture);
+    const wallTex = createStoreWallTexture(kind, this.trackTexture);
+    const streetBackdropTex = createStreetWindowBackdropTexture(kind, this.trackTexture);
+
     const floorMat = new THREE.MeshStandardMaterial({
-      color: isCyber ? 0x111827 : isJapan ? 0x8b6743 : 0xd6c7b2,
-      roughness: isCyber ? 0.35 : 0.78,
-      metalness: isCyber ? 0.4 : 0.02,
+      map: floorTex ?? undefined,
+      color: 0xffffff,
+      roughness: isCyber ? 0.36 : isJapan ? 0.72 : 0.56,
+      metalness: isCyber ? 0.45 : 0.04,
+    });
+    const wallMat = new THREE.MeshStandardMaterial({
+      map: wallTex ?? undefined,
+      color: 0xffffff,
+      roughness: isCyber ? 0.44 : 0.82,
+      metalness: isCyber ? 0.52 : 0.04,
+    });
+    const ceilingMat = new THREE.MeshStandardMaterial({
+      color: isCyber ? 0x0b101b : isJapan ? 0x452b1a : 0xd6cbb8,
+      roughness: isCyber ? 0.48 : 0.86,
+      metalness: isCyber ? 0.45 : 0.04,
+    });
+    const trimMat = new THREE.MeshStandardMaterial({
+      color: isCyber ? 0x1e293b : isJapan ? 0x3b2314 : 0x5c3a23,
+      roughness: isCyber ? 0.32 : 0.74,
+      metalness: isCyber ? 0.72 : 0.08,
     });
     const counterBaseMat = new THREE.MeshStandardMaterial({
-      color: isCyber ? 0x111827 : isJapan ? 0x5c3c24 : 0x7f1d1d,
-      roughness: isCyber ? 0.36 : 0.74,
+      color: isCyber ? 0x0f172a : isJapan ? 0x5c3a22 : 0x7f1d1d,
+      roughness: isCyber ? 0.34 : 0.72,
       metalness: isCyber ? 0.65 : 0.08,
     });
     const counterTopMat = new THREE.MeshStandardMaterial({
-      color: isCyber ? 0x1e293b : isJapan ? 0xd9b382 : 0xf5efe6,
-      roughness: isCyber ? 0.25 : 0.55,
-      metalness: isCyber ? 0.55 : 0.05,
+      color: isCyber ? 0x1e293b : isJapan ? 0xe0be90 : 0xf5efe6,
+      roughness: isCyber ? 0.24 : 0.48,
+      metalness: isCyber ? 0.55 : 0.06,
     });
-    const shelfWoodMat = new THREE.MeshStandardMaterial({
-      color: isCyber ? 0x1e293b : isJapan ? 0x6b472b : 0x6c4c34,
-      roughness: isCyber ? 0.35 : 0.8,
-      metalness: isCyber ? 0.6 : 0.05,
+    const chromeMat = new THREE.MeshStandardMaterial({
+      color: 0xe2e8f0,
+      roughness: 0.18,
+      metalness: 0.9,
+    });
+    const glassMat = new THREE.MeshStandardMaterial({
+      color: isCyber ? 0x67e8f9 : 0xe0f2fe,
+      transparent: true,
+      opacity: isCyber ? 0.22 : 0.26,
+      roughness: 0.08,
+      metalness: 0.2,
+      depthWrite: false,
     });
 
-    // Enclosed room shell (6.4m wide x 3.6m tall x 6.2m deep)
-    const floor = new THREE.Mesh(new THREE.PlaneGeometry(6.6, 6.4), floorMat);
+    // A. ENCLOSED 4-WALL ARCHITECTURAL SHELL (6.6m wide x 3.65m tall x 6.0m deep: z = -2.6 .. +3.4)
+    const floor = new THREE.Mesh(new THREE.PlaneGeometry(6.6, 7.1), floorMat);
     floor.rotation.x = -Math.PI / 2;
-    floor.position.set(0, 0, 0.2);
-    const ceiling = new THREE.Mesh(new THREE.PlaneGeometry(6.6, 6.4), wallMat);
+    floor.position.set(0, 0, 0.9);
+
+    const ceiling = new THREE.Mesh(new THREE.PlaneGeometry(6.6, 7.1), ceilingMat);
     ceiling.rotation.x = Math.PI / 2;
-    ceiling.position.set(0, 3.55, 0.2);
-    const backWall = new THREE.Mesh(new THREE.BoxGeometry(6.6, 3.6, 0.16), wallMat);
-    backWall.position.set(0, 1.8, -2.55);
-    const leftWall = new THREE.Mesh(new THREE.BoxGeometry(0.16, 3.6, 6.4), wallMat);
-    leftWall.position.set(-3.25, 1.8, 0.2);
-    const rightWall = new THREE.Mesh(new THREE.BoxGeometry(0.16, 3.6, 6.4), wallMat);
-    rightWall.position.set(3.25, 1.8, 0.2);
+    ceiling.position.set(0, 3.62, 0.9);
+
+    const backWall = new THREE.Mesh(new THREE.BoxGeometry(6.6, 3.64, 0.16), wallMat);
+    backWall.position.set(0, 1.82, -2.6);
+
+    const leftWall = new THREE.Mesh(new THREE.BoxGeometry(0.16, 3.64, 7.1), wallMat);
+    leftWall.position.set(-3.26, 1.82, 0.9);
+
+    const rightWall = new THREE.Mesh(new THREE.BoxGeometry(0.16, 3.64, 7.1), wallMat);
+    rightWall.position.set(3.26, 1.82, 0.9);
+
     this.indoorRoomGroup.add(floor, ceiling, backWall, leftWall, rightWall);
 
-    // Interior dedicated lighting (overhead counter key light + crisp front face fill for vendor & goods)
-    const roomLight = new THREE.PointLight(
-      isCyber ? 0x67e8f9 : isJapan ? 0xffd29d : 0xfff3d6,
-      isCyber ? 4.2 : 3.8,
-      14,
-      1.3
-    );
-    roomLight.position.set(0, 2.85, 0.65);
-    this.indoorRoomGroup.add(roomLight);
+    // Baseboard & Crown Molding wrapping cleanly around the perimeter
+    [-2.5, 4.26].forEach((zPos) => {
+      const baseM = new THREE.Mesh(new THREE.BoxGeometry(6.5, 0.14, 0.04), trimMat);
+      baseM.position.set(0, 0.07, zPos);
+      const crownM = new THREE.Mesh(new THREE.BoxGeometry(6.5, 0.12, 0.06), trimMat);
+      crownM.position.set(0, 3.56, zPos);
+      this.indoorRoomGroup.add(baseM, crownM);
+    });
+    [-3.16, 3.16].forEach((xPos) => {
+      const baseS = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.14, 7.0), trimMat);
+      baseS.position.set(xPos, 0.07, 0.9);
+      const crownS = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.12, 7.0), trimMat);
+      crownS.position.set(xPos, 3.56, 0.9);
+      this.indoorRoomGroup.add(baseS, crownS);
+    });
 
-    // Back Wall Signboard
+    // B. REAR ENTRANCE WALL (z = +4.32) — REAL GLAZED DOUBLE ENTRANCE DOORS + STREET WINDOWS + WELCOME MAT!
+    const rearWallGroup = new THREE.Group();
+    rearWallGroup.name = 'indoor_store_rear_entrance_wall';
+    rearWallGroup.position.set(0, 0, 4.32);
+
+    // Wide exterior street-view panorama plane outside the glass windows/doors (spans past both side windows!)
+    if (streetBackdropTex) {
+      const extBackdrop = new THREE.Mesh(
+        new THREE.PlaneGeometry(12.6, 4.4),
+        new THREE.MeshBasicMaterial({ map: streetBackdropTex, side: THREE.DoubleSide })
+      );
+      extBackdrop.rotation.y = Math.PI;
+      extBackdrop.position.set(0, 1.85, 0.55);
+      rearWallGroup.add(extBackdrop);
+    }
+
+    // Structural piers & kneewalls around the entrance doors + twin picture windows
+    const transomWall = new THREE.Mesh(new THREE.BoxGeometry(6.6, 0.85, 0.16), wallMat);
+    transomWall.position.set(0, 3.2, 0);
+    rearWallGroup.add(transomWall);
+    [-2.05, 2.05].forEach((wx) => {
+      const knee = new THREE.Mesh(new THREE.BoxGeometry(2.3, 0.92, 0.16), wallMat);
+      knee.position.set(wx, 0.46, 0);
+      const sill = new THREE.Mesh(new THREE.BoxGeometry(2.36, 0.06, 0.22), trimMat);
+      sill.position.set(wx, 0.93, -0.02);
+      const winGlass = new THREE.Mesh(new THREE.PlaneGeometry(2.14, 1.84), glassMat);
+      winGlass.rotation.y = Math.PI;
+      winGlass.position.set(wx, 1.86, 0.02);
+      // Window mullions
+      const mullV = new THREE.Mesh(new THREE.BoxGeometry(0.045, 1.86, 0.05), trimMat);
+      mullV.position.set(wx, 1.86, 0.01);
+      const mullH = new THREE.Mesh(new THREE.BoxGeometry(2.18, 0.045, 0.05), trimMat);
+      mullH.position.set(wx, 1.9, 0.01);
+      rearWallGroup.add(knee, sill, winGlass, mullV, mullH);
+    });
+    [-3.18, -0.94, 0.94, 3.18].forEach((px) => {
+      const post = new THREE.Mesh(new THREE.BoxGeometry(0.16, 3.62, 0.2), trimMat);
+      post.position.set(px, 1.81, 0);
+      rearWallGroup.add(post);
+    });
+
+    // Glazed Double Entrance Doors (x = -0.86 .. +0.86) with frames, push bars, kickplates & hanging OPEN sign!
+    [-0.43, 0.43].forEach((dx) => {
+      const doorFrameT = new THREE.Mesh(new THREE.BoxGeometry(0.84, 0.08, 0.07), trimMat);
+      doorFrameT.position.set(dx, 2.72, 0);
+      const doorKick = new THREE.Mesh(new THREE.BoxGeometry(0.84, 0.34, 0.07), chromeMat);
+      doorKick.position.set(dx, 0.17, 0);
+      const doorStileL = new THREE.Mesh(new THREE.BoxGeometry(0.07, 2.74, 0.07), trimMat);
+      doorStileL.position.set(dx - 0.39, 1.37, 0);
+      const doorStileR = doorStileL.clone();
+      doorStileR.position.x = dx + 0.39;
+      const doorGlass = new THREE.Mesh(new THREE.PlaneGeometry(0.72, 2.34), glassMat);
+      doorGlass.rotation.y = Math.PI;
+      doorGlass.position.set(dx, 1.5, 0);
+      const pushBar = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.018, 0.66, 8), chromeMat);
+      pushBar.rotation.z = Math.PI / 2;
+      pushBar.position.set(dx, 1.06, -0.07);
+      rearWallGroup.add(doorFrameT, doorKick, doorStileL, doorStileR, doorGlass, pushBar);
+    });
+
+    // Hanging glowing "OPEN" / "営業中" / "AUTO-AIRLOCK" interior door sign + brass door chime
+    const openTex = createLabelTexture(
+      isCyber ? 'EXIT AIRLOCK' : isJapan ? '営業中 · OPEN' : 'OPEN · WELCOME',
+      isCyber ? 'NEO-MART SECTOR 09' : isJapan ? 'いらっしゃいませ' : 'THANK YOU FOR SHOPPING',
+      isCyber ? '#070a14' : isJapan ? '#1e3a5f' : '#7f1d1d',
+      theme.accentHex,
+      isCyber ? '#67e8f9' : '#fef3c7',
+      this.trackTexture
+    );
+    if (openTex) {
+      const openSign = new THREE.Mesh(
+        new THREE.BoxGeometry(0.58, 0.26, 0.03),
+        new THREE.MeshStandardMaterial({
+          map: openTex,
+          emissiveMap: openTex,
+          emissive: 0xffffff,
+          emissiveIntensity: 0.75,
+        })
+      );
+      openSign.rotation.y = Math.PI;
+      openSign.position.set(0.43, 1.72, -0.06);
+      rearWallGroup.add(openSign);
+    }
+
+    // Rubber welcome mat + stacked shopping baskets right beside the entrance door!
+    const matMesh = new THREE.Mesh(
+      new THREE.BoxGeometry(1.48, 0.02, 0.72),
+      new THREE.MeshStandardMaterial({ color: isCyber ? 0x1e293b : 0x292524, roughness: 0.94 })
+    );
+    matMesh.position.set(0, 0.01, -0.52);
+    rearWallGroup.add(matMesh);
+
+    const basketMat = new THREE.MeshStandardMaterial({
+      color: isCyber ? 0x06b6d4 : isJapan ? 0x92400e : 0xb91c1c,
+      roughness: 0.55,
+    });
+    for (let b = 0; b < 4; b++) {
+      const bsk = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.14, 0.3), basketMat);
+      bsk.position.set(-1.35, 0.08 + b * 0.065, -0.45);
+      rearWallGroup.add(bsk);
+    }
+    this.indoorRoomGroup.add(rearWallGroup);
+
+    // C. THREE-POINT BALANCED STORE LIGHTING
+    const mainLight = new THREE.PointLight(
+      isCyber ? 0x67e8f9 : isJapan ? 0xffd7a8 : 0xfff5dc,
+      isCyber ? 4.4 : 4.2,
+      14,
+      1.25
+    );
+    mainLight.position.set(0, 2.9, 0.35);
+    const rearFillLight = new THREE.PointLight(
+      isCyber ? 0xe879f9 : isJapan ? 0xffe4b5 : 0xe0f2fe,
+      isCyber ? 2.4 : 2.2,
+      12,
+      1.4
+    );
+    rearFillLight.position.set(0, 2.55, 2.15);
+    this.indoorRoomGroup.add(mainLight, rearFillLight);
+
+    // D. LEFT WALL (-3.15): ILLUMINATED GLASS-DOOR REACH-IN BEVERAGE/DAIRY FRIDGES (or Kyoto Shoji & Tokonoma)
+    if (isJapan) {
+      // Kyoto Machiya Left Wall: Glowing Shoji Windows + Recessed Tea Chest (Chabako) Alcove
+      const shojiMat = new THREE.MeshStandardMaterial({
+        color: 0xfef3c7,
+        emissive: 0xf59e0b,
+        emissiveIntensity: 0.45,
+        roughness: 0.85,
+      });
+      [-0.8, 1.35].forEach((wz) => {
+        const panel = new THREE.Mesh(new THREE.PlaneGeometry(1.5, 1.65), shojiMat);
+        panel.rotation.y = Math.PI / 2;
+        panel.position.set(-3.16, 1.88, wz);
+        this.indoorRoomGroup.add(panel);
+        for (let k = -2; k <= 2; k++) {
+          const bar = new THREE.Mesh(new THREE.BoxGeometry(0.03, 1.66, 0.03), trimMat);
+          bar.position.set(-3.15, 1.88, wz + k * 0.32);
+          this.indoorRoomGroup.add(bar);
+        }
+      });
+      // Stacked cedar Chabako tea chests along left floor
+      for (let c = 0; c < 3; c++) {
+        const chest = new THREE.Mesh(
+          new THREE.BoxGeometry(0.62, 0.48, 0.62),
+          new THREE.MeshStandardMaterial({ color: 0xb6864c, roughness: 0.78 })
+        );
+        chest.position.set(-2.78, 0.24 + (c === 2 ? 0.48 : 0), c === 2 ? -0.75 : -0.75 + c * 0.75);
+        this.indoorRoomGroup.add(chest);
+      }
+    } else {
+      // Busy Street Bodega & Cyberpunk Neo-Mart Left Wall: Twin Illuminated Glass-Door Reach-In Refrigerators!
+      const fridgeBodyMat = new THREE.MeshStandardMaterial({
+        color: isCyber ? 0x0f172a : 0xe2e8f0,
+        roughness: 0.32,
+        metalness: isCyber ? 0.72 : 0.45,
+      });
+      const fridgeCavityMat = new THREE.MeshStandardMaterial({
+        color: isCyber ? 0x082f49 : 0xf8fafc,
+        emissive: isCyber ? 0x06b6d4 : 0xe0f2fe,
+        emissiveIntensity: isCyber ? 0.55 : 0.35,
+        roughness: 0.4,
+      });
+      const fridgeHeaderTex = createLabelTexture(
+        isCyber ? 'CRYO-CHILLER' : 'COLD DAIRY & DRINKS',
+        isCyber ? '-4°C SYNTH-INFUSIONS' : 'FRESH DAILY STOCK',
+        isCyber ? '#070a14' : '#1e3a8a',
+        isCyber ? '#22d3ee' : '#f59e0b',
+        isCyber ? '#67e8f9' : '#ffffff',
+        this.trackTexture
+      );
+
+      const fridgeGroup = new THREE.Group();
+      fridgeGroup.name = 'indoor_reach_in_fridge';
+      fridgeGroup.position.set(-2.82, 0, 0.35);
+
+      const cabinet = new THREE.Mesh(new THREE.BoxGeometry(0.66, 2.38, 2.55), fridgeBodyMat);
+      cabinet.position.set(-0.04, 1.19, 0);
+      const cavity = new THREE.Mesh(new THREE.PlaneGeometry(2.36, 1.62), fridgeCavityMat);
+      cavity.rotation.y = Math.PI / 2;
+      cavity.position.set(0.3, 1.24, 0);
+      const grille = new THREE.Mesh(
+        new THREE.BoxGeometry(0.06, 0.32, 2.36),
+        new THREE.MeshStandardMaterial({ color: 0x18181b, roughness: 0.7 })
+      );
+      grille.position.set(0.28, 0.2, 0);
+      fridgeGroup.add(cabinet, cavity, grille);
+
+      if (fridgeHeaderTex) {
+        const marquee = new THREE.Mesh(
+          new THREE.BoxGeometry(0.08, 0.3, 2.42),
+          new THREE.MeshStandardMaterial({
+            map: fridgeHeaderTex,
+            emissiveMap: fridgeHeaderTex,
+            emissive: 0xffffff,
+            emissiveIntensity: 0.8,
+          })
+        );
+        marquee.rotation.y = Math.PI / 2;
+        marquee.position.set(0.28, 2.2, 0);
+        fridgeGroup.add(marquee);
+      }
+
+      // 4 Wire Shelves stocked with 24 chilled bottles/cans visible behind glass doors!
+      const drinkPalette = isCyber
+        ? [0x22d3ee, 0xe879f9, 0x38bdf8, 0x34d399]
+        : [0xf8fafc, 0xf97316, 0x16a34a, 0xdc2626];
+      for (let r = 0; r < 4; r++) {
+        const sy = 0.56 + r * 0.38;
+        const wireShelf = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.02, 2.34), chromeMat);
+        wireShelf.position.set(0.16, sy, 0);
+        fridgeGroup.add(wireShelf);
+        for (let c = 0; c < 7; c++) {
+          const bMat = new THREE.MeshStandardMaterial({
+            color: drinkPalette[(r + c) % drinkPalette.length],
+            emissive: isCyber ? drinkPalette[(r + c) % drinkPalette.length] : 0x000000,
+            emissiveIntensity: isCyber ? 0.5 : 0,
+            roughness: 0.24,
+          });
+          const bottle = new THREE.Mesh(new THREE.CylinderGeometry(0.048, 0.052, 0.24, 10), bMat);
+          bottle.position.set(0.19, sy + 0.13, -0.96 + c * 0.32);
+          fridgeGroup.add(bottle);
+        }
+      }
+
+      // Twin Glass Fridge Doors + Vertical Chrome Handles
+      [-0.6, 0.6].forEach((dz) => {
+        const doorGlass = new THREE.Mesh(new THREE.PlaneGeometry(1.12, 1.62), glassMat);
+        doorGlass.rotation.y = Math.PI / 2;
+        doorGlass.position.set(0.32, 1.24, dz);
+        const handle = new THREE.Mesh(new THREE.CylinderGeometry(0.016, 0.016, 0.65, 8), chromeMat);
+        handle.position.set(0.36, 1.28, dz + (dz < 0 ? 0.44 : -0.44));
+        fridgeGroup.add(doorGlass, handle);
+      });
+      this.indoorRoomGroup.add(fridgeGroup);
+    }
+
+    // E. RIGHT WALL (+3.15): STOCKED SIDE GONDOLA AISLE + HAND-LETTERED CHALKBOARD / SYNTH KIOSK
+    const rightAisle = new THREE.Group();
+    rightAisle.position.set(2.85, 0, 0.45);
+    const aisleBack = new THREE.Mesh(new THREE.BoxGeometry(0.08, 2.15, 2.5), trimMat);
+    aisleBack.position.set(0.28, 1.08, 0);
+    rightAisle.add(aisleBack);
+
+    const snackLabelTex = createLabelTexture(
+      isCyber ? 'SYNTH' : isJapan ? 'MATCHA' : 'ROAST',
+      isCyber ? 'NUTRI-PACK' : isJapan ? 'KYOTO TEA' : 'SPECIALTY',
+      isCyber ? '#0f172a' : isJapan ? '#dcfce7' : '#fef3c7',
+      theme.accentHex,
+      isCyber ? '#67e8f9' : '#1c1917',
+      this.trackTexture
+    );
+    const boxPalette = isCyber
+      ? [0x06b6d4, 0xd946ef, 0x38bdf8, 0xf59e0b]
+      : isJapan
+      ? [0x15803d, 0x991b1b, 0xd97706, 0xf5efe6]
+      : [0xd97706, 0xdc2626, 0x2563eb, 0x16a34a];
+    for (let r = 0; r < 3; r++) {
+      const sy = 0.56 + r * 0.54;
+      const ledge = new THREE.Mesh(new THREE.BoxGeometry(0.48, 0.04, 2.42), counterTopMat);
+      ledge.position.set(0.06, sy, 0);
+      rightAisle.add(ledge);
+      for (let c = 0; c < 6; c++) {
+        const isCan = (r + c) % 2 === 1;
+        const item = new THREE.Mesh(
+          isCan
+            ? new THREE.CylinderGeometry(0.075, 0.075, 0.25, 10)
+            : new THREE.BoxGeometry(0.18, 0.3, 0.24),
+          new THREE.MeshStandardMaterial({
+            color: boxPalette[(r + c) % boxPalette.length],
+            map: !isCan && snackLabelTex ? snackLabelTex : undefined,
+            roughness: 0.48,
+          })
+        );
+        item.position.set(0.04, sy + (isCan ? 0.145 : 0.17), -0.96 + c * 0.38);
+        rightAisle.add(item);
+      }
+    }
+    this.indoorRoomGroup.add(rightAisle);
+
+    // Hanging Chalkboard Specials / Cyber Terminal Poster beside Right Aisle
+    const boardTex = createChalkboardTexture(
+      isCyber ? 'FLASH DEALS' : isJapan ? 'TODAY SPECIAL' : 'FRESH TODAY',
+      isCyber
+        ? ['ROTATING -35%', 'ZERO WALK-IN FEE', 'SYNTH-CHILLED', 'OPEN 24 / 7']
+        : isJapan
+        ? ['UJI MATCHA -25%', 'FARM MILK -25%', '0% DELIVERY FEE', 'KYOTO ROAST']
+        : ['ROAST BEANS $22', 'FRESH MILK $18', 'CUPS -10% OFF', '0% WALK-IN FEE'],
+      theme.accentHex,
+      this.trackTexture
+    );
+    if (boardTex) {
+      const boardFrame = new THREE.Mesh(new THREE.BoxGeometry(0.06, 1.06, 0.84), trimMat);
+      boardFrame.position.set(3.15, 1.92, -1.42);
+      const boardFace = new THREE.Mesh(
+        new THREE.PlaneGeometry(0.76, 0.96),
+        new THREE.MeshStandardMaterial({
+          map: boardTex,
+          emissiveMap: isCyber ? boardTex : undefined,
+          emissive: isCyber ? 0xffffff : 0x000000,
+          emissiveIntensity: isCyber ? 0.7 : 0,
+          roughness: 0.8,
+        })
+      );
+      boardFace.rotation.y = -Math.PI / 2;
+      boardFace.position.set(3.11, 1.92, -1.42);
+      this.indoorRoomGroup.add(boardFrame, boardFace);
+    }
+
+    // F. BACK WALL SIGNBOARD & DETAILED OPEN-FRONT STOCKED SHELVING FLANKS
     const signTex = this.createSignTexture(
       theme.stallName,
       `${theme.vendorName} · ${theme.vendorRoleLabel}`,
@@ -934,203 +1003,379 @@ export class MarketProps3DRig {
       isCyber ? '#67e8f9' : '#fef3c7'
     );
     const backSign = new THREE.Mesh(
-      new THREE.BoxGeometry(2.6, 0.64, 0.08),
+      new THREE.BoxGeometry(2.68, 0.66, 0.09),
       new THREE.MeshStandardMaterial({
         map: signTex ?? undefined,
         emissiveMap: signTex ?? undefined,
         emissive: 0xffffff,
-        emissiveIntensity: isCyber ? 0.85 : 0.45,
+        emissiveIntensity: isCyber ? 0.9 : 0.48,
         roughness: 0.3,
       })
     );
-    backSign.position.set(0, 2.58, -2.42);
+    backSign.position.set(0, 2.66, -2.46);
     this.indoorRoomGroup.add(backSign);
 
-    // Open-Front Stocked Grocery Shelving Units along back left & right flanks
-    [-2.05, 2.05].forEach((sx, sideIdx) => {
-      // Slim back panel + twin side uprights + top cap so stocked items sit clearly in open cubbies!
-      const backPanel = new THREE.Mesh(new THREE.BoxGeometry(1.48, 2.18, 0.06), shelfWoodMat);
-      backPanel.position.set(sx, 1.09, -2.4);
-      const topCap = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.06, 0.42), shelfWoodMat);
-      topCap.position.set(sx, 2.18, -2.21);
-      [-0.71, 0.71].forEach((ux) => {
-        const upright = new THREE.Mesh(new THREE.BoxGeometry(0.06, 2.18, 0.42), shelfWoodMat);
-        upright.position.set(sx + ux, 1.09, -2.21);
+    const jarLabelTex = createLabelTexture(
+      isCyber ? 'CYBER' : isJapan ? 'KYOTO' : 'ARTISAN',
+      'RESERVE',
+      '#f8fafc',
+      theme.accentHex,
+      '#18181b',
+      this.trackTexture
+    );
+    [-2.06, 2.06].forEach((sx, sideIdx) => {
+      const backPanel = new THREE.Mesh(new THREE.BoxGeometry(1.5, 2.22, 0.06), trimMat);
+      backPanel.position.set(sx, 1.11, -2.44);
+      const topCap = new THREE.Mesh(new THREE.BoxGeometry(1.54, 0.07, 0.44), trimMat);
+      topCap.position.set(sx, 2.22, -2.24);
+      [-0.72, 0.72].forEach((ux) => {
+        const upright = new THREE.Mesh(new THREE.BoxGeometry(0.06, 2.22, 0.44), trimMat);
+        upright.position.set(sx + ux, 1.11, -2.24);
         this.indoorRoomGroup.add(upright);
       });
       this.indoorRoomGroup.add(backPanel, topCap);
 
-      // 3 rows of colorful stocked grocery jars/boxes/beverage cans
-      const palette = isCyber
-        ? [0x22d3ee, 0xe879f9, 0x38bdf8, 0xfbbf24]
-        : isJapan
-        ? [0x15803d, 0xb91c1c, 0xd97706, 0xfef3c7]
-        : [0xd97706, 0x16a34a, 0xdc2626, 0x2563eb];
       for (let row = 0; row < 3; row++) {
         const y = 0.62 + row * 0.56;
-        const shelf = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.045, 0.4), counterTopMat);
-        shelf.position.set(sx, y - 0.02, -2.2);
+        const shelf = new THREE.Mesh(new THREE.BoxGeometry(1.42, 0.045, 0.42), counterTopMat);
+        shelf.position.set(sx, y - 0.02, -2.22);
         this.indoorRoomGroup.add(shelf);
+        // Tiny shelf price tags!
         for (let col = 0; col < 4; col++) {
-          const itemMat = new THREE.MeshStandardMaterial({
-            color: palette[(row + col + sideIdx) % palette.length],
-            emissive: isCyber ? palette[(row + col) % palette.length] : 0x000000,
-            emissiveIntensity: isCyber ? 0.35 : 0,
-            roughness: isCyber ? 0.28 : 0.65,
-          });
-          const item = new THREE.Mesh(
-            col % 2 === 0
-              ? new THREE.BoxGeometry(0.22, 0.3, 0.18)
-              : new THREE.CylinderGeometry(0.09, 0.09, 0.28, 10),
-            itemMat
+          const px = sx - 0.46 + col * 0.31;
+          const tag = new THREE.Mesh(
+            new THREE.BoxGeometry(0.12, 0.036, 0.01),
+            new THREE.MeshBasicMaterial({ color: isCyber ? 0x22d3ee : 0xfef08a })
           );
-          item.position.set(sx - 0.45 + col * 0.3, y + 0.15, -2.14);
+          tag.position.set(px, y - 0.02, -2.0);
+          this.indoorRoomGroup.add(tag);
+
+          const colorHex = boxPalette[(row + col + sideIdx) % boxPalette.length];
+          const isJar = (row + col) % 2 === 1;
+          const item = new THREE.Mesh(
+            isJar
+              ? new THREE.CylinderGeometry(0.088, 0.092, 0.25, 12)
+              : new THREE.BoxGeometry(0.22, 0.31, 0.16),
+            new THREE.MeshStandardMaterial({
+              color: colorHex,
+              map: jarLabelTex ?? undefined,
+              emissive: isCyber ? colorHex : 0x000000,
+              emissiveIntensity: isCyber ? 0.35 : 0,
+              roughness: isJar ? 0.24 : 0.62,
+            })
+          );
+          item.position.set(px, y + (isJar ? 0.135 : 0.165), -2.18);
           this.indoorRoomGroup.add(item);
+          if (isJar) {
+            const jarLid = new THREE.Mesh(new THREE.CylinderGeometry(0.072, 0.072, 0.035, 12), chromeMat);
+            jarLid.position.set(px, y + 0.275, -2.18);
+            this.indoorRoomGroup.add(jarLid);
+          }
         }
       }
     });
 
-    // Scenery-specific architectural flourishes inside the store
+    // G. SCENERY-SPECIFIC CEILING ARCHITECTURE & LIVE ANIMATED FIXTURES
     if (isCyber) {
       const cyanStrip = new THREE.MeshStandardMaterial({
         color: 0x67e8f9,
         emissive: 0x06b6d4,
-        emissiveIntensity: 1.85,
+        emissiveIntensity: 1.9,
       });
       const magStrip = new THREE.MeshStandardMaterial({
         color: 0xf5d0fe,
         emissive: 0xd946ef,
-        emissiveIntensity: 1.6,
+        emissiveIntensity: 1.65,
       });
-      [-2.8, 2.8].forEach((nx, i) => {
-        const vBar = new THREE.Mesh(new THREE.BoxGeometry(0.05, 3.2, 0.05), i === 0 ? cyanStrip : magStrip);
-        vBar.position.set(nx, 1.65, -2.42);
-        this.indoorRoomGroup.add(vBar);
+      // Overhead twin industrial ventilation ducts + spinning exhaust fans
+      [-1.55, 1.55].forEach((dx, i) => {
+        const duct = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.28, 5.6), trimMat);
+        duct.position.set(dx, 3.42, 0.3);
+        const neonUnder = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.04, 5.4), i === 0 ? cyanStrip : magStrip);
+        neonUnder.position.set(dx, 3.26, 0.3);
+        this.indoorRoomGroup.add(duct, neonUnder);
       });
-      const counterEdge = new THREE.Mesh(new THREE.BoxGeometry(3.05, 0.045, 0.04), cyanStrip);
-      counterEdge.position.set(0, 0.96, 0.26);
+      const fanHub = new THREE.Group();
+      fanHub.position.set(0, 3.36, 0.4);
+      const fanHousing = new THREE.Mesh(new THREE.TorusGeometry(0.46, 0.045, 8, 18), trimMat);
+      fanHousing.rotation.x = Math.PI / 2;
+      fanHub.add(fanHousing);
+      const blades = new THREE.Group();
+      for (let b = 0; b < 4; b++) {
+        const bl = new THREE.Mesh(new THREE.BoxGeometry(0.76, 0.018, 0.14), chromeMat);
+        bl.rotation.y = (b / 4) * Math.PI;
+        blades.add(bl);
+      }
+      fanHub.add(blades);
+      this.indoorSpinningFans.push(blades);
+      this.indoorRoomGroup.add(fanHub);
+
+      const counterEdge = new THREE.Mesh(new THREE.BoxGeometry(3.36, 0.045, 0.04), cyanStrip);
+      counterEdge.position.set(0, 0.96, 0.31);
       this.indoorRoomGroup.add(counterEdge);
     } else if (isJapan) {
-      // Backlit shoji center panel + warm hanging paper lanterns
-      const shojiMat = new THREE.MeshStandardMaterial({
-        color: 0xfef3c7,
-        emissive: 0xfbbf24,
-        emissiveIntensity: 0.45,
-        roughness: 0.8,
-      });
-      const shoji = new THREE.Mesh(new THREE.PlaneGeometry(2.2, 2.0), shojiMat);
-      shoji.position.set(0, 1.25, -2.44);
-      this.indoorRoomGroup.add(shoji);
-      [-1.0, 1.0].forEach((lx) => {
+      // Exposed cedar ceiling rafters + backlit shoji back window + gently swaying ribbed rice-paper lanterns
+      for (let z = -2.0; z <= 2.6; z += 1.15) {
+        const rafter = new THREE.Mesh(new THREE.BoxGeometry(6.4, 0.12, 0.12), trimMat);
+        rafter.position.set(0, 3.52, z);
+        this.indoorRoomGroup.add(rafter);
+      }
+      const shojiBack = new THREE.Mesh(
+        new THREE.PlaneGeometry(2.24, 2.02),
+        new THREE.MeshStandardMaterial({
+          color: 0xfef3c7,
+          emissive: 0xfbbf24,
+          emissiveIntensity: 0.42,
+          roughness: 0.82,
+        })
+      );
+      shojiBack.position.set(0, 1.28, -2.48);
+      this.indoorRoomGroup.add(shojiBack);
+      for (let k = -2; k <= 2; k++) {
+        const lV = new THREE.Mesh(new THREE.BoxGeometry(0.03, 2.02, 0.03), trimMat);
+        lV.position.set(k * 0.44, 1.28, -2.46);
+        this.indoorRoomGroup.add(lV);
+      }
+      [-1.05, 1.05].forEach((lx) => {
+        const lanPivot = new THREE.Group();
+        lanPivot.position.set(lx, 3.5, -0.2);
+        const cord = new THREE.Mesh(new THREE.CylinderGeometry(0.008, 0.008, 0.8, 6), trimMat);
+        cord.position.y = -0.4;
         const lantern = new THREE.Mesh(
-          new THREE.SphereGeometry(0.22, 12, 10),
+          new THREE.SphereGeometry(0.22, 14, 10),
           new THREE.MeshStandardMaterial({
             color: 0xffedd5,
             emissive: 0xf59e0b,
             emissiveIntensity: 1.15,
           })
         );
-        lantern.scale.set(0.85, 1.25, 0.85);
-        lantern.position.set(lx, 2.52, -0.35);
-        this.indoorRoomGroup.add(lantern);
+        lantern.scale.set(0.88, 1.24, 0.88);
+        lantern.position.y = -0.94;
+        const capT = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 0.04, 12), trimMat);
+        capT.position.y = -0.68;
+        const capB = capT.clone();
+        capB.position.y = -1.2;
+        lanPivot.add(cord, lantern, capT, capB);
+        this.indoorSwayingLanterns.push(lanPivot);
+        this.indoorRoomGroup.add(lanPivot);
       });
     } else {
-      // Busy Street warm grocery pendant lamps + red fascia molding
-      const brassMat = new THREE.MeshStandardMaterial({
-        color: 0xd97706,
-        roughness: 0.3,
-        metalness: 0.78,
-      });
-      [-0.95, 0.95].forEach((lx) => {
-        const shade = new THREE.Mesh(new THREE.ConeGeometry(0.24, 0.16, 14), brassMat);
-        shade.position.set(lx, 2.52, -0.2);
+      // Busy Street Bodega: Brass dome pendants + Vintage Spinning 4-Blade Brass Ceiling Fan + Silver HVAC Duct!
+      const brassMat = new THREE.MeshStandardMaterial({ color: 0xd9a13b, roughness: 0.26, metalness: 0.82 });
+      const duct = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.16, 5.8, 14), chromeMat);
+      duct.rotation.x = Math.PI / 2;
+      duct.position.set(-2.35, 3.38, 0.4);
+      this.indoorRoomGroup.add(duct);
+
+      [-1.0, 1.0].forEach((lx) => {
+        const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 0.92, 6), brassMat);
+        stem.position.set(lx, 3.12, -0.2);
+        const shade = new THREE.Mesh(new THREE.ConeGeometry(0.25, 0.16, 16), brassMat);
+        shade.position.set(lx, 2.64, -0.2);
         const bulb = new THREE.Mesh(
-          new THREE.SphereGeometry(0.07, 8, 8),
+          new THREE.SphereGeometry(0.072, 10, 8),
           new THREE.MeshStandardMaterial({
             color: 0xfffbeb,
             emissive: 0xfbbf24,
             emissiveIntensity: 1.5,
           })
         );
-        bulb.position.set(lx, 2.42, -0.2);
-        this.indoorRoomGroup.add(shade, bulb);
+        bulb.position.set(lx, 2.54, -0.2);
+        this.indoorRoomGroup.add(stem, shade, bulb);
       });
+
+      // Vintage 4-Blade Ceiling Fan right above center room
+      const fanPivot = new THREE.Group();
+      fanPivot.position.set(0, 3.32, 0.9);
+      const downrod = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, 0.34, 8), brassMat);
+      downrod.position.y = 0.16;
+      const motor = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.14, 0.1, 14), brassMat);
+      const fanBlades = new THREE.Group();
+      const woodBladeMat = new THREE.MeshStandardMaterial({ color: 0x6c4224, roughness: 0.68 });
+      for (let b = 0; b < 4; b++) {
+        const blade = new THREE.Mesh(new THREE.BoxGeometry(0.76, 0.016, 0.14), woodBladeMat);
+        const a = (b / 4) * Math.PI * 2;
+        blade.position.set(Math.cos(a) * 0.42, 0, Math.sin(a) * 0.42);
+        blade.rotation.y = -a;
+        fanBlades.add(blade);
+      }
+      fanPivot.add(downrod, motor, fanBlades);
+      this.indoorSpinningFans.push(fanBlades);
+      this.indoorRoomGroup.add(fanPivot);
     }
 
-    // Main Grocery Checkout Counter (z = -0.25, facing +Z straight toward the player camera!)
-    const counterBody = new THREE.Mesh(new THREE.BoxGeometry(3.0, 0.94, 0.94), counterBaseMat);
-    counterBody.position.set(0, 0.47, -0.25);
-    const counterTop = new THREE.Mesh(new THREE.BoxGeometry(3.14, 0.08, 1.04), counterTopMat);
-    counterTop.position.set(0, 0.98, -0.25);
-    this.indoorRoomGroup.add(counterBody, counterTop);
+    // H. DETAILED MAIN CHECKOUT COUNTER (BEVELED MOLDING, TOE-KICK, POS REGISTER, BELL, 5 PRECISION GOODS & VENDOR)
+    const counterBody = new THREE.Mesh(new THREE.BoxGeometry(3.26, 0.94, 0.96), counterBaseMat);
+    counterBody.position.set(0, 0.47, -0.22);
+    const toeKick = new THREE.Mesh(
+      new THREE.BoxGeometry(3.2, 0.1, 0.9),
+      new THREE.MeshStandardMaterial({ color: 0x18181b, roughness: 0.7 })
+    );
+    toeKick.position.set(0, 0.05, -0.22);
+    const counterTop = new THREE.Mesh(new THREE.BoxGeometry(3.42, 0.08, 1.08), counterTopMat);
+    counterTop.position.set(0, 0.98, -0.22);
+    // Decorative recessed front counter wainscot panels
+    [-1.02, 0, 1.02].forEach((px) => {
+      const panel = new THREE.Mesh(new THREE.BoxGeometry(0.86, 0.62, 0.03), trimMat);
+      panel.position.set(px, 0.49, 0.27);
+      this.indoorRoomGroup.add(panel);
+    });
+    this.indoorRoomGroup.add(counterBody, toeKick, counterTop);
 
-    // Rich Articulated Vendor NPC stationed behind the grocery counter facing the player (+Z)
-    const vendorRig = this.buildDetailedVendorNpc(sceneryId);
-    vendorRig.root.position.set(0, 0, -1.18);
-    vendorRig.root.rotation.y = 0; // Faces +Z directly at player
+    // Rich Precision Vendor NPC stationed behind the checkout counter facing +Z
+    const vendorRig = buildPrecisionVendorNpc(sceneryId);
+    vendorRig.root.position.set(0, 0, -1.16);
+    vendorRig.root.rotation.y = 0;
     this.activeVendorRig = vendorRig;
     this.indoorRoomGroup.add(vendorRig.root);
 
-    // All 5 Clickable 3D Product Clusters arrayed cleanly along the grocery counter
-    this.populateClickableCounterGoods(this.indoorRoomGroup, 1.02, -0.14, 1.04);
+    // High-Precision 5 Clickable Merchandise Clusters + Detailed POS Cash Register & Bell
+    buildPrecisionCounterGoods(
+      this.indoorRoomGroup,
+      1.02,
+      -0.14,
+      1.02,
+      this.stallClickableGroups,
+      this.trackTexture
+    );
+    buildCheckoutCounterHardware(
+      this.indoorRoomGroup,
+      1.02,
+      -0.14,
+      theme.stallName,
+      theme.accentHex,
+      isCyber,
+      this.trackTexture
+    );
   }
 
   // =========================================================================
-  // 7. MAYON VOLCANO DEDICATED FAR-CORNER SOUVENIR STALL
+  // 5. MAYON VOLCANO — MICROSCOPIC-PRECISION BICOL PALENGKE CORNER STALL
   // =========================================================================
   private buildMayonCornerStall(): void {
     this.mayonCornerGroup.clear();
     const theme = getMarketTheme('mayon_volcano');
 
-    const bambooMat = new THREE.MeshStandardMaterial({ color: 0xa47c48, roughness: 0.82 });
+    const bambooMat = new THREE.MeshStandardMaterial({ color: 0xb0864c, roughness: 0.8 });
+    const rattanMat = new THREE.MeshStandardMaterial({ color: 0x5c3a1e, roughness: 0.88 });
     const woodMat = new THREE.MeshStandardMaterial({ color: 0x6f4728, roughness: 0.78 });
-    const counterTopMat = new THREE.MeshStandardMaterial({ color: 0xf0e1c6, roughness: 0.58 });
+    const counterTopMat = new THREE.MeshStandardMaterial({ color: 0xf0e1c6, roughness: 0.56 });
     const canopyMat = new THREE.MeshStandardMaterial({ color: theme.canopyPrimaryHex, roughness: 0.75 });
     const stripeMat = new THREE.MeshStandardMaterial({ color: theme.canopySecondaryHex, roughness: 0.75 });
 
-    // Bamboo posts + warm slatted base counter
-    const counterBase = new THREE.Mesh(new THREE.BoxGeometry(2.75, 0.9, 0.92), woodMat);
+    // Woven banig-patterned counter skirt + slatted bamboo base
+    const counterBase = new THREE.Mesh(new THREE.BoxGeometry(2.86, 0.9, 0.94), woodMat);
     counterBase.position.set(0, 0.45, 0);
-    const counterTop = new THREE.Mesh(new THREE.BoxGeometry(2.92, 0.075, 1.02), counterTopMat);
-    counterTop.position.set(0, 0.935, 0);
-    const frontApron = new THREE.Mesh(new THREE.BoxGeometry(2.58, 0.66, 0.04), canopyMat);
-    frontApron.position.set(0, 0.44, 0.47);
+    const counterTop = new THREE.Mesh(new THREE.BoxGeometry(3.04, 0.08, 1.06), counterTopMat);
+    counterTop.position.set(0, 0.94, 0);
+    const frontApron = new THREE.Mesh(new THREE.BoxGeometry(2.68, 0.68, 0.04), canopyMat);
+    frontApron.position.set(0, 0.45, 0.48);
+    // Horizontal bamboo rail trim across apron
+    for (let r = 0; r < 3; r++) {
+      const rail = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, 2.78, 8), bambooMat);
+      rail.rotation.z = Math.PI / 2;
+      rail.position.set(0, 0.18 + r * 0.28, 0.51);
+      this.mayonCornerGroup.add(rail);
+    }
     this.mayonCornerGroup.add(counterBase, counterTop, frontApron);
 
+    // 4 Segmented Bamboo Corner Posts with Dark Rattan Node Rings & Diagonal Cross-Braces
     [
-      [-1.32, -0.42],
-      [1.32, -0.42],
-      [-1.32, 0.42],
-      [1.32, 0.42],
+      [-1.36, -0.44],
+      [1.36, -0.44],
+      [-1.36, 0.44],
+      [1.36, 0.44],
     ].forEach(([px, pz]) => {
-      const post = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.068, 2.38, 8), bambooMat);
-      post.position.set(px, 1.19, pz);
+      const post = new THREE.Mesh(new THREE.CylinderGeometry(0.056, 0.068, 2.42, 10), bambooMat);
+      post.position.set(px, 1.21, pz);
       this.mayonCornerGroup.add(post);
+      for (let n = 0; n < 5; n++) {
+        const node = new THREE.Mesh(new THREE.TorusGeometry(0.064, 0.012, 6, 12), rattanMat);
+        node.rotation.x = Math.PI / 2;
+        node.position.set(px, 0.35 + n * 0.48, pz);
+        this.mayonCornerGroup.add(node);
+      }
     });
 
-    // Striped Bicol Palengke Awning + Warm Festoon Bulbs
+    // Pitched Striped Palengke Awning + Exposed Bamboo Purlins + Curved Festoon Wire with Glass Bulbs
     for (let s = 0; s < 5; s++) {
       const strip = new THREE.Mesh(
-        new THREE.BoxGeometry(0.62, 0.08, 1.65),
+        new THREE.BoxGeometry(0.64, 0.08, 1.72),
         s % 2 === 0 ? canopyMat : stripeMat
       );
-      strip.position.set(-1.24 + s * 0.62, 2.42, 0.08);
+      strip.position.set(-1.28 + s * 0.64, 2.44, 0.08);
       strip.rotation.x = 0.14;
       this.mayonCornerGroup.add(strip);
     }
+    const wireCurve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(-1.34, 2.34, 0.72),
+      new THREE.Vector3(-0.65, 2.2, 0.74),
+      new THREE.Vector3(0, 2.24, 0.75),
+      new THREE.Vector3(0.65, 2.2, 0.74),
+      new THREE.Vector3(1.34, 2.34, 0.72),
+    ]);
+    const cord = new THREE.Mesh(new THREE.TubeGeometry(wireCurve, 20, 0.008, 6, false), rattanMat);
+    this.mayonCornerGroup.add(cord);
 
     const bulbMat = new THREE.MeshStandardMaterial({
       color: 0xffedd5,
       emissive: 0xf59e0b,
-      emissiveIntensity: 1.25,
+      emissiveIntensity: 1.35,
     });
-    [-0.95, 0, 0.95].forEach((bx) => {
-      const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.065, 8, 6), bulbMat);
-      bulb.position.set(bx, 2.24, 0.72);
+    [-0.95, -0.35, 0.35, 0.95].forEach((bx) => {
+      const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.06, 10, 8), bulbMat);
+      bulb.position.set(bx, 2.18, 0.74);
       this.mayonCornerGroup.add(bulb);
     });
 
-    // Signboard
+    // Hanging Bicol Sili Chili & Garlic Garlands beside Left Post!
+    const chiliMat = new THREE.MeshStandardMaterial({ color: 0xdc2626, roughness: 0.38 });
+    const garlicMat = new THREE.MeshStandardMaterial({ color: 0xf5f5f4, roughness: 0.85 });
+    for (let i = 0; i < 6; i++) {
+      const chili = new THREE.Mesh(new THREE.ConeGeometry(0.025, 0.095, 7), chiliMat);
+      chili.position.set(-1.26, 2.02 - i * 0.1, 0.44);
+      chili.rotation.z = i % 2 === 0 ? 0.55 : -0.55;
+      const garlic = new THREE.Mesh(new THREE.SphereGeometry(0.034, 8, 6), garlicMat);
+      garlic.position.set(1.26, 2.02 - i * 0.1, 0.44);
+      this.mayonCornerGroup.add(chili, garlic);
+    }
+
+    // Woven Abaca Produce Baskets filled with Green Mangoes & Pili Nuts flanking the stall!
+    const mangoMat = new THREE.MeshStandardMaterial({ color: 0x65a30d, roughness: 0.45 });
+    const basketMat = new THREE.MeshStandardMaterial({ color: 0xc29252, roughness: 0.9 });
+    [-1.72, 1.72].forEach((bx, side) => {
+      const basket = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.22, 0.36, 14), basketMat);
+      basket.position.set(bx, 0.18, 0.15);
+      this.mayonCornerGroup.add(basket);
+      for (let f = 0; f < 5; f++) {
+        const fruit = new THREE.Mesh(
+          new THREE.SphereGeometry(0.075, 8, 6),
+          side === 0 ? mangoMat : rattanMat
+        );
+        fruit.scale.set(1.2, 0.9, 0.9);
+        fruit.position.set(bx + Math.cos(f * 1.3) * 0.12, 0.38, 0.15 + Math.sin(f * 1.3) * 0.12);
+        this.mayonCornerGroup.add(fruit);
+      }
+    });
+
+    // Hanging Hand-Painted Bicol Chalkboard Price Menu on Right Post
+    const menuTex = createChalkboardTexture(
+      'BICOL PALENGKE',
+      ['CUPS -25% OFF', '+15% YIELD', 'PILI & SILI', '0% WALK-IN FEE'],
+      '#fbbf24',
+      this.trackTexture
+    );
+    if (menuTex) {
+      const menu = new THREE.Mesh(
+        new THREE.BoxGeometry(0.56, 0.72, 0.04),
+        new THREE.MeshStandardMaterial({ map: menuTex, roughness: 0.85 })
+      );
+      menu.position.set(1.68, 1.48, 0.35);
+      menu.rotation.y = -0.35;
+      this.mayonCornerGroup.add(menu);
+    }
+
+    // Crisp Signboard
     const signTex = this.createSignTexture(
       theme.stallName,
       `${theme.vendorName} · Souvenir Plaza Corner`,
@@ -1139,30 +1384,37 @@ export class MarketProps3DRig {
       '#fde68a'
     );
     const sign = new THREE.Mesh(
-      new THREE.BoxGeometry(2.2, 0.5, 0.08),
+      new THREE.BoxGeometry(2.3, 0.52, 0.08),
       new THREE.MeshStandardMaterial({
         map: signTex ?? undefined,
         emissiveMap: signTex ?? undefined,
         emissive: 0xffffff,
-        emissiveIntensity: 0.35,
+        emissiveIntensity: 0.38,
         roughness: 0.4,
       })
     );
-    sign.position.set(0, 2.74, 0.36);
+    sign.position.set(0, 2.76, 0.36);
     this.mayonCornerGroup.add(sign);
 
-    // Rich Articulated Bicol Vendor NPC (Ate Marisol with woven salakot hat)
-    const vendorRig = this.buildDetailedVendorNpc('mayon_volcano');
+    // Rich Precision Bicol Vendor NPC (Ate Marisol with woven salakot, coin pouch & bamboo fan!)
+    const vendorRig = buildPrecisionVendorNpc('mayon_volcano');
     vendorRig.root.position.set(0, 0, -0.78);
     vendorRig.root.rotation.y = 0;
     this.activeVendorRig = vendorRig;
     this.mayonCornerGroup.add(vendorRig.root);
 
-    this.populateClickableCounterGoods(this.mayonCornerGroup, 0.975, 0.04, 0.98);
+    buildPrecisionCounterGoods(
+      this.mayonCornerGroup,
+      0.98,
+      0.04,
+      0.98,
+      this.stallClickableGroups,
+      this.trackTexture
+    );
   }
 
   // =========================================================================
-  // 8. BRAZILIAN FAVELA RARE OPEN-BACK MOBILE MARKET VAN (~40% SHIFTS)
+  // 6. BRAZILIAN FAVELA — MICROSCOPIC-PRECISION OPEN-BACK MOBILE MARKET VAN
   // =========================================================================
   private buildFavelaMobileVan(): void {
     this.favelaVanGroup.clear();
@@ -1170,97 +1422,152 @@ export class MarketProps3DRig {
 
     const greenBodyMat = new THREE.MeshStandardMaterial({
       color: 0x15803d,
-      roughness: 0.42,
-      metalness: 0.25,
+      roughness: 0.36,
+      metalness: 0.28,
     });
     const goldStripeMat = new THREE.MeshStandardMaterial({
       color: 0xfacc15,
-      roughness: 0.38,
-      metalness: 0.2,
+      roughness: 0.36,
+      metalness: 0.22,
     });
-    const creamRoofMat = new THREE.MeshStandardMaterial({ color: 0xfef3c7, roughness: 0.65 });
-    const darkInteriorMat = new THREE.MeshStandardMaterial({ color: 0x292524, roughness: 0.85 });
+    const creamRoofMat = new THREE.MeshStandardMaterial({ color: 0xfef3c7, roughness: 0.62 });
+    const darkInteriorMat = new THREE.MeshStandardMaterial({ color: 0x262626, roughness: 0.85 });
     const tireMat = new THREE.MeshStandardMaterial({ color: 0x18181b, roughness: 0.9 });
-    const rimMat = new THREE.MeshStandardMaterial({ color: 0xd4d4d8, roughness: 0.3, metalness: 0.8 });
+    const chromeMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.2, metalness: 0.9 });
     const glassMat = new THREE.MeshStandardMaterial({
       color: 0x38bdf8,
       roughness: 0.14,
       metalness: 0.72,
     });
-    const woodShelfMat = new THREE.MeshStandardMaterial({ color: 0x8d6233, roughness: 0.78 });
+    const woodShelfMat = new THREE.MeshStandardMaterial({ color: 0x8d6233, roughness: 0.76 });
+    const burlapMat = new THREE.MeshStandardMaterial({ color: 0xc29a6b, roughness: 0.92 });
 
-    // Local coordinates: van front extends toward -Z, open rear cargo bay faces +Z (toward the camera!)
-    // Rear cargo box shell (open on the +Z face!)
-    const floorDeck = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.14, 2.8), darkInteriorMat);
+    // Cargo Bay Shell + Corrugated Interior Metal Wall Ribs + Wheel-Well Housings + LED Cargo Tube
+    const floorDeck = new THREE.Mesh(new THREE.BoxGeometry(2.24, 0.14, 2.86), darkInteriorMat);
     floorDeck.position.set(0, 0.48, -0.95);
-    const roofDeck = new THREE.Mesh(new THREE.BoxGeometry(2.24, 0.14, 2.9), creamRoofMat);
+    const roofDeck = new THREE.Mesh(new THREE.BoxGeometry(2.28, 0.14, 2.94), creamRoofMat);
     roofDeck.position.set(0, 2.38, -0.95);
-    const sideL = new THREE.Mesh(new THREE.BoxGeometry(0.12, 1.85, 2.8), greenBodyMat);
-    sideL.position.set(-1.06, 1.44, -0.95);
-    const sideR = new THREE.Mesh(new THREE.BoxGeometry(0.12, 1.85, 2.8), greenBodyMat);
-    sideR.position.set(1.06, 1.44, -0.95);
-    const bulkhead = new THREE.Mesh(new THREE.BoxGeometry(2.14, 1.85, 0.12), darkInteriorMat);
-    bulkhead.position.set(0, 1.44, -2.3);
+    const sideL = new THREE.Mesh(new THREE.BoxGeometry(0.12, 1.86, 2.86), greenBodyMat);
+    sideL.position.set(-1.08, 1.44, -0.95);
+    const sideR = new THREE.Mesh(new THREE.BoxGeometry(0.12, 1.86, 2.86), greenBodyMat);
+    sideR.position.set(1.08, 1.44, -0.95);
+    const bulkhead = new THREE.Mesh(new THREE.BoxGeometry(2.16, 1.86, 0.12), darkInteriorMat);
+    bulkhead.position.set(0, 1.44, -2.32);
     this.favelaVanGroup.add(floorDeck, roofDeck, sideL, sideR, bulkhead);
 
-    // Gold racing/street accent stripes along both flanks
-    [-1.13, 1.13].forEach((sx) => {
-      const stripe = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.22, 2.76), goldStripeMat);
-      stripe.position.set(sx, 1.18, -0.95);
-      this.favelaVanGroup.add(stripe);
+    // Interior corrugated vertical reinforcement ribs & LED strip light inside cargo bay
+    for (let z = -2.0; z <= 0.1; z += 0.52) {
+      [-0.99, 0.99].forEach((rx) => {
+        const rib = new THREE.Mesh(new THREE.BoxGeometry(0.04, 1.78, 0.06), darkInteriorMat);
+        rib.position.set(rx, 1.44, z);
+        this.favelaVanGroup.add(rib);
+      });
+    }
+    const cargoLed = new THREE.Mesh(
+      new THREE.BoxGeometry(1.56, 0.04, 0.07),
+      new THREE.MeshStandardMaterial({ color: 0xfffbeb, emissive: 0xfde68a, emissiveIntensity: 1.8 })
+    );
+    cargoLed.position.set(0, 2.29, -0.15);
+    this.favelaVanGroup.add(cargoLed);
+
+    // Tubular Steel Roof Luggage Rack + Strapped Burlap Roast Bean Sacks on Roof!
+    [-1.02, 1.02].forEach((rx) => {
+      const rail = new THREE.Mesh(new THREE.CylinderGeometry(0.024, 0.024, 2.5, 8), chromeMat);
+      rail.rotation.x = Math.PI / 2;
+      rail.position.set(rx, 2.6, -1.05);
+      this.favelaVanGroup.add(rail);
+    });
+    [-1.7, -0.95].forEach((sz) => {
+      const roofSack = new THREE.Mesh(new THREE.CapsuleGeometry(0.24, 0.42, 5, 8), burlapMat);
+      roofSack.rotation.z = Math.PI / 2;
+      roofSack.position.set(0, 2.62, sz);
+      this.favelaVanGroup.add(roofSack);
     });
 
-    // Front Van Cab (towards -Z)
-    const cab = new THREE.Mesh(new THREE.BoxGeometry(2.14, 1.72, 1.35), greenBodyMat);
-    cab.position.set(0, 1.34, -2.98);
-    const windshield = new THREE.Mesh(new THREE.BoxGeometry(1.9, 0.68, 0.08), glassMat);
-    windshield.position.set(0, 1.72, -3.66);
-    windshield.rotation.x = -0.18;
-    const frontBumper = new THREE.Mesh(new THREE.BoxGeometry(2.22, 0.22, 0.18), tireMat);
-    frontBumper.position.set(0, 0.45, -3.68);
-    const rearBumper = new THREE.Mesh(new THREE.BoxGeometry(2.26, 0.16, 0.2), tireMat);
-    rearBumper.position.set(0, 0.36, 0.5);
-    this.favelaVanGroup.add(cab, windshield, frontBumper, rearBumper);
+    // Gold street stripes along flanks + Front Cab with Windshield Wipers, Wing Mirrors, Grille & Headlights
+    [-1.15, 1.15].forEach((sx) => {
+      const stripe = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.22, 2.82), goldStripeMat);
+      stripe.position.set(sx, 1.18, -0.95);
+      const mirror = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.22, 0.14), tireMat);
+      mirror.position.set(sx * 1.08, 1.66, -3.45);
+      this.favelaVanGroup.add(stripe, mirror);
+    });
 
-    // 4 Chunky Rubber Tires + Alloy Rims
+    const cab = new THREE.Mesh(new THREE.BoxGeometry(2.16, 1.72, 1.38), greenBodyMat);
+    cab.position.set(0, 1.34, -2.98);
+    const windshield = new THREE.Mesh(new THREE.BoxGeometry(1.92, 0.7, 0.08), glassMat);
+    windshield.position.set(0, 1.72, -3.68);
+    windshield.rotation.x = -0.18;
+    const frontBumper = new THREE.Mesh(new THREE.BoxGeometry(2.26, 0.22, 0.2), tireMat);
+    frontBumper.position.set(0, 0.45, -3.72);
+    const rearBumper = new THREE.Mesh(new THREE.BoxGeometry(2.3, 0.18, 0.22), chromeMat);
+    rearBumper.position.set(0, 0.36, 0.52);
+    const rearPlate = new THREE.Mesh(
+      new THREE.BoxGeometry(0.36, 0.14, 0.02),
+      new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.4 })
+    );
+    rearPlate.position.set(0, 0.36, 0.64);
+    this.favelaVanGroup.add(cab, windshield, frontBumper, rearBumper, rearPlate);
+
+    // 4 Detailed Wheels with Hubcaps & Wheel-Arch Fenders
     [
-      [-1.08, -0.35],
-      [1.08, -0.35],
-      [-1.08, -2.85],
-      [1.08, -2.85],
+      [-1.1, -0.35],
+      [1.1, -0.35],
+      [-1.1, -2.85],
+      [1.1, -2.85],
     ].forEach(([wx, wz]) => {
-      const tire = new THREE.Mesh(new THREE.CylinderGeometry(0.38, 0.38, 0.24, 16), tireMat);
+      const tire = new THREE.Mesh(new THREE.CylinderGeometry(0.38, 0.38, 0.24, 18), tireMat);
       tire.rotation.z = Math.PI / 2;
       tire.position.set(wx, 0.38, wz);
-      const rim = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.2, 0.26, 12), rimMat);
+      const rim = new THREE.Mesh(new THREE.CylinderGeometry(0.21, 0.21, 0.26, 14), chromeMat);
       rim.rotation.z = Math.PI / 2;
       rim.position.set(wx, 0.38, wz);
       this.favelaVanGroup.add(tire, rim);
     });
 
-    // Twin Rear Cargo Doors Swung Wide Open (±118°) revealing the mobile store!
+    // Twin Rear Cargo Doors Swung Wide Open (±116°) with Rubber Window Seals, Chrome Handles & Clipped Chalkboard Menu!
+    const feiraMenuTex = createChalkboardTexture(
+      'FEIRA DO CAFE',
+      ['BEANS -30% OFF', 'FRESH RIO ROAST', 'RARE VAN STOP', '0% FEE TODAY!'],
+      '#facc15',
+      this.trackTexture
+    );
     [-1, 1].forEach((side) => {
       const doorPivot = new THREE.Group();
-      doorPivot.position.set(side * 1.05, 1.44, 0.44);
+      doorPivot.position.set(side * 1.07, 1.44, 0.44);
       doorPivot.rotation.y = side * 2.02;
-      const doorLeaf = new THREE.Mesh(new THREE.BoxGeometry(1.02, 1.82, 0.09), greenBodyMat);
-      doorLeaf.position.set(-side * 0.51, 0, 0);
-      const doorWindow = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.56, 0.11), glassMat);
-      doorWindow.position.set(-side * 0.51, 0.42, 0);
-      const doorAccent = new THREE.Mesh(new THREE.BoxGeometry(0.96, 0.18, 0.11), goldStripeMat);
-      doorAccent.position.set(-side * 0.51, -0.25, 0);
-      doorPivot.add(doorLeaf, doorWindow, doorAccent);
+      const doorLeaf = new THREE.Mesh(new THREE.BoxGeometry(1.04, 1.84, 0.09), greenBodyMat);
+      doorLeaf.position.set(-side * 0.52, 0, 0);
+      const seal = new THREE.Mesh(new THREE.BoxGeometry(0.76, 0.64, 0.1), tireMat);
+      seal.position.set(-side * 0.52, 0.42, 0);
+      const doorWindow = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.56, 0.12), glassMat);
+      doorWindow.position.set(-side * 0.52, 0.42, 0);
+      const doorAccent = new THREE.Mesh(new THREE.BoxGeometry(0.98, 0.18, 0.11), goldStripeMat);
+      doorAccent.position.set(-side * 0.52, -0.25, 0);
+      const handle = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.04, 0.06), chromeMat);
+      handle.position.set(-side * 0.88, -0.04, -0.05);
+      doorPivot.add(doorLeaf, seal, doorWindow, doorAccent, handle);
+
+      // Clip hand-painted Feira chalkboard inside the left open cargo door!
+      if (side === -1 && feiraMenuTex) {
+        const board = new THREE.Mesh(
+          new THREE.BoxGeometry(0.62, 0.78, 0.04),
+          new THREE.MeshStandardMaterial({ map: feiraMenuTex, roughness: 0.82 })
+        );
+        board.position.set(0.52, -0.18, -0.07);
+        doorPivot.add(board);
+      }
       this.favelaVanGroup.add(doorPivot);
     });
 
-    // Fold-out timber market counter right across the open rear tailgate
-    const tailgateCounter = new THREE.Mesh(new THREE.BoxGeometry(2.14, 0.08, 0.72), woodShelfMat);
+    // Fold-out Butcher-Block Tailgate Counter with Support Struts & Price Apron
+    const tailgateCounter = new THREE.Mesh(new THREE.BoxGeometry(2.18, 0.08, 0.76), woodShelfMat);
     tailgateCounter.position.set(0, 0.96, 0.24);
-    const counterApron = new THREE.Mesh(new THREE.BoxGeometry(2.04, 0.44, 0.06), goldStripeMat);
-    counterApron.position.set(0, 0.72, 0.56);
+    const counterApron = new THREE.Mesh(new THREE.BoxGeometry(2.08, 0.44, 0.06), goldStripeMat);
+    counterApron.position.set(0, 0.72, 0.58);
     this.favelaVanGroup.add(tailgateCounter, counterApron);
 
-    // Roof Rack Signboard above open rear doors
+    // Roof Signboard above open rear doors
     const signTex = this.createSignTexture(
       theme.stallName,
       `${theme.vendorName} · Mobile Roaster Van`,
@@ -1269,31 +1576,37 @@ export class MarketProps3DRig {
       '#fef9c3'
     );
     const roofSign = new THREE.Mesh(
-      new THREE.BoxGeometry(2.15, 0.46, 0.08),
+      new THREE.BoxGeometry(2.18, 0.48, 0.08),
       new THREE.MeshStandardMaterial({
         map: signTex ?? undefined,
         emissiveMap: signTex ?? undefined,
         emissive: 0xffffff,
-        emissiveIntensity: 0.35,
+        emissiveIntensity: 0.38,
         roughness: 0.35,
       })
     );
-    roofSign.position.set(0, 2.72, 0.42);
+    roofSign.position.set(0, 2.74, 0.42);
     this.favelaVanGroup.add(roofSign);
 
-    // Rich Articulated Favela Mobile Vendor NPC (Seu Rafael standing right inside the open van bay!)
-    const vendorRig = this.buildDetailedVendorNpc('brazilian_favela');
+    // Rich Precision Favela Vendor NPC (Seu Rafael standing inside the open van bay!)
+    const vendorRig = buildPrecisionVendorNpc('brazilian_favela');
     vendorRig.root.position.set(0, 0.35, -0.58);
     vendorRig.root.rotation.y = 0;
     this.activeVendorRig = vendorRig;
     this.favelaVanGroup.add(vendorRig.root);
 
-    // All 5 Clickable 3D Supply Goods displayed along the fold-out rear van counter
-    this.populateClickableCounterGoods(this.favelaVanGroup, 1.0, 0.24, 0.78);
+    buildPrecisionCounterGoods(
+      this.favelaVanGroup,
+      1.0,
+      0.24,
+      0.78,
+      this.stallClickableGroups,
+      this.trackTexture
+    );
   }
 
   // =========================================================================
-  // 9. REBUILD ACTIVE SCENERY PHYSICAL MARKET (ZERO GENERIC SIDEWALK STALL!)
+  // 7. REBUILD ACTIVE SCENERY PHYSICAL MARKET & COURIER VEHICLE
   // =========================================================================
   private rebuildForScenery(sceneryId: SceneryId): void {
     this.activeBuiltScenery = sceneryId;
@@ -1314,363 +1627,18 @@ export class MarketProps3DRig {
     } else if (theme.accessType === 'mobile_van') {
       this.buildFavelaMobileVan();
     }
-    // Online-only sceneries (hilltop_city_lights, eiffel_tower, switzerland_hilltop, mt_everest)
-    // intentionally build ZERO physical sidewalk/road stalls!
   }
 
-  // =========================================================================
-  // 10. 9 BESPOKE DETAILED DELIVERY VEHICLES & FULL ARTICULATED COURIERS
-  // =========================================================================
   private rebuildCourierForStyle(style: MarketCourierStyle): void {
     this.activeCourierStyle = style;
     this.courierGroup.clear();
-    this.courierWheels = [];
-    this.courierRotors = [];
-    this.activeCourierNpcRig = null;
-
-    const darkMetal = new THREE.MeshStandardMaterial({
-      color: 0x1e293b,
-      roughness: 0.38,
-      metalness: 0.65,
-    });
-    const chromeMat = new THREE.MeshStandardMaterial({
-      color: 0xe2e8f0,
-      roughness: 0.2,
-      metalness: 0.88,
-    });
-    const rubberMat = new THREE.MeshStandardMaterial({ color: 0x18181b, roughness: 0.88 });
-    const crateMat = new THREE.MeshStandardMaterial({ color: 0xb6844b, roughness: 0.74 });
-    const headlightMat = new THREE.MeshStandardMaterial({
-      color: 0xfffbeb,
-      emissive: 0xfde68a,
-      emissiveIntensity: 1.7,
-    });
-
-    // A. Cyberpunk Autonomous Twin-Rotor Hover-Drone
-    if (style === 'hover_drone') {
-      const hull = new THREE.Mesh(
-        new THREE.BoxGeometry(0.9, 0.24, 0.72),
-        new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.25, metalness: 0.78 })
-      );
-      hull.position.set(0, 2.25, 0);
-      const neonRing = new THREE.Mesh(
-        new THREE.BoxGeometry(0.96, 0.06, 0.78),
-        new THREE.MeshStandardMaterial({
-          color: 0x22d3ee,
-          emissive: 0x06b6d4,
-          emissiveIntensity: 1.9,
-        })
-      );
-      neonRing.position.set(0, 2.25, 0);
-      const cargoPod = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.42, 0.48), crateMat);
-      cargoPod.position.set(0, 1.84, 0);
-      this.courierGroup.add(hull, neonRing, cargoPod);
-
-      [
-        [-0.58, -0.44],
-        [0.58, -0.44],
-        [-0.58, 0.44],
-        [0.58, 0.44],
-      ].forEach(([rx, rz]) => {
-        const arm = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.05, 0.06), darkMetal);
-        arm.position.set(rx * 0.55, 2.28, rz * 0.55);
-        const rotor = new THREE.Mesh(
-          new THREE.CylinderGeometry(0.24, 0.24, 0.025, 14),
-          new THREE.MeshStandardMaterial({ color: 0x67e8f9, emissive: 0x0891b2, emissiveIntensity: 0.9 })
-        );
-        rotor.position.set(rx, 2.36, rz);
-        this.courierRotors.push(rotor);
-        this.courierGroup.add(arm, rotor);
-      });
-      return;
-    }
-
-    // B. Mt. Everest High-Altitude Sherpa Expedition Runner (Detailed articulated Sherpa + framed pack!)
-    if (style === 'expedition_runner') {
-      const sherpa = createArticulatedOutdoorNpc({
-        shirtHex: 0xea580c,
-        pantsHex: 0x1e293b,
-        skinHex: 0xc98f6b,
-        hairHex: 0x18181b,
-        shoeHex: 0x451a03,
-        seed: 91,
-      });
-      // Insulated snow goggles + knitted sherpa beanie
-      const beanie = new THREE.Mesh(
-        new THREE.SphereGeometry(0.158, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.58),
-        new THREE.MeshStandardMaterial({ color: 0x1d4ed8, roughness: 0.9 })
-      );
-      beanie.position.set(0, -0.095, 0);
-      const goggles = new THREE.Mesh(
-        new THREE.BoxGeometry(0.21, 0.065, 0.075),
-        new THREE.MeshStandardMaterial({
-          color: 0xfacc15,
-          emissive: 0xf59e0b,
-          emissiveIntensity: 0.45,
-          roughness: 0.16,
-          metalness: 0.72,
-        })
-      );
-      goggles.position.set(0, -0.105, 0.125);
-      sherpa.slots.headwear.add(beanie, goggles);
-
-      // Towering aluminum-framed expedition supply backpack + coiled rope + radio whip antenna
-      const frame = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.74, 0.36), darkMetal);
-      frame.position.set(0, 0.14, -0.26);
-      const packCrate = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.62, 0.32), crateMat);
-      packCrate.position.set(0, 0.16, -0.28);
-      const canister = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.08, 0.08, 0.42, 10),
-        new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.45 })
-      );
-      canister.position.set(0.22, 0.22, -0.32);
-      const antenna = new THREE.Mesh(new THREE.CylinderGeometry(0.008, 0.008, 0.62, 6), chromeMat);
-      antenna.position.set(-0.18, 0.68, -0.3);
-      sherpa.slots.backProp.add(frame, packCrate, canister, antenna);
-
-      // Trekking pole in right hand
-      const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.012, 1.05, 8), chromeMat);
-      pole.position.set(0, -0.28, 0.06);
-      sherpa.slots.rightHandProp.add(pole);
-
-      sherpa.root.rotation.y = Math.PI * 0.5; // faces +X direction of travel
-      this.activeCourierNpcRig = sherpa;
-      this.courierGroup.add(sherpa.root);
-      return;
-    }
-
-    // C. Switzerland Hilltop Alpine Tracked Snow-Scooter / Utility Sled + Detailed Alpine Courier
-    if (style === 'alpine_sled') {
-      const sledRed = new THREE.MeshStandardMaterial({ color: 0xb91c1c, roughness: 0.36, metalness: 0.28 });
-      const cowling = new THREE.Mesh(new THREE.BoxGeometry(1.55, 0.56, 0.78), sledRed);
-      cowling.position.set(0.12, 0.54, 0);
-      const noseHood = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.42, 0.7), sledRed);
-      noseHood.position.set(0.95, 0.48, 0);
-      noseHood.rotation.z = -0.22;
-      const windshield = new THREE.Mesh(
-        new THREE.BoxGeometry(0.08, 0.36, 0.62),
-        new THREE.MeshStandardMaterial({ color: 0xbae6fd, roughness: 0.14, metalness: 0.65 })
-      );
-      windshield.position.set(0.68, 0.94, 0);
-      windshield.rotation.z = 0.42;
-      const lamp = new THREE.Mesh(new THREE.SphereGeometry(0.09, 10, 8), headlightMat);
-      lamp.position.set(1.22, 0.6, 0);
-
-      // Twin curved front skis + rear caterpillar track
-      [-0.36, 0.36].forEach((sz) => {
-        const ski = new THREE.Mesh(new THREE.BoxGeometry(1.05, 0.055, 0.15), darkMetal);
-        ski.position.set(0.76, 0.04, sz);
-        const skiTip = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.055, 0.15), darkMetal);
-        skiTip.position.set(1.32, 0.11, sz);
-        skiTip.rotation.z = 0.48;
-        this.courierGroup.add(ski, skiTip);
-      });
-      const track = new THREE.Mesh(new THREE.BoxGeometry(1.05, 0.24, 0.56), rubberMat);
-      track.position.set(-0.42, 0.14, 0);
-
-      // Rear timber milk-crate rack
-      const crate = new THREE.Mesh(new THREE.BoxGeometry(0.6, 0.48, 0.62), crateMat);
-      crate.position.set(-0.56, 0.98, 0);
-      this.courierGroup.add(cowling, noseHood, windshield, lamp, track, crate);
-
-      // Detailed Alpine Courier Lukas (red parka + white pom-pom beanie)
-      const rider = createArticulatedOutdoorNpc({
-        shirtHex: 0x991b1b,
-        pantsHex: 0x1e293b,
-        skinHex: 0xf1ccb0,
-        hairHex: 0x6b4423,
-        seed: 84,
-      });
-      const beanie = new THREE.Mesh(
-        new THREE.SphereGeometry(0.156, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.56),
-        new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.9 })
-      );
-      beanie.position.set(0, -0.095, 0);
-      const pom = new THREE.Mesh(
-        new THREE.SphereGeometry(0.045, 8, 6),
-        new THREE.MeshStandardMaterial({ color: 0xb91c1c, roughness: 0.9 })
-      );
-      pom.position.set(0, 0.07, 0);
-      rider.slots.headwear.add(beanie, pom);
-      rider.root.position.set(0.16, 0.22, 0);
-      rider.root.rotation.y = Math.PI * 0.5;
-      this.activeCourierNpcRig = rider;
-      this.courierGroup.add(rider.root);
-      return;
-    }
-
-    // D. Eiffel Tower Parisian Porteur Cargo Bicycle + Detailed Beret Courier Henri
-    if (style === 'parisian_bicycle') {
-      const frameBlue = new THREE.MeshStandardMaterial({ color: 0x1d4ed8, roughness: 0.34, metalness: 0.55 });
-      const wickerMat = new THREE.MeshStandardMaterial({ color: 0xc29252, roughness: 0.88 });
-      const breadMat = new THREE.MeshStandardMaterial({ color: 0xd97706, roughness: 0.62 });
-
-      // Two slim bicycle wheels + curved chrome fenders
-      [-0.64, 0.64].forEach((wx) => {
-        const wheel = new THREE.Mesh(new THREE.TorusGeometry(0.34, 0.042, 8, 18), rubberMat);
-        wheel.position.set(wx, 0.36, 0);
-        const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 0.08, 8), chromeMat);
-        hub.rotation.x = Math.PI / 2;
-        hub.position.set(wx, 0.36, 0);
-        this.courierWheels.push(wheel);
-        this.courierGroup.add(wheel, hub);
-      });
-
-      // Step-through diamond steel frame + swept handlebars
-      const downTube = new THREE.Mesh(new THREE.CylinderGeometry(0.026, 0.026, 1.08, 8), frameBlue);
-      downTube.rotation.z = Math.PI * 0.42;
-      downTube.position.set(0.05, 0.56, 0);
-      const seatPost = new THREE.Mesh(new THREE.CylinderGeometry(0.024, 0.024, 0.72, 8), frameBlue);
-      seatPost.position.set(-0.22, 0.68, 0);
-      const fork = new THREE.Mesh(new THREE.CylinderGeometry(0.026, 0.026, 0.78, 8), frameBlue);
-      fork.position.set(0.56, 0.72, 0);
-      fork.rotation.z = 0.16;
-      const handlebar = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.018, 0.56, 8), chromeMat);
-      handlebar.rotation.x = Math.PI / 2;
-      handlebar.position.set(0.48, 1.08, 0);
-      this.courierGroup.add(downTube, seatPost, fork, handlebar);
-
-      // Front Porteur Wicker Supply Basket + French Baguettes & Pastry Box!
-      const basket = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.3, 0.48), wickerMat);
-      basket.position.set(0.76, 0.94, 0);
-      const pastryBox = new THREE.Mesh(
-        new THREE.BoxGeometry(0.32, 0.2, 0.34),
-        new THREE.MeshStandardMaterial({ color: 0xfef3c7, roughness: 0.65 })
-      );
-      pastryBox.position.set(0.74, 1.15, 0);
-      const baguette = new THREE.Mesh(new THREE.CapsuleGeometry(0.042, 0.36, 5, 8), breadMat);
-      baguette.rotation.z = -0.35;
-      baguette.position.set(0.84, 1.24, 0.14);
-      this.courierGroup.add(basket, pastryBox, baguette);
-
-      // Detailed Parisian Cyclist Henri (navy striped sweater + crimson scarf + French beret)
-      const cyclist = createArticulatedOutdoorNpc({
-        shirtHex: 0x1e3a8a,
-        pantsHex: 0x334155,
-        skinHex: 0xefd0b8,
-        hairHex: 0x3f2718,
-        seed: 71,
-      });
-      const beret = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.16, 0.12, 0.055, 14),
-        new THREE.MeshStandardMaterial({ color: 0x1e1b4b, roughness: 0.88 })
-      );
-      beret.position.set(-0.02, -0.01, 0);
-      beret.rotation.z = 0.22;
-      cyclist.slots.headwear.add(beret);
-      cyclist.root.position.set(-0.16, 0.22, 0);
-      cyclist.root.rotation.y = Math.PI * 0.5;
-      this.activeCourierNpcRig = cyclist;
-      this.courierGroup.add(cyclist.root);
-      return;
-    }
-
-    // E. Hilltop City Lights Café-Racer Motorcycle + Leather-Jacket Rider Kuya Dex (and other motorized couriers)
-    const bodyColorMap: Record<string, number> = {
-      ridge_moto: 0x0ea5e9,
-      standard_scooter: 0xdc2626,
-      local_trike: 0xf97316,
-      kei_scooter: 0x334155,
-      street_moto: 0x16a34a,
-    };
-    const bodyMat = new THREE.MeshStandardMaterial({
-      color: bodyColorMap[style] ?? 0xdc2626,
-      roughness: 0.3,
-      metalness: 0.45,
-    });
-
-    const isCafeRacer = style === 'ridge_moto';
-    const chassis = new THREE.Mesh(
-      new THREE.BoxGeometry(isCafeRacer ? 1.52 : 1.38, isCafeRacer ? 0.36 : 0.44, 0.56),
-      bodyMat
-    );
-    chassis.position.set(0, 0.54, 0);
-    this.courierGroup.add(chassis);
-
-    if (isCafeRacer) {
-      // Sculpted café-racer fuel tank, twin chrome exhaust & glowing round LED headlight halo
-      const tank = new THREE.Mesh(new THREE.CapsuleGeometry(0.16, 0.34, 6, 12), bodyMat);
-      tank.rotation.z = Math.PI / 2;
-      tank.position.set(0.32, 0.84, 0);
-      const exhaust = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.055, 0.92, 10), chromeMat);
-      exhaust.rotation.z = Math.PI / 2;
-      exhaust.position.set(-0.34, 0.34, 0.32);
-      const headlight = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.09, 0.14, 14), headlightMat);
-      headlight.rotation.z = Math.PI / 2;
-      headlight.position.set(0.86, 0.86, 0);
-      this.courierGroup.add(tank, exhaust, headlight);
-    } else {
-      const frontShield = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.68, 0.54), bodyMat);
-      frontShield.position.set(0.56, 0.86, 0);
-      const lamp = new THREE.Mesh(new THREE.SphereGeometry(0.08, 10, 8), headlightMat);
-      lamp.position.set(0.7, 0.92, 0);
-      this.courierGroup.add(frontShield, lamp);
-    }
-
-    // Rear thermal delivery crate
-    const crate = new THREE.Mesh(new THREE.BoxGeometry(0.54, 0.46, 0.52), crateMat);
-    crate.position.set(-0.52, 0.98, 0);
-    this.courierGroup.add(crate);
-
-    // Local Trike sidecar for Mayon Volcano
-    if (style === 'local_trike') {
-      const sidecar = new THREE.Mesh(new THREE.BoxGeometry(1.18, 0.52, 0.68), bodyMat);
-      sidecar.position.set(0.05, 0.56, 0.72);
-      const sideRoof = new THREE.Mesh(new THREE.BoxGeometry(1.22, 0.07, 0.76), chromeMat);
-      sideRoof.position.set(0.05, 1.56, 0.72);
-      this.courierGroup.add(sidecar, sideRoof);
-    }
-
-    // Wheels
-    [-0.58, 0.62].forEach((wx) => {
-      const wheel = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.28, 0.18, 14), rubberMat);
-      wheel.rotation.x = Math.PI / 2;
-      wheel.position.set(wx, 0.28, 0);
-      const rim = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.14, 0.2, 10), chromeMat);
-      rim.rotation.x = Math.PI / 2;
-      rim.position.set(wx, 0.28, 0);
-      this.courierWheels.push(wheel);
-      this.courierGroup.add(wheel, rim);
-    });
-
-    // Detailed Articulated Rider NPC with visored helmet
-    const rider = createArticulatedOutdoorNpc({
-      shirtHex: isCafeRacer ? 0x18181b : bodyColorMap[style] ?? 0x334155,
-      pantsHex: 0x1e293b,
-      skinHex: 0xdba786,
-      hairHex: 0x1c1917,
-      collarNeonHex: isCafeRacer ? 0x38bdf8 : undefined,
-      seed: 63,
-    });
-    const helmet = new THREE.Mesh(
-      new THREE.SphereGeometry(0.175, 14, 12),
-      new THREE.MeshStandardMaterial({
-        color: isCafeRacer ? 0x0f172a : 0xf8fafc,
-        roughness: 0.22,
-        metalness: 0.45,
-      })
-    );
-    helmet.position.set(0, -0.115, 0);
-    const visor = new THREE.Mesh(
-      new THREE.BoxGeometry(0.22, 0.08, 0.12),
-      new THREE.MeshStandardMaterial({
-        color: isCafeRacer ? 0x38bdf8 : 0x0f172a,
-        emissive: isCafeRacer ? 0x0284c7 : 0x000000,
-        emissiveIntensity: isCafeRacer ? 0.55 : 0,
-        roughness: 0.12,
-        metalness: 0.82,
-      })
-    );
-    visor.position.set(0, -0.105, 0.12);
-    rider.slots.headwear.add(helmet, visor);
-    rider.root.position.set(0.06, 0.24, 0);
-    rider.root.rotation.y = Math.PI * 0.5;
-    this.activeCourierNpcRig = rider;
-    this.courierGroup.add(rider.root);
+    const rig = buildPrecisionDeliveryRig(style);
+    this.activeDeliveryRig = rig;
+    this.courierGroup.add(rig.vehicleRoot, rig.courierRoot);
   }
 
   // =========================================================================
-  // 11. PER-FRAME VISUAL & ANIMATION UPDATE
+  // 8. PER-FRAME VISUAL, AMBIENT & DELIVERY DISMOUNT UPDATE
   // =========================================================================
   public update(dt: number, elapsed: number, state: MarketPropsUpdateState): void {
     this.rootGroup.visible = state.enabled;
@@ -1687,7 +1655,6 @@ export class MarketProps3DRig {
       this.rebuildCourierForStyle(theme.courierStyle);
     }
 
-    // Toggle dedicated scenery market groups cleanly
     const isIndoorStoreScenery = theme.accessType === 'indoor_store';
     this.farDoorGroup.visible = isIndoorStoreScenery && !state.isInMarketInterior;
     this.indoorRoomGroup.visible = isIndoorStoreScenery && state.isInMarketInterior;
@@ -1696,11 +1663,20 @@ export class MarketProps3DRig {
       theme.accessType === 'mobile_van' && Boolean(state.favelaVanPresent);
     this.favelaVanGroup.visible = this.favelaVanCurrentlyActive;
 
-    // Live phone screen refresh (throttled by string key)
     this.redrawPhoneScreen(
       state.stockRatios,
       state.deliveryProgress !== null || state.awaitingCrateUnpack
     );
+
+    // Animate indoor store ceiling fans & swaying Kyoto lanterns
+    if (this.indoorRoomGroup.visible) {
+      for (const fan of this.indoorSpinningFans) {
+        fan.rotation.y += dt * 3.8;
+      }
+      for (let i = 0; i < this.indoorSwayingLanterns.length; i++) {
+        this.indoorSwayingLanterns[i].rotation.z = Math.sin(elapsed * 1.4 + i * 1.1) * 0.04;
+      }
+    }
 
     // Animate detailed articulated vendor NPC cleanly
     if (this.activeVendorRig) {
@@ -1713,7 +1689,7 @@ export class MarketProps3DRig {
 
     // Bounce feedback on clicked 3D goods
     const baseY =
-      this.indoorRoomGroup.visible ? 1.02 : this.favelaVanGroup.visible ? 1.0 : 0.975;
+      this.indoorRoomGroup.visible ? 1.02 : this.favelaVanGroup.visible ? 1.0 : 0.98;
     for (const cat of INVENTORY_CATEGORY_ORDER) {
       const grp = this.stallClickableGroups.get(cat);
       if (!grp) continue;
@@ -1741,41 +1717,62 @@ export class MarketProps3DRig {
       }
     }
 
-    // Bespoke Delivery Courier arrival along the curb outside the cafe window
+    // Bespoke Delivery Vehicle Approach -> Curbside Stop -> Courier Dismount & Carry Crate to Entrance!
     const delivering = state.deliveryProgress !== null;
     this.courierGroup.visible = delivering;
-    if (delivering && state.deliveryProgress !== null) {
-      const t = Math.max(0, Math.min(1, state.deliveryProgress));
-      const eased = 1 - Math.pow(1 - t, 3);
-      const startX = -15.5;
-      const stopX = -2.2;
-      const x = THREE.MathUtils.lerp(startX, stopX, eased);
-      const bob =
-        theme.courierStyle === 'hover_drone'
-          ? Math.sin(elapsed * 4.5) * 0.14
-          : Math.sin(elapsed * 9.0) * 0.025 * (1 - t);
-      this.courierGroup.position.set(x, 0.08 + bob, -10.5);
-      this.courierGroup.rotation.y = 0;
+    if (delivering && state.deliveryProgress !== null && this.activeDeliveryRig) {
+      const choreo = resolveDeliveryArrivalState(state.deliveryProgress, theme.courierStyle, elapsed);
+      const rig = this.activeDeliveryRig;
 
-      for (const w of this.courierWheels) {
-        w.rotation.z -= dt * 8.5 * (1 - t * 0.85);
+      this.courierGroup.position.set(choreo.vehicleX, 0.08, choreo.vehicleZ);
+      rig.vehicleRoot.position.set(0, choreo.vehicleBobY, 0);
+
+      // Spin wheels / hover rotors based on velocity phase
+      for (const w of rig.wheels) {
+        w.rotation.z -= dt * 9.5 * choreo.wheelSpinFactor;
       }
-      for (const r of this.courierRotors) {
-        r.rotation.y += dt * 26;
+      for (const r of rig.rotors) {
+        r.rotation.y += dt * 28 * choreo.rotorSpinFactor;
       }
-      if (this.activeCourierNpcRig) {
-        updateArticulatedNpcPose(this.activeCourierNpcRig, dt, {
-          mode:
-            theme.courierStyle === 'expedition_runner'
-              ? 'walk'
-              : theme.courierStyle === 'parisian_bicycle'
-              ? 'cycling'
-              : 'idle_browse',
+
+      // Hover drone lowers magnetic claw pod during drop-off
+      if (rig.droneDropPodGroup) {
+        rig.droneDropPodGroup.position.y = 1.88 - choreo.droneDropOffset;
+      }
+
+      // Toggle crate between vehicle rack and courier hands
+      rig.vehicleCrateGroup.visible = choreo.crateOnVehicle;
+      rig.carryCrateGroup.visible = choreo.carryCrateInHands;
+
+      // Position & animate dismountable courier NPC
+      if (rig.courierNpcRig) {
+        if (choreo.courierDismounted) {
+          rig.courierRoot.position.set(
+            choreo.courierOffsetX,
+            choreo.courierOffsetY,
+            choreo.courierOffsetZ
+          );
+        } else {
+          rig.courierRoot.position.copy(rig.courierMountedPos);
+        }
+        rig.courierRoot.rotation.y = choreo.courierYaw;
+
+        updateArticulatedNpcPose(rig.courierNpcRig, dt, {
+          mode: choreo.courierPoseMode,
           elapsed,
           phase: 0.7,
-          speed: 1.45 * (1 - t * 0.85),
-          crankAngle: elapsed * 6.5,
+          speed: choreo.courierWalkSpeed,
+          crankAngle: elapsed * 6.5 * Math.max(0.25, choreo.wheelSpinFactor),
+          holdingLeftProp: choreo.carryCrateInHands,
         });
+
+        // Raise both arms cleanly forward to cradle the carried supply crate!
+        if (choreo.carryCrateInHands) {
+          rig.courierNpcRig.leftShoulderPivot.rotation.x = -0.82;
+          rig.courierNpcRig.rightShoulderPivot.rotation.x = -0.82;
+          rig.courierNpcRig.leftElbowPivot.rotation.x = -0.52;
+          rig.courierNpcRig.rightElbowPivot.rotation.x = -0.52;
+        }
       }
     }
   }

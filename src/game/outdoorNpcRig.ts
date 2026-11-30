@@ -87,7 +87,7 @@ const SHARED_NOSE_GEO = new THREE.SphereGeometry(0.014, 7, 6);
 const SHARED_SMILE_GEO = new THREE.TorusGeometry(0.024, 0.005, 6, 10, Math.PI * 0.72);
 const SHARED_EAR_GEO = new THREE.SphereGeometry(0.024, 7, 6);
 const SHARED_CHEEK_GEO = new THREE.CircleGeometry(0.022, 10);
-const SHARED_HAIR_CAP_GEO = new THREE.SphereGeometry(0.152, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.6);
+const SHARED_HAIR_CAP_GEO = new THREE.SphereGeometry(0.151, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.44);
 const SHARED_HAIR_BANGS_GEO = new THREE.CapsuleGeometry(0.032, 0.11, 4, 8);
 const SHARED_HAIR_SIDE_GEO = new THREE.CapsuleGeometry(0.026, 0.085, 4, 7);
 const SHARED_HAIR_QUIFF_GEO = new THREE.SphereGeometry(0.072, 9, 7);
@@ -383,13 +383,14 @@ export function createArticulatedOutdoorNpc(
 
   // Layered hair silhouette (crown cap + forehead fringe/bangs + temple tapers + hairstyle variation)
   const hairCap = new THREE.Mesh(SHARED_HAIR_CAP_GEO, hairMat);
-  hairCap.position.set(0, 0.132, -0.01);
+  hairCap.position.set(0, 0.138, -0.012);
+  hairCap.rotation.x = -0.2;
   headPivot.add(hairCap);
 
   const bangs = registerDetail(new THREE.Mesh(SHARED_HAIR_BANGS_GEO, hairMat));
   bangs.rotation.z = Math.PI / 2 + (seed % 2 === 0 ? 0.12 : -0.12);
-  bangs.scale.set(0.82, 1.0, 0.65);
-  bangs.position.set(seed % 2 === 0 ? 0.012 : -0.012, 0.205, 0.105);
+  bangs.scale.set(0.76, 0.92, 0.56);
+  bangs.position.set(seed % 2 === 0 ? 0.012 : -0.012, 0.214, 0.095);
   headPivot.add(bangs);
 
   [-0.125, 0.125].forEach((sx) => {
