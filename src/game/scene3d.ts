@@ -225,9 +225,9 @@ const STATION_CAMERAS: Record<BaristaStationId, StationCameraPreset> = {
     look: new THREE.Vector3(-1.25, 1.18, -1.65),
   },
   6: {
-    // Vinyl: Shop Management Tablet & 3D Vinyl Turntable Corner
-    pos: new THREE.Vector3(2.38, 1.55, 1.58),
-    look: new THREE.Vector3(2.42, 1.18, 0.14),
+    // Vinyl, Supply Phone Dock & Side Bar Counter Hand-Off Shelf
+    pos: new THREE.Vector3(2.56, 1.62, 1.88),
+    look: new THREE.Vector3(2.68, 1.14, 0.16),
   },
 };
 
@@ -984,6 +984,12 @@ export class KlasikCafeScene3D {
   // Animated Barista Equipment Rig Parts
   private grinderGroup!: THREE.Group;
   private hopperBeansGroup!: THREE.Group;
+  private hopperBeanCore!: THREE.Mesh;
+  private hopperBeanKernels: THREE.Mesh[] = [];
+  private hopperLidPivot!: THREE.Group;
+  private grinderRefillBagGroup!: THREE.Group;
+  private grinderRefillBeans: THREE.Mesh[] = [];
+  private grinderRefillAnim = { active: false, elapsed: 0, duration: 0.92 };
   private groundStreamGroup!: THREE.Group;
   private portafilterGroup!: THREE.Group;
   private fluffyGroundsMesh!: THREE.Mesh;
@@ -1017,20 +1023,40 @@ export class KlasikCafeScene3D {
   private syrupRibbonMesh!: THREE.Mesh;
   private matchaBowlGroup!: THREE.Group;
   private marketRig!: MarketProps3DRig;
+  private marketIsolationActive = false;
+  private marketIsolationSavedVis = new Map<THREE.Object3D, boolean>();
+  private marketIsolationSavedLights: {
+    warmPos: THREE.Vector3;
+    warmInt: number;
+    warmDist: number;
+    warmHex: number;
+    pastryPos: THREE.Vector3;
+    pastryInt: number;
+    pastryDist: number;
+    pastryHex: number;
+    sunInt: number;
+    hemiInt: number;
+  } | null = null;
   private marketVisualState: {
     enabled: boolean;
     stockRatios: Record<InventoryCategoryId, number>;
     stockFullFlags: Record<InventoryCategoryId, boolean>;
+    hopperBeansRatio: number;
     hasPendingDelivery: boolean;
     deliveryProgress: number;
+    deliveryStartedAtMs: number | null;
+    deliveryTotalEtaSec: number | null;
     hasCrateAtDoor: boolean;
     favelaVanPresent: boolean;
   } = {
     enabled: false,
     stockRatios: { beans: 1, milk: 1, syrup: 1, cups: 1, pastries: 1 },
     stockFullFlags: { beans: true, milk: true, syrup: true, cups: true, pastries: true },
+    hopperBeansRatio: 1,
     hasPendingDelivery: false,
     deliveryProgress: 0,
+    deliveryStartedAtMs: null,
+    deliveryTotalEtaSec: null,
     hasCrateAtDoor: false,
     favelaVanPresent: false,
   };
@@ -1226,12 +1252,94 @@ export class KlasikCafeScene3D {
     enabled: boolean;
     stockRatios: Record<InventoryCategoryId, number>;
     stockFullFlags: Record<InventoryCategoryId, boolean>;
+    hopperBeansRatio?: number;
     hasPendingDelivery: boolean;
     deliveryProgress: number;
+    deliveryStartedAtMs?: number | null;
+    deliveryTotalEtaSec?: number | null;
     hasCrateAtDoor: boolean;
     favelaVanPresent: boolean;
   }): void {
-    this.marketVisualState = next;
+    this.marketVisualState = {
+      ...next,
+      hopperBeansRatio:
+        typeof next.hopperBeansRatio === 'number'
+          ? Math.max(0, Math.min(1, next.hopperBeansRatio))
+          : 1,
+      deliveryStartedAtMs: next.deliveryStartedAtMs ?? null,
+      deliveryTotalEtaSec: next.deliveryTotalEtaSec ?? null,
+    };
+    if (this.hopperBeansGroup && !this.grinderRefillAnim.active) {
+      const isEmpty =
+        this.marketVisualState.enabled && this.marketVisualState.hopperBeansRatio <= 0.001;
+      this.hopperBeansGroup.visible = !isEmpty;
+    }
+  }
+
+  public triggerGrinderRefillAnimation(): void {
+    this.grinderRefillAnim.active = true;
+    this.grinderRefillAnim.elapsed = 0;
+  }
+
+  private setIndoorMarketWorldIsolation(active: boolean, sceneryId: SceneryId): void {
+    if (this.marketIsolationActive === active) return;
+    this.marketIsolationActive = active;
+
+    if (active) {
+      this.marketIsolationSavedVis.clear();
+      for (const child of this.scene.children) {
+        if (child === this.marketRig?.rootGroup) continue;
+        if ((child as THREE.Light).isLight) continue;
+        this.marketIsolationSavedVis.set(child, child.visible);
+        child.visible = false;
+      }
+      // Redirect pre-allocated scene PointLights cleanly inside the indoor market room (ZERO shader recompiles!)
+      if (this.cafeWarmLight && this.pastryPoolLight) {
+        this.marketIsolationSavedLights = {
+          warmPos: this.cafeWarmLight.position.clone(),
+          warmInt: this.cafeWarmLight.intensity,
+          warmDist: this.cafeWarmLight.distance,
+          warmHex: this.cafeWarmLight.color.getHex(),
+          pastryPos: this.pastryPoolLight.position.clone(),
+          pastryInt: this.pastryPoolLight.intensity,
+          pastryDist: this.pastryPoolLight.distance,
+          pastryHex: this.pastryPoolLight.color.getHex(),
+          sunInt: this.sunLight?.intensity ?? 1.5,
+          hemiInt: this.hemiLight?.intensity ?? 0.9,
+        };
+        const isCyber = sceneryId === 'cyberpunk_neon';
+        const isJapan = sceneryId === 'japanese_tranquility';
+        this.cafeWarmLight.position.set(0, -15.05, 0.35);
+        this.cafeWarmLight.color.setHex(isCyber ? 0x67e8f9 : isJapan ? 0xffd7a8 : 0xfff5dc);
+        this.cafeWarmLight.intensity = isCyber ? 5.2 : 5.0;
+        this.cafeWarmLight.distance = 18;
+        this.pastryPoolLight.position.set(0, -15.35, 2.35);
+        this.pastryPoolLight.color.setHex(isCyber ? 0xe879f9 : isJapan ? 0xffe4b5 : 0xe0f2fe);
+        this.pastryPoolLight.intensity = isCyber ? 3.2 : 3.0;
+        this.pastryPoolLight.distance = 18;
+        if (this.hemiLight) this.hemiLight.intensity = isCyber ? 0.72 : 1.18;
+        if (this.sunLight) this.sunLight.intensity = isCyber ? 0.45 : 1.35;
+      }
+    } else {
+      for (const [child, wasVisible] of this.marketIsolationSavedVis.entries()) {
+        child.visible = wasVisible;
+      }
+      this.marketIsolationSavedVis.clear();
+      if (this.marketIsolationSavedLights && this.cafeWarmLight && this.pastryPoolLight) {
+        const s = this.marketIsolationSavedLights;
+        this.cafeWarmLight.position.copy(s.warmPos);
+        this.cafeWarmLight.intensity = s.warmInt;
+        this.cafeWarmLight.distance = s.warmDist;
+        this.cafeWarmLight.color.setHex(s.warmHex);
+        this.pastryPoolLight.position.copy(s.pastryPos);
+        this.pastryPoolLight.intensity = s.pastryInt;
+        this.pastryPoolLight.distance = s.pastryDist;
+        this.pastryPoolLight.color.setHex(s.pastryHex);
+        if (this.sunLight) this.sunLight.intensity = s.sunInt;
+        if (this.hemiLight) this.hemiLight.intensity = s.hemiInt;
+        this.marketIsolationSavedLights = null;
+      }
+    }
   }
 
   public setSupplyPhoneStationOpen(open: boolean): void {
@@ -7244,27 +7352,69 @@ export class KlasikCafeScene3D {
 
     const useTrans = this.shouldUsePhysicalTransmission();
     const hopperGlassMat = new THREE.MeshPhysicalMaterial({
-      color: 0xdbeafe,
-      roughness: 0.08,
-      metalness: 0.02,
-      transmission: useTrans ? 0.78 : 0,
+      color: 0xe6f3ff,
+      roughness: 0.06,
+      metalness: 0.04,
+      transmission: useTrans ? 0.76 : 0,
       transparent: true,
-      opacity: useTrans ? 0.88 : 0.36,
+      opacity: useTrans ? 0.82 : 0.24,
+      side: THREE.DoubleSide,
       depthWrite: false,
     });
     const hopper = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.15, 0.095, 0.23, 28),
+      new THREE.CylinderGeometry(0.15, 0.095, 0.23, 28, 1, true),
       hopperGlassMat
     );
     hopper.position.y = 0.515;
     hopper.renderOrder = 2;
+    hopper.userData.skipHighlightEmissive = true;
     this.grinderGroup.add(hopper);
+
+    // Sleek steel rim collars framing the transparent borosilicate glass hopper
+    const hopperTopRim = new THREE.Mesh(
+      new THREE.TorusGeometry(0.15, 0.007, 10, 28),
+      chromeMat
+    );
+    hopperTopRim.rotation.x = Math.PI / 2;
+    hopperTopRim.position.y = 0.629;
+    hopperTopRim.userData.skipHighlightEmissive = true;
+    const hopperBaseRim = new THREE.Mesh(
+      new THREE.TorusGeometry(0.096, 0.007, 10, 24),
+      chromeMat
+    );
+    hopperBaseRim.rotation.x = Math.PI / 2;
+    hopperBaseRim.position.y = 0.402;
+    hopperBaseRim.userData.skipHighlightEmissive = true;
+    this.grinderGroup.add(hopperTopRim, hopperBaseRim);
+
+    // Brushed metallic conical burr chamber visible inside the empty clear glass hopper!
+    const burrChamberFloor = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.092, 0.088, 0.016, 22),
+      matteBlackMat
+    );
+    burrChamberFloor.position.y = 0.405;
+    burrChamberFloor.userData.skipHighlightEmissive = true;
+    const burrThroat = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.036, 0.072, 0.056, 18),
+      counterStainlessMat
+    );
+    burrThroat.position.y = 0.432;
+    burrThroat.userData.skipHighlightEmissive = true;
+    const burrCenterNut = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.016, 0.018, 0.025, 10),
+      chromeMat
+    );
+    burrCenterNut.position.y = 0.464;
+    burrCenterNut.userData.skipHighlightEmissive = true;
+    this.grinderGroup.add(burrChamberFloor, burrThroat, burrCenterNut);
 
     this.hopperBeansGroup = new THREE.Group();
     this.hopperBeansGroup.position.y = 0.488;
     const beanCore = new THREE.Mesh(new THREE.CylinderGeometry(0.128, 0.085, 0.138, 20), beanMat);
+    this.hopperBeanCore = beanCore;
     this.hopperBeansGroup.add(beanCore);
 
+    this.hopperBeanKernels = [];
     const singleBeanGeo = new THREE.SphereGeometry(0.018, 8, 8);
     singleBeanGeo.scale(1.35, 0.85, 1.0);
     for (let i = 0; i < 24; i++) {
@@ -7273,23 +7423,54 @@ export class KlasikCafeScene3D {
       const bean = new THREE.Mesh(singleBeanGeo, beanMat);
       bean.position.set(Math.cos(angle) * r, 0.072 + (i % 3) * 0.01, Math.sin(angle) * r);
       bean.rotation.set(i * 0.5, angle, 0.3);
+      this.hopperBeanKernels.push(bean);
       this.hopperBeansGroup.add(bean);
     }
     this.grinderGroup.add(this.hopperBeansGroup);
 
+    // Hinged Hopper Lid + Knob Pivot (tilts open cleanly during bean-pour refill animation!)
+    this.hopperLidPivot = new THREE.Group();
+    this.hopperLidPivot.position.set(0, 0.64, -0.15);
     const hopperLid = new THREE.Mesh(
       new THREE.CylinderGeometry(0.156, 0.154, 0.02, 28),
       matteBlackMat
     );
-    hopperLid.position.y = 0.64;
-    this.grinderGroup.add(hopperLid);
-
+    hopperLid.position.set(0, 0, 0.15);
     const hopperKnob = new THREE.Mesh(
       new THREE.CylinderGeometry(0.024, 0.024, 0.016, 16),
       counterStainlessMat
     );
-    hopperKnob.position.y = 0.656;
-    this.grinderGroup.add(hopperKnob);
+    hopperKnob.position.set(0, 0.016, 0.15);
+    this.hopperLidPivot.add(hopperLid, hopperKnob);
+    this.grinderGroup.add(this.hopperLidPivot);
+
+    // Hidden-by-default Sculpted Klasik Roast Foil Bean Bag + Cascading Bean Stream for Tap-to-Refill Ritual!
+    this.grinderRefillBagGroup = new THREE.Group();
+    this.grinderRefillBagGroup.position.set(0.16, 0.86, 0.04);
+    this.grinderRefillBagGroup.visible = false;
+    const bagBody = new THREE.Mesh(
+      new THREE.BoxGeometry(0.15, 0.22, 0.095),
+      new THREE.MeshStandardMaterial({ color: 0x3b2314, roughness: 0.58 })
+    );
+    const bagLabel = new THREE.Mesh(
+      new THREE.BoxGeometry(0.115, 0.11, 0.1),
+      new THREE.MeshStandardMaterial({ color: 0xf59e0b, roughness: 0.42 })
+    );
+    const bagCrimp = new THREE.Mesh(
+      new THREE.BoxGeometry(0.14, 0.028, 0.04),
+      new THREE.MeshStandardMaterial({ color: 0x78350f, roughness: 0.65 })
+    );
+    bagCrimp.position.y = 0.12;
+    this.grinderRefillBagGroup.add(bagBody, bagLabel, bagCrimp);
+
+    this.grinderRefillBeans = [];
+    for (let i = 0; i < 14; i++) {
+      const fallingBean = new THREE.Mesh(singleBeanGeo, beanMat);
+      fallingBean.visible = false;
+      this.grinderRefillBeans.push(fallingBean);
+      this.grinderGroup.add(fallingBean);
+    }
+    this.grinderGroup.add(this.grinderRefillBagGroup);
 
     this.groundStreamGroup = new THREE.Group();
     this.groundStreamGroup.position.set(0, 0.19, 0.15);
@@ -14987,9 +15168,20 @@ export class KlasikCafeScene3D {
       this.camera.lookAt(this.currentLookAt);
     }
 
-    // Update active 3D Outdoor Scenery animations (bypasses per-frame outdoor loops while inside cafe!)
-    const isPlayerOutsideFrame = this.outdoorOverlook.active || this.gameState.phase === 'title';
-    if (this.sceneryManager) {
+    // Indoor Market World-Isolation Culling: when inside an indoor store room, cull the entire main cafe & outdoor world!
+    const isInMarketInteriorNow =
+      this.marketVisualState.enabled &&
+      this.outdoorOverlook.active &&
+      this.outdoorOverlook.vantageKey === 'market';
+    this.setIndoorMarketWorldIsolation(
+      isInMarketInteriorNow,
+      this.gameState.activeScenery || 'busy_street'
+    );
+
+    // Update active 3D Outdoor Scenery animations (bypassed while inside cafe OR inside an indoor market store!)
+    const isPlayerOutsideFrame =
+      !isInMarketInteriorNow && (this.outdoorOverlook.active || this.gameState.phase === 'title');
+    if (this.sceneryManager && !isInMarketInteriorNow) {
       this.sceneryManager.update(
         dt,
         this.elapsed,
@@ -15287,7 +15479,7 @@ export class KlasikCafeScene3D {
       if (this.seatingPoolLight) this.seatingPoolLight.color.setHex(lightProfile.seatingLightHex);
     }
 
-    // Market & Inventory Beta: Sync 3D Barista Phone Dock, Scenery-Distinct Markets, Supply Crate & Articulated Couriers
+    // Market & Inventory Beta: Sync 3D Barista Phone Dock, Side Counter Hand-Off Shelf, Scenery Markets & 60 FPS Couriers
     if (this.marketRig) {
       this.marketRig.update(dt, this.elapsed, {
         enabled: this.marketVisualState.enabled,
@@ -15296,6 +15488,8 @@ export class KlasikCafeScene3D {
         deliveryProgress: this.marketVisualState.hasPendingDelivery
           ? this.marketVisualState.deliveryProgress
           : null,
+        deliveryStartedAtMs: this.marketVisualState.deliveryStartedAtMs,
+        deliveryTotalEtaSec: this.marketVisualState.deliveryTotalEtaSec,
         awaitingCrateUnpack: this.marketVisualState.hasCrateAtDoor,
         isOutdoorMode: this.outdoorOverlook.active,
         isInMarketInterior:
@@ -15303,14 +15497,97 @@ export class KlasikCafeScene3D {
         favelaVanPresent: this.marketVisualState.favelaVanPresent,
       });
     }
+
+    // Realistic Coffee Grinder Hopper Depletion (0..10 shots) + 0.92s Tap-to-Pour Bean Refill Ritual!
     if (this.hopperBeansGroup) {
-      const beanRatio = this.marketVisualState.enabled
-        ? Math.max(0.05, this.marketVisualState.stockRatios.beans)
+      const hopperRatio = this.marketVisualState.enabled
+        ? Math.max(0, Math.min(1, this.marketVisualState.hopperBeansRatio))
         : 1.0;
-      const targetScaleY = 0.25 + beanRatio * 0.75;
-      this.hopperBeansGroup.visible = !this.marketVisualState.enabled || this.marketVisualState.stockRatios.beans > 0;
-      this.hopperBeansGroup.scale.y += (targetScaleY - this.hopperBeansGroup.scale.y) * Math.min(1, dt * 6);
-      this.hopperBeansGroup.position.y = 0.46 + beanRatio * 0.028;
+      const isEmpty = this.marketVisualState.enabled && hopperRatio <= 0.001;
+
+      if (isEmpty && !this.grinderRefillAnim.active) {
+        this.hopperBeansGroup.visible = false;
+      } else {
+        this.hopperBeansGroup.visible = true;
+        // During refill pour, visually rise from empty to full smoothly!
+        const refillBoost = this.grinderRefillAnim.active
+          ? Math.min(1, Math.max(0.08, (this.grinderRefillAnim.elapsed - 0.14) / 0.56))
+          : 1.0;
+        const effectiveRatio = Math.max(0.06, hopperRatio * refillBoost);
+        const targetScaleY = 0.14 + effectiveRatio * 0.86;
+        this.hopperBeansGroup.scale.y +=
+          (targetScaleY - this.hopperBeansGroup.scale.y) * Math.min(1, dt * 8);
+        this.hopperBeansGroup.position.y = 0.432 + effectiveRatio * 0.056;
+        const visibleKernels = Math.ceil(effectiveRatio * this.hopperBeanKernels.length);
+        for (let i = 0; i < this.hopperBeanKernels.length; i++) {
+          this.hopperBeanKernels[i].visible = i < visibleKernels;
+        }
+      }
+    }
+
+    // Animate hinged hopper lid + pouring Klasik Roast bean bag + cascading beans during refill ritual
+    if (this.hopperLidPivot && this.grinderRefillBagGroup) {
+      if (this.grinderRefillAnim.active) {
+        this.grinderRefillAnim.elapsed += dt;
+        const p = Math.min(1, this.grinderRefillAnim.elapsed / this.grinderRefillAnim.duration);
+        // 0..0.18 lid opens; 0.18..0.76 bag tilts & beans pour; 0.76..1.0 bag retracts & lid closes
+        const lidOpen =
+          p < 0.18
+            ? p / 0.18
+            : p < 0.78
+            ? 1
+            : Math.max(0, 1 - (p - 0.78) / 0.22);
+        this.hopperLidPivot.rotation.x = -1.22 * lidOpen;
+
+        const bagActive = p >= 0.1 && p <= 0.86;
+        this.grinderRefillBagGroup.visible = bagActive;
+        if (bagActive) {
+          const pourT = Math.min(1, Math.max(0, (p - 0.16) / 0.56));
+          const tilt = Math.sin(Math.min(1, pourT * 1.15) * Math.PI);
+          this.grinderRefillBagGroup.position.set(
+            0.14 - tilt * 0.06,
+            0.84 - tilt * 0.04,
+            0.03
+          );
+          this.grinderRefillBagGroup.rotation.set(0.15, 0, 0.32 + tilt * 1.48);
+        }
+
+        const beansPouring = p >= 0.18 && p <= 0.74;
+        for (let i = 0; i < this.grinderRefillBeans.length; i++) {
+          const fb = this.grinderRefillBeans[i];
+          fb.visible = beansPouring;
+          if (beansPouring) {
+            const cycle = ((p - 0.18) * 3.8 + i * 0.19) % 1;
+            const spreadA = i * 1.7 + this.elapsed * 5;
+            const spreadR = 0.015 + (i % 4) * 0.014;
+            fb.position.set(
+              Math.cos(spreadA) * spreadR,
+              0.78 - cycle * 0.32,
+              Math.sin(spreadA) * spreadR
+            );
+            fb.rotation.set(this.elapsed * 9 + i, spreadA, i * 0.6);
+          }
+        }
+
+        if (p >= 1) {
+          this.grinderRefillAnim.active = false;
+          this.hopperLidPivot.rotation.x = 0;
+          this.grinderRefillBagGroup.visible = false;
+          for (const fb of this.grinderRefillBeans) fb.visible = false;
+        }
+      } else {
+        this.hopperLidPivot.rotation.x += (0 - this.hopperLidPivot.rotation.x) * Math.min(1, dt * 12);
+        this.grinderRefillBagGroup.visible = false;
+      }
+    }
+
+    // Mirror pastry stock depletion subtly onto the bakery display dome when Beta Mode is ON
+    if (this.pastryCaseItemGroups.size > 0) {
+      const hasPastries =
+        !this.marketVisualState.enabled || this.marketVisualState.stockRatios.pastries > 0.001;
+      for (const grp of this.pastryCaseItemGroups.values()) {
+        grp.visible = hasPastries;
+      }
     }
 
     // [x, beaconTopY, z] for every guided counter asset
@@ -15425,7 +15702,13 @@ export class KlasikCafeScene3D {
 
       group.traverse((child) => {
         if ((child as THREE.Mesh).isMesh) {
-          if (child === this.posDisplayMesh || child.userData?.isHitbox) return;
+          if (
+            child === this.posDisplayMesh ||
+            child.userData?.isHitbox ||
+            child.userData?.skipHighlightEmissive
+          ) {
+            return;
+          }
           const mat = (child as THREE.Mesh).material as THREE.MeshStandardMaterial;
           if (
             mat &&

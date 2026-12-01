@@ -1936,6 +1936,92 @@ class SoundEngine {
       osc.stop(t0 + 0.26);
     });
   }
+
+  // Tactile cascade of whole roasted coffee beans pouring into the glass grinder hopper (~0.85s)
+  public playBeanPour(): void {
+    if (this.isMuted) return;
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+
+    // 1. Subtle glass hopper lid lift click at t = 0
+    const lidOsc = ctx.createOscillator();
+    const lidGain = ctx.createGain();
+    lidOsc.type = 'triangle';
+    lidOsc.frequency.setValueAtTime(640, now);
+    lidOsc.frequency.exponentialRampToValueAtTime(340, now + 0.045);
+    lidGain.gain.setValueAtTime(0.06, now);
+    lidGain.gain.exponentialRampToValueAtTime(0.001, now + 0.055);
+    lidOsc.connect(lidGain).connect(ctx.destination);
+    lidOsc.start(now);
+    lidOsc.stop(now + 0.06);
+
+    // 2. Rapid stochastic roasted-bean clatter bursts against glass funnel (t = 0.12s..0.72s)
+    for (let i = 0; i < 18; i++) {
+      const t0 = now + 0.12 + i * 0.032 + ((i * 19) % 7) * 0.0025;
+      const osc = ctx.createOscillator();
+      const bp = ctx.createBiquadFilter();
+      const g = ctx.createGain();
+      osc.type = i % 2 === 0 ? 'triangle' : 'square';
+      const baseFreq = 920 + ((i * 173) % 680);
+      osc.frequency.setValueAtTime(baseFreq, t0);
+      osc.frequency.exponentialRampToValueAtTime(baseFreq * 0.42, t0 + 0.024);
+      bp.type = 'bandpass';
+      bp.frequency.setValueAtTime(1650 + ((i * 97) % 700), t0);
+      bp.Q.setValueAtTime(2.6, t0);
+      const peak = 0.028 + (i < 12 ? 0.018 : 0.008);
+      g.gain.setValueAtTime(0.001, t0);
+      g.gain.linearRampToValueAtTime(peak, t0 + 0.004);
+      g.gain.exponentialRampToValueAtTime(0.001, t0 + 0.028);
+      osc.connect(bp).connect(g).connect(ctx.destination);
+      osc.start(t0);
+      osc.stop(t0 + 0.032);
+    }
+
+    // 3. Soft lid close snap at t = 0.78s
+    const closeOsc = ctx.createOscillator();
+    const closeGain = ctx.createGain();
+    closeOsc.type = 'sine';
+    closeOsc.frequency.setValueAtTime(420, now + 0.78);
+    closeOsc.frequency.exponentialRampToValueAtTime(190, now + 0.84);
+    closeGain.gain.setValueAtTime(0.065, now + 0.78);
+    closeGain.gain.exponentialRampToValueAtTime(0.001, now + 0.85);
+    closeOsc.connect(closeGain).connect(ctx.destination);
+    closeOsc.start(now + 0.78);
+    closeOsc.stop(now + 0.86);
+  }
+
+  // Warm walnut counter set-down thud + subtle brass receiving shelf chime
+  public playSideShelfDrop(): void {
+    if (this.isMuted) return;
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const thud = ctx.createOscillator();
+    const tg = ctx.createGain();
+    thud.type = 'sine';
+    thud.frequency.setValueAtTime(155, now);
+    thud.frequency.exponentialRampToValueAtTime(52, now + 0.12);
+    tg.gain.setValueAtTime(0.18, now);
+    tg.gain.exponentialRampToValueAtTime(0.001, now + 0.14);
+    thud.connect(tg).connect(ctx.destination);
+    thud.start(now);
+    thud.stop(now + 0.15);
+
+    [783.99, 1046.5].forEach((freq, idx) => {
+      const bell = ctx.createOscillator();
+      const bg = ctx.createGain();
+      bell.type = 'sine';
+      const t0 = now + 0.08 + idx * 0.095;
+      bell.frequency.setValueAtTime(freq, t0);
+      bg.gain.setValueAtTime(0.001, t0);
+      bg.gain.linearRampToValueAtTime(0.085, t0 + 0.012);
+      bg.gain.exponentialRampToValueAtTime(0.001, t0 + 0.3);
+      bell.connect(bg).connect(ctx.destination);
+      bell.start(t0);
+      bell.stop(t0 + 0.32);
+    });
+  }
 }
 
 export const soundEngine = new SoundEngine();

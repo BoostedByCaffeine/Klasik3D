@@ -4,10 +4,12 @@ import {
   CAT_MARKET_PERKS,
   EMERGENCY_CARE_PACK_UNITS,
   FAVELA_VAN_SPAWN_CHANCE,
+  GRINDER_HOPPER_MAX,
   INVENTORY_CATEGORIES,
   INVENTORY_CATEGORY_ORDER,
   LOW_STOCK_THRESHOLD_RATIO,
   MARKET_THEMES,
+  MAX_STORAGE_CAP,
   ONLINE_BASE_DELIVERY_SEC,
   ONLINE_RUSH_FEE_RATE,
   STOCK_FULL_THRESHOLD_RATIO,
@@ -16,12 +18,14 @@ import {
   canClaimEmergencyCarePack,
   checkoutWalkupMarket,
   claimEmergencyCarePack,
+  consumeGrinderHopperBean,
   consumeStockForCategory,
   createInitialBetaInventoryState,
   disableBetaMarketMode,
   enableBetaMarketMode,
   getBetaTipMultiplier,
   getCategoryForBaristaAction,
+  getGrinderHopperRatio,
   getLowStockCategories,
   getMaxCapacity,
   getPackYieldUnits,
@@ -32,6 +36,7 @@ import {
   purchaseStorageUpgrade,
   quoteCategoryPack,
   quoteMarketCart,
+  refillGrinderHopperFromStock,
   rollFavelaVanPresence,
   rollShiftMarketEvents,
   unpackSupplyCrate,
@@ -54,7 +59,10 @@ import * as THREE from 'three';
 import { APP_VERSION } from './appVersion';
 import { MarketProps3DRig } from './marketStalls3d';
 import { OutdoorOverlookController } from './OutdoorOverlookController';
-import { resolveDeliveryArrivalState } from './marketDeliveryChoreography';
+import {
+  SIDE_SHELF_WORLD_POS,
+  resolveDeliveryArrivalState,
+} from './marketDeliveryChoreography';
 import { buildPrecisionDeliveryRig } from './marketDetailAssets3d';
 import { buildInteriorDecorThemes3D } from './interiorDecorThemes3d';
 import { LOUNGE_TABLE_LAYOUT } from './rules';
@@ -102,13 +110,13 @@ test('Anti-hoarding 80% Stock Full cap and <20% calm low-stock thresholds enforc
   }
   assert.deepEqual(getLowStockCategories(state), []);
 
-  // Beans max is 50: 40 = 80% (Stock Full), 39 = 78% (buyable), 10 = 20% (not low), 9 = 18% (low)
-  assert.equal(isStockFull({ ...state, stock: { ...state.stock, beans: 40 } }, 'beans'), true);
-  assert.equal(isStockFull({ ...state, stock: { ...state.stock, beans: 39 } }, 'beans'), false);
-  assert.equal(isStockLow({ ...state, stock: { ...state.stock, beans: 10 } }, 'beans'), false);
-  assert.equal(isStockLow({ ...state, stock: { ...state.stock, beans: 9 } }, 'beans'), true);
+  // Beans baseMax is 20: 16 = 80% (Stock Full), 15 = 75% (buyable), 4 = 20% (not low), 3 = 15% (low)
+  assert.equal(isStockFull({ ...state, stock: { ...state.stock, beans: 16 } }, 'beans'), true);
+  assert.equal(isStockFull({ ...state, stock: { ...state.stock, beans: 15 } }, 'beans'), false);
+  assert.equal(isStockLow({ ...state, stock: { ...state.stock, beans: 4 } }, 'beans'), false);
+  assert.equal(isStockLow({ ...state, stock: { ...state.stock, beans: 3 } }, 'beans'), true);
 
-  const lowState = { ...state, stock: { ...state.stock, beans: 5, milk: 3 } };
+  const lowState = { ...state, stock: { ...state.stock, beans: 2, milk: 2 } };
   assert.deepEqual(getLowStockCategories(lowState), ['beans', 'milk']);
 });
 
@@ -260,24 +268,94 @@ test('Broke-safety Emergency Care Pack triggers only when a category is 0 and ca
   assert.equal(canClaimEmergencyCarePack(claimed.nextState, 5, 'busy_street', 'champy'), false);
 });
 
-test('Storage upgrades expand max capacity by +25% per tier and top up the added storage slice', () => {
+test('Storage upgrades start at 14-20 and scale smoothly up to strict hard ceiling of 35 max', () => {
   assert.equal(STORAGE_UPGRADES.length, 4);
+  assert.equal(MAX_STORAGE_CAP, 35);
   const base = enableBetaMarketMode(createInitialBetaInventoryState(false));
   const startMax = getMaxCapacity('beans', base.storageUpgrades);
-  assert.equal(startMax, 50);
+  assert.equal(startMax, 20);
+  assert.equal(getMaxCapacity('milk', base.storageUpgrades), 18);
+  assert.equal(getMaxCapacity('syrup', base.storageUpgrades), 18);
+  assert.equal(getMaxCapacity('cups', base.storageUpgrades), 20);
+  assert.equal(getMaxCapacity('pastries', base.storageUpgrades), 14);
 
-  const tier1 = purchaseStorageUpgrade(base, 'twin_bean_hopper', 500);
+  const tier1 = purchaseStorageUpgrade(base, 'twin_bean_hopper', 2000);
   assert.equal(tier1.ok, true);
-  assert.equal(tier1.costDeducted, 140);
+  assert.equal(tier1.costDeducted, 120);
   const tier1Max = getMaxCapacity('beans', tier1.nextState.storageUpgrades);
-  assert.equal(tier1Max, Math.round(50 * 1.25));
+  assert.equal(tier1Max, 25);
   assert.equal(tier1.nextState.stock.beans, tier1Max);
+
+  const tier2 = purchaseStorageUpgrade(tier1.nextState, 'twin_bean_hopper', 2000);
+  assert.equal(getMaxCapacity('beans', tier2.nextState.storageUpgrades), 30);
+  const tier3 = purchaseStorageUpgrade(tier2.nextState, 'twin_bean_hopper', 2000);
+  assert.equal(getMaxCapacity('beans', tier3.nextState.storageUpgrades), 35);
+
+  // Even with all upgrades maxed to tier 3, NO category may ever exceed MAX_STORAGE_CAP (35)
+  const maxed = {
+    twin_bean_hopper: 3,
+    commercial_mini_fridge: 3,
+    artisan_syrup_cup_rack: 3,
+    expanded_pastry_case: 3,
+  };
+  for (const cat of INVENTORY_CATEGORY_ORDER) {
+    assert.equal(
+      getMaxCapacity(cat, maxed),
+      MAX_STORAGE_CAP,
+      `Expected ${cat} maxed capacity to hit exact ceiling ${MAX_STORAGE_CAP}`
+    );
+  }
 
   // Artisan Syrup & Cup Rack upgrades both syrup and cups simultaneously
   const rack1 = purchaseStorageUpgrade(tier1.nextState, 'artisan_syrup_cup_rack', 500);
   assert.equal(rack1.ok, true);
-  assert.equal(getMaxCapacity('syrup', rack1.nextState.storageUpgrades), Math.round(40 * 1.25));
-  assert.equal(getMaxCapacity('cups', rack1.nextState.storageUpgrades), Math.round(50 * 1.25));
+  assert.equal(getMaxCapacity('syrup', rack1.nextState.storageUpgrades), 24);
+  assert.equal(getMaxCapacity('cups', rack1.nextState.storageUpgrades), 25);
+});
+
+test('Realistic coffee grinder hopper depletes down to 0, blocks grinding when empty, and pours from bean stock on tap refill', () => {
+  const state = enableBetaMarketMode(createInitialBetaInventoryState(false));
+  assert.equal(state.hopperBeans, GRINDER_HOPPER_MAX);
+  assert.equal(getGrinderHopperRatio(state), 1);
+
+  // Deplete all 10 shots from hopper (using roll 0.99 so cat perk does not save)
+  let cur = state;
+  for (let i = 0; i < GRINDER_HOPPER_MAX; i++) {
+    const res = consumeGrinderHopperBean(cur, 'champy', 0.99);
+    assert.equal(res.allowed, true);
+    cur = res.nextState;
+  }
+  assert.equal(cur.hopperBeans, 0);
+  assert.equal(getGrinderHopperRatio(cur), 0);
+
+  // Next grind is blocked cleanly because hopper is visibly empty
+  const blocked = consumeGrinderHopperBean(cur, 'champy', 0.01);
+  assert.equal(blocked.allowed, false);
+  assert.equal(blocked.hopperEmpty, true);
+
+  // Tap-to-pour refills full 10 shots from stock.beans (20 -> 10)
+  const refilled = refillGrinderHopperFromStock(cur);
+  assert.equal(refilled.refilled, true);
+  assert.equal(refilled.unitsTransferred, GRINDER_HOPPER_MAX);
+  assert.equal(refilled.nextState.hopperBeans, GRINDER_HOPPER_MAX);
+  assert.equal(refilled.nextState.stock.beans, state.stock.beans - GRINDER_HOPPER_MAX);
+
+  // Partial refill when bean stock < needed transfers exact available beans
+  const lowBeansEmptyHopper = {
+    ...cur,
+    hopperBeans: 2,
+    stock: { ...cur.stock, beans: 4 },
+  };
+  const partial = refillGrinderHopperFromStock(lowBeansEmptyHopper);
+  assert.equal(partial.refilled, true);
+  assert.equal(partial.unitsTransferred, 4);
+  assert.equal(partial.nextState.hopperBeans, 6);
+  assert.equal(partial.nextState.stock.beans, 0);
+
+  // Out of bean stock signals outOfBeanStock cleanly
+  const dry = refillGrinderHopperFromStock({ ...cur, hopperBeans: 0, stock: { ...cur.stock, beans: 0 } });
+  assert.equal(dry.refilled, false);
+  assert.equal(dry.outOfBeanStock, true);
 });
 
 test('What\'s New changelog matches active app version and auto-opens once per version without stacking on Dev Note', () => {
@@ -467,40 +545,66 @@ test('Full 360-degree indoor store free-look allows unclamped yaw inside Busy St
   assert.ok(Math.abs(cam.rotation.y) <= 2.65);
 });
 
-test('Delivery choreography transitions cleanly through approach -> brake -> dismount & carry crate -> return across all 9 styles', () => {
+test('Delivery choreography keeps riders professionally seated, deploys kickstand while parked, drops at Side Bar Shelf, and rides off smoothly', () => {
   const styles = Object.values(MARKET_THEMES).map((t) => t.courierStyle);
   assert.equal(styles.length, 9);
 
+  // Side Bar Counter Hand-Off Shelf sits cleanly at east end of barista counter, clear of customer walkways
+  assert.ok(SIDE_SHELF_WORLD_POS.x > 3.0 && SIDE_SHELF_WORLD_POS.y > 0.9);
+
   for (const style of styles) {
     const start = resolveDeliveryArrivalState(0.05, style, 1.0);
-    const mid = resolveDeliveryArrivalState(0.35, style, 2.0);
-    const carry = resolveDeliveryArrivalState(0.75, style, 3.0);
-    const ret = resolveDeliveryArrivalState(0.95, style, 4.0);
+    const mid = resolveDeliveryArrivalState(0.25, style, 2.0);
+    const carry = resolveDeliveryArrivalState(0.55, style, 3.0);
+    const ret = resolveDeliveryArrivalState(0.75, style, 4.0);
+    const dep = resolveDeliveryArrivalState(0.92, style, 5.0);
 
     assert.equal(start.phase, 'approaching');
     assert.equal(mid.phase, 'approaching');
-    assert.ok(mid.vehicleX > start.vehicleX, `${style} vehicle must advance along curb toward window`);
+    assert.ok(mid.vehicleX > start.vehicleX, `${style} vehicle must advance along curb toward side shelf`);
     assert.equal(carry.phase, 'dismount_carry');
     assert.equal(ret.phase, 'returning');
+    assert.equal(dep.phase, 'departing');
+    assert.ok(dep.vehicleX > carry.vehicleX, `${style} vehicle must smoothly accelerate off-screen when departing`);
 
     if (style === 'hover_drone') {
       assert.ok(carry.droneDropOffset > 0.1, 'Hover drone must lower magnetic drop pod');
       assert.ok(carry.rotorSpinFactor > 0.5);
     } else {
+      // Mounted riders must NEVER stand upright on motorcycles/scooters/bikes/sleds (Sherpa runner walks on foot)
+      const expectedSeated =
+        style === 'expedition_runner'
+          ? 'walk'
+          : style === 'parisian_bicycle'
+            ? 'seated_cycling'
+            : 'seated_rider';
+      assert.equal(start.courierPoseMode, expectedSeated, `${style} courier must use ${expectedSeated} on approach`);
+      assert.equal(dep.courierPoseMode, expectedSeated, `${style} courier must use ${expectedSeated} on departure`);
+      assert.equal(start.kickstandDown, false, `${style} kickstand retracts while moving`);
+      if (style !== 'expedition_runner') {
+        assert.equal(carry.kickstandDown, true, `${style} kickstand deploys while parked`);
+      }
       assert.equal(carry.courierDismounted, true, `${style} courier must step off vehicle`);
-      assert.equal(carry.carryCrateInHands, true, `${style} courier must hold supply crate while walking to door`);
+      assert.equal(carry.carryCrateInHands, true, `${style} courier must hold supply crate while walking to side shelf`);
       assert.equal(carry.crateOnVehicle, false, `${style} vehicle cargo rack crate hides while carried`);
-      assert.ok(carry.courierOffsetZ > 0.5, `${style} courier must walk toward front cafe entrance (+Z)`);
+      assert.ok(carry.courierOffsetZ > 0.5, `${style} courier must walk along east apron toward Side Bar Shelf (+Z)`);
       assert.equal(ret.carryCrateInHands, false, `${style} courier returns empty-handed after drop-off`);
     }
   }
 });
 
-test('Microscopic-precision 3D markets and all 9 delivery vehicles assemble multi-part geometry hierarchies', () => {
+test('Microscopic-precision 3D markets build 3D rear street dioramas with zero dynamic PointLights, Side Bar Hand-Off Shelf, and rich delivery vehicles', () => {
   const countMeshes = (obj: THREE.Object3D): number => {
     let n = 0;
     obj.traverse((child) => {
       if ((child as THREE.Mesh).isMesh) n++;
+    });
+    return n;
+  };
+  const countPointLights = (obj: THREE.Object3D): number => {
+    let n = 0;
+    obj.traverse((child) => {
+      if ((child as THREE.PointLight).isPointLight) n++;
     });
     return n;
   };
@@ -511,14 +615,23 @@ test('Microscopic-precision 3D markets and all 9 delivery vehicles assemble mult
     const deliveryRig = buildPrecisionDeliveryRig(style);
     const totalMeshes = countMeshes(deliveryRig.vehicleRoot) + countMeshes(deliveryRig.courierRoot);
     assert.ok(
-      totalMeshes >= 18,
-      `Expected rich multi-part delivery rig (>=18 meshes) for ${style}, got ${totalMeshes}`
+      totalMeshes >= 20,
+      `Expected rich multi-part delivery rig (>=20 meshes) for ${style}, got ${totalMeshes}`
     );
   }
 
-  // Indoor store rooms must contain enclosed rear entrance wall, checkout POS hardware & rich 5-category goods
+  // Indoor store rooms must contain 3D exterior street diorama, Side Receiving Shelf, POS hardware, InstancedMeshes, and ZERO dynamic PointLights
   const marketRig = new MarketProps3DRig();
+  assert.ok(
+    marketRig.rootGroup.getObjectByName('side_bar_counter_handoff_shelf'),
+    'Missing Side Bar Counter Hand-Off Shelf'
+  );
   const fullStock = { beans: 1, milk: 1, syrup: 1, cups: 1, pastries: 1 };
+  const dioramaSuffix: Record<'busy_street' | 'japanese_tranquility' | 'cyberpunk_neon', string> = {
+    busy_street: 'bodega',
+    japanese_tranquility: 'machiya',
+    cyberpunk_neon: 'neomart',
+  };
   for (const sc of ['busy_street', 'japanese_tranquility', 'cyberpunk_neon'] as const) {
     marketRig.update(0.016, 1.0, {
       enabled: true,
@@ -533,8 +646,13 @@ test('Microscopic-precision 3D markets and all 9 delivery vehicles assemble mult
     const room = marketRig.rootGroup.getObjectByName('market_indoor_grocery_room');
     assert.ok(room, `Missing indoor room for ${sc}`);
     assert.ok(room.getObjectByName('indoor_store_rear_entrance_wall'), `Missing rear entrance wall in ${sc}`);
+    assert.ok(
+      room.getObjectByName(`indoor_exterior_street_diorama_${dioramaSuffix[sc]}`),
+      `Missing 3D exterior street diorama in ${sc}`
+    );
     assert.ok(room.getObjectByName('checkout_pos_hardware'), `Missing checkout POS hardware in ${sc}`);
-    assert.ok(countMeshes(room) >= 120, `Expected high-precision indoor room (>=120 meshes) in ${sc}, got ${countMeshes(room)}`);
+    assert.equal(countPointLights(room), 0, `Indoor room for ${sc} must NOT spawn dynamic PointLights (causes WebGL FPS drops)`);
+    assert.ok(countMeshes(room) >= 95, `Expected high-precision indoor room + 3D diorama (>=95 meshes) in ${sc}, got ${countMeshes(room)}`);
   }
   marketRig.dispose();
 });

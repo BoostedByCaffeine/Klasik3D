@@ -100,6 +100,7 @@ import {
 } from './game/onboarding';
 import {
   BetaInventoryState,
+  EMERGENCY_CARE_PACK_UNITS,
   INVENTORY_CATEGORIES,
   InventoryCategoryId,
   MarketCart,
@@ -107,11 +108,13 @@ import {
   advancePendingDelivery,
   checkoutWalkupMarket,
   claimEmergencyCarePack,
+  consumeGrinderHopperBean,
   consumeStockForCategory,
   disableBetaMarketMode,
   enableBetaMarketMode,
   getBetaTipMultiplier,
   getCategoryForBaristaAction,
+  getGrinderHopperRatio,
   getMarketTheme,
   getStockRatiosMap,
   isPhysicalMarketAvailable,
@@ -119,6 +122,7 @@ import {
   loadBetaInventoryFromStorage,
   placeOnlineSupplierOrder,
   purchaseStorageUpgrade,
+  refillGrinderHopperFromStock,
   rollShiftMarketEvents,
   saveBetaInventoryToStorage,
   unpackSupplyCrate,
@@ -239,6 +243,7 @@ export default function App() {
   const unreadWhatsNew = hasUnreadWhatsNew(whatsNewSeenVersion, APP_VERSION.versionName);
   const betaInventoryRef = useRef<BetaInventoryState>(betaInventory);
   betaInventoryRef.current = betaInventory;
+  const lastSavedInventorySigRef = useRef<string>('');
 
   const canvasMountRef = useRef<HTMLDivElement | null>(null);
   const sceneRef = useRef<KlasikCafeScene3D | null>(null);
@@ -334,17 +339,35 @@ export default function App() {
     sceneRef.current?.setSupplyPhoneStationOpen(activeModal === 'supplier');
   }, [activeModal]);
 
-  // Persist isolated Beta Market & Inventory state & push 3D diegetic visual state to scene
+  // Persist isolated Beta Market & Inventory state (skipping pure transit etaSec ticks) & push 3D diegetic visual state to scene
   useEffect(() => {
-    saveBetaInventoryToStorage(betaInventory);
-    const activeScenery = gameState.activeScenery || 'busy_street';
     const pending = betaInventory.pendingDelivery;
+    const persistSig = JSON.stringify({
+      enabled: betaInventory.enabled,
+      initializedOnce: betaInventory.initializedOnce,
+      stock: betaInventory.stock,
+      hopperBeans: betaInventory.hopperBeans,
+      storageUpgrades: betaInventory.storageUpgrades,
+      pendingKey: pending
+        ? `${pending.startedAtMs ?? 0}:${pending.totalEtaSec}:${pending.courierLabel}`
+        : null,
+      crate: Boolean(betaInventory.awaitingCrateUnpack),
+      flashSale: betaInventory.flashSaleCategory,
+      van: Boolean(betaInventory.favelaVanPresent),
+    });
+    if (persistSig !== lastSavedInventorySigRef.current) {
+      lastSavedInventorySigRef.current = persistSig;
+      saveBetaInventoryToStorage(betaInventory);
+    }
+
+    const activeScenery = gameState.activeScenery || 'busy_street';
     const progress = pending
       ? Math.max(0, Math.min(1, 1 - pending.etaSec / Math.max(1, pending.totalEtaSec)))
       : 0;
     sceneRef.current?.setBetaMarketVisualState({
       enabled: betaInventory.enabled,
       stockRatios: getStockRatiosMap(betaInventory),
+      hopperBeansRatio: getGrinderHopperRatio(betaInventory),
       stockFullFlags: {
         beans: isStockFull(betaInventory, 'beans', 0, activeScenery),
         milk: isStockFull(betaInventory, 'milk', 0, activeScenery),
@@ -354,24 +377,26 @@ export default function App() {
       },
       hasPendingDelivery: Boolean(pending),
       deliveryProgress: progress,
+      deliveryStartedAtMs: pending?.startedAtMs ?? null,
+      deliveryTotalEtaSec: pending?.totalEtaSec ?? null,
       hasCrateAtDoor: Boolean(betaInventory.awaitingCrateUnpack),
       favelaVanPresent: Boolean(betaInventory.favelaVanPresent),
     });
   }, [betaInventory, gameState.activeScenery, isSceneReady]);
 
-  // Tick online courier arrival countdown cleanly while Beta delivery is in transit
+  // Tick online courier HUD countdown cleanly at 1 Hz (3D vehicle drives continuously at 60 FPS via startedAtMs)
   useEffect(() => {
     if (!betaInventory.enabled || !betaInventory.pendingDelivery) return;
     const id = window.setInterval(() => {
       if (gameStateRef.current.phase !== 'playing') return;
       setBetaInventory((prev) => {
-        const res = advancePendingDelivery(prev, 0.25);
+        const res = advancePendingDelivery(prev, 1);
         if (res.crateJustArrived) {
-          soundEngine.playCrateDrop();
+          soundEngine.playSideShelfDrop();
         }
         return res.nextState;
       });
-    }, 250);
+    }, 1000);
     return () => window.clearInterval(id);
   }, [betaInventory.enabled, Boolean(betaInventory.pendingDelivery)]);
 
@@ -499,7 +524,7 @@ export default function App() {
     setEmptyStockCategory(null);
     setGameState((prev) => ({
       ...prev,
-      lastActionFeedback: 'Emergency Care Pack unpacked (+8 units to empty essentials)!',
+      lastActionFeedback: `Emergency Care Pack unpacked (+${EMERGENCY_CARE_PACK_UNITS} units to empty essentials)!`,
     }));
   }, []);
 
@@ -804,6 +829,39 @@ export default function App() {
     },
     []
   );
+
+  // Tap-to-pour Coffee Grinder Hopper refill ritual (transfers up to 10 shots from bean stock into hopper)
+  const handleRefillGrinderHopper = useCallback(() => {
+    soundEngine.init();
+    const curInv = betaInventoryRef.current;
+    if (!curInv.enabled) return;
+    const refill = refillGrinderHopperFromStock(curInv);
+    if (refill.alreadyFull) {
+      flashAnimBanner('Coffee Grinder Hopper is already full!', 1200, false);
+      return;
+    }
+    if (refill.outOfBeanStock) {
+      soundEngine.playEmptyStockClick();
+      triggerBaristaHaptic('blocked_or_error', pwaManager.getStatus().appVersion);
+      setEmptyStockCategory('beans');
+      flashAnimBanner(
+        'Grinder Hopper empty & 0 Beans in stock — restock via Market or Supplier App!',
+        1900,
+        false
+      );
+      return;
+    }
+    soundEngine.playBeanPour();
+    triggerBaristaHaptic('grind', pwaManager.getStatus().appVersion);
+    setBetaInventory(refill.nextState);
+    setEmptyStockCategory((cur) => (cur === 'beans' ? null : cur));
+    sceneRef.current?.triggerGrinderRefillAnimation();
+    flashAnimBanner(
+      `Refilled Grinder Hopper (+${refill.unitsTransferred} shots poured from stock)`,
+      1550,
+      false
+    );
+  }, [flashAnimBanner]);
 
   // Handlers stored in refs/callbacks so Three.js scene never re-initializes
   const handleSelectStation = useCallback((station: BaristaStationId) => {
@@ -1385,6 +1443,16 @@ export default function App() {
         }
       }
 
+      // Realistic Coffee Grinder Hopper Depletion: tapping an empty grinder pours beans from stock immediately!
+      if (
+        betaInventoryRef.current.enabled &&
+        resolvedStep === 'grind' &&
+        betaInventoryRef.current.hopperBeans <= 0
+      ) {
+        handleRefillGrinderHopper();
+        return;
+      }
+
       // Pre-validate step transition without mutating cup yet
       const previewNext = performCupAction(
         { ...curState, activeStepLock: null },
@@ -1406,28 +1474,42 @@ export default function App() {
         return;
       }
 
-      // Beta Market Stock Guard: block step cleanly if ingredient pool is at 0
+      // Beta Market Stock Guard: grind consumes from the visible glass Coffee Grinder Hopper; other steps consume counter stock
+      let hopperEmptiedThisGrind = false;
       if (betaInventoryRef.current.enabled) {
-        const neededCat = getCategoryForBaristaAction(resolvedStep as BaristaStepActionType);
-        if (neededCat) {
-          const stockRes = consumeStockForCategory(
+        if (resolvedStep === 'grind') {
+          const hopperRes = consumeGrinderHopperBean(
             betaInventoryRef.current,
-            neededCat,
             curState.equippedCatId
           );
-          if (!stockRes.allowed) {
-            soundEngine.playEmptyStockClick();
-            triggerBaristaHaptic('blocked_or_error', appVersion);
-            setEmptyStockCategory(neededCat);
-            flashAnimBanner(
-              `Out of ${INVENTORY_CATEGORIES[neededCat].label} — open Supplier App to restock!`,
-              1800,
-              false
-            );
+          if (!hopperRes.allowed) {
+            handleRefillGrinderHopper();
             return;
           }
-          setBetaInventory(stockRes.nextState);
-          setEmptyStockCategory((cur) => (cur === neededCat ? null : cur));
+          setBetaInventory(hopperRes.nextState);
+          hopperEmptiedThisGrind = hopperRes.hopperEmpty;
+        } else {
+          const neededCat = getCategoryForBaristaAction(resolvedStep as BaristaStepActionType);
+          if (neededCat) {
+            const stockRes = consumeStockForCategory(
+              betaInventoryRef.current,
+              neededCat,
+              curState.equippedCatId
+            );
+            if (!stockRes.allowed) {
+              soundEngine.playEmptyStockClick();
+              triggerBaristaHaptic('blocked_or_error', appVersion);
+              setEmptyStockCategory(neededCat);
+              flashAnimBanner(
+                `Out of ${INVENTORY_CATEGORIES[neededCat].label} — open Supplier App to restock!`,
+                1800,
+                false
+              );
+              return;
+            }
+            setBetaInventory(stockRes.nextState);
+            setEmptyStockCategory((cur) => (cur === neededCat ? null : cur));
+          }
         }
       }
 
@@ -1560,13 +1642,25 @@ export default function App() {
             action,
             syrupFlavor
           );
-          const finalState: KlasikGameState = { ...committed, activeStepLock: null };
+          const finalState: KlasikGameState = {
+            ...committed,
+            activeStepLock: null,
+            lastActionFeedback: hopperEmptiedThisGrind
+              ? 'Grinder hopper empty — tap the coffee grinder to pour fresh beans!'
+              : committed.lastActionFeedback,
+          };
           sceneRef.current?.updateGameState(finalState);
           return finalState;
         });
       }, stepDur);
     },
-    [flashAnimBanner, handleGrabPastry, handleSelectStation, handleServeCustomer]
+    [
+      flashAnimBanner,
+      handleGrabPastry,
+      handleRefillGrinderHopper,
+      handleSelectStation,
+      handleServeCustomer,
+    ]
   );
 
   const handleStartShift = useCallback((mode: GameMode) => {
@@ -2242,6 +2336,7 @@ export default function App() {
           onOpenSupplierApp={handleOpenSupplierApp}
           onUnpackSupplyCrate={handleUnpackSupplyCrate}
           onClaimEmergencyCarePack={handleClaimEmergencyCarePack}
+          onRefillGrinderHopper={handleRefillGrinderHopper}
           onOpenModal={(modal) => {
             if (modal === 'upgrades') setUpgradesInitialTab('upgrades');
             if (modal === 'whatsnew') {

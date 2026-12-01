@@ -12,7 +12,9 @@ export type OutdoorNpcPoseMode =
   | 'picnic_sit'
   | 'campfire_warm'
   | 'vendor_tend'
-  | 'cycling';
+  | 'cycling'
+  | 'seated_rider'
+  | 'seated_cycling';
 
 export interface ArticulatedOutdoorNpcOptions {
   shirtHex: number;
@@ -661,6 +663,58 @@ export function updateArticulatedNpcPose(
     rig.rightKneePivot.rotation.x = 0.86 - rPhase * 0.42;
     rig.headPivot.rotation.x = -0.14;
     rig.headPivot.rotation.y = Math.sin(elapsed * 0.65 + phase) * 0.1;
+    return;
+  }
+
+  if (mode === 'seated_rider') {
+    // True articulated seated motorcycle / scooter / trike / snow-sled posture:
+    // Pelvis lowered solidly onto saddle, forward torso lean, thighs flexed straddling frame,
+    // knees bent down onto pegs/floorboard, hands reaching forward gripping handlebars!
+    const roadMicroBob = Math.sin(elapsed * 11.0 + phase) * 0.008;
+    rig.pelvisPivot.position.y = 0.50 + roadMicroBob;
+    rig.torsoGroup.rotation.x = 0.22;
+    rig.leftHipPivot.rotation.x = -1.24;
+    rig.leftHipPivot.rotation.z = -0.16;
+    rig.rightHipPivot.rotation.x = -1.24;
+    rig.rightHipPivot.rotation.z = 0.16;
+    rig.leftKneePivot.rotation.x = 1.28;
+    rig.rightKneePivot.rotation.x = 1.28;
+
+    rig.leftShoulderPivot.rotation.x = -1.08;
+    rig.leftShoulderPivot.rotation.z = -0.14;
+    rig.leftElbowPivot.rotation.x = -0.28;
+    rig.rightShoulderPivot.rotation.x = -1.08;
+    rig.rightShoulderPivot.rotation.z = 0.14;
+    rig.rightElbowPivot.rotation.x = -0.28;
+
+    rig.headPivot.rotation.x = -0.16;
+    rig.headPivot.rotation.y = Math.sin(elapsed * 0.9 + phase) * 0.08;
+    return;
+  }
+
+  if (mode === 'seated_cycling') {
+    // Articulated seated bicycle posture with smooth crank pedaling & handlebar grip
+    const crank = state.crankAngle ?? elapsed * 5.2 + phase;
+    rig.pelvisPivot.position.y = 0.55 + Math.sin(crank * 2) * 0.01;
+    rig.torsoGroup.rotation.x = 0.24;
+    rig.leftShoulderPivot.rotation.x = -0.96;
+    rig.leftShoulderPivot.rotation.z = -0.1;
+    rig.leftElbowPivot.rotation.x = -0.3;
+    rig.rightShoulderPivot.rotation.x = -0.96;
+    rig.rightShoulderPivot.rotation.z = 0.1;
+    rig.rightElbowPivot.rotation.x = -0.3;
+
+    const lPhase = Math.sin(crank);
+    const rPhase = -lPhase;
+    rig.leftHipPivot.rotation.x = -1.05 + lPhase * 0.38;
+    rig.leftHipPivot.rotation.z = -0.06;
+    rig.leftKneePivot.rotation.x = 1.12 - lPhase * 0.36;
+    rig.rightHipPivot.rotation.x = -1.05 + rPhase * 0.38;
+    rig.rightHipPivot.rotation.z = 0.06;
+    rig.rightKneePivot.rotation.x = 1.12 - rPhase * 0.36;
+
+    rig.headPivot.rotation.x = -0.16;
+    rig.headPivot.rotation.y = Math.sin(elapsed * 0.75 + phase) * 0.1;
     return;
   }
 

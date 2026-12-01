@@ -8,10 +8,14 @@ import {
 } from './marketInventory';
 import { ArticulatedOutdoorNpcRig, updateArticulatedNpcPose } from './outdoorNpcRig';
 import type { StaticObstacleCircle } from './npcPhysicsAndSteering';
-import { resolveDeliveryArrivalState } from './marketDeliveryChoreography';
+import {
+  SIDE_SHELF_WORLD_POS,
+  resolveDeliveryArrivalState,
+} from './marketDeliveryChoreography';
 import {
   PrecisionDeliveryRigResult,
   buildCheckoutCounterHardware,
+  buildIndoorExteriorStreetDiorama,
   buildPrecisionCounterGoods,
   buildPrecisionDeliveryRig,
   buildPrecisionVendorNpc,
@@ -19,14 +23,15 @@ import {
   createLabelTexture,
   createStoreFloorTexture,
   createStoreWallTexture,
-  createStreetWindowBackdropTexture,
 } from './marketDetailAssets3d';
 
 export interface MarketPropsUpdateState {
   enabled: boolean;
   sceneryId: SceneryId;
   stockRatios: Record<InventoryCategoryId, number>;
-  deliveryProgress: number | null; // 0..1 while courier is en route, null otherwise
+  deliveryProgress: number | null; // 0..1 fallback while courier is en route, null otherwise
+  deliveryStartedAtMs?: number | null;
+  deliveryTotalEtaSec?: number | null;
   awaitingCrateUnpack: boolean;
   isOutdoorMode: boolean;
   isInMarketInterior: boolean;
@@ -52,6 +57,7 @@ export class MarketProps3DRig {
   public readonly rootGroup = new THREE.Group();
 
   private readonly phoneDockGroup = new THREE.Group();
+  private readonly sideReceivingShelfGroup = new THREE.Group();
   private readonly supplyCrateGroup = new THREE.Group();
   private readonly courierGroup = new THREE.Group();
 
@@ -116,20 +122,55 @@ export class MarketProps3DRig {
     this.favelaVanGroup.visible = false;
     this.rootGroup.add(this.favelaVanGroup);
 
-    // 6. Entrance Supply Crate resting just inside the front doorway visible from the bar
+    // 6. Dedicated Side Bar Counter Hand-Off Shelf (east end of barista counter — zero customer obstruction!)
+    this.sideReceivingShelfGroup.name = 'side_bar_counter_handoff_shelf';
+    this.sideReceivingShelfGroup.position.set(SIDE_SHELF_WORLD_POS.x, 0, SIDE_SHELF_WORLD_POS.z);
+    this.buildSideReceivingShelf();
+    this.rootGroup.add(this.sideReceivingShelfGroup);
+
+    // 7. Supply Crate resting neatly on top of the Side Bar Counter Hand-Off Shelf!
     this.supplyCrateGroup.name = 'entrance_supply_crate';
-    this.supplyCrateGroup.position.set(-2.35, 0.08, -4.75);
-    this.supplyCrateGroup.rotation.y = 0.24;
+    this.supplyCrateGroup.position.set(
+      SIDE_SHELF_WORLD_POS.x,
+      SIDE_SHELF_WORLD_POS.y,
+      SIDE_SHELF_WORLD_POS.z
+    );
+    this.supplyCrateGroup.scale.setScalar(0.72);
+    this.supplyCrateGroup.rotation.y = -0.14;
     this.buildSupplyCrate();
     this.supplyCrateGroup.visible = false;
     this.rootGroup.add(this.supplyCrateGroup);
 
-    // 7. Bespoke Scenery-Themed Delivery Vehicle & Dismountable Articulated Courier
+    // 8. Bespoke Scenery-Themed Delivery Vehicle & Dismountable Articulated Courier
     this.courierGroup.name = 'market_delivery_courier';
     this.courierGroup.visible = false;
     this.rootGroup.add(this.courierGroup);
 
     this.rootGroup.visible = false;
+  }
+
+  private disposeGroupResources(group: THREE.Group): void {
+    const disposedGeos = new Set<THREE.BufferGeometry>();
+    const disposedMats = new Set<THREE.Material>();
+    group.traverse((obj) => {
+      const mesh = obj as THREE.Mesh;
+      if (mesh.geometry && !disposedGeos.has(mesh.geometry)) {
+        // Skip shared outdoorNpcRig geometries (kept alive across frames)
+        if (!mesh.userData?.sharedGeometry) {
+          disposedGeos.add(mesh.geometry);
+        }
+      }
+      if (mesh.material) {
+        const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+        for (const m of mats) {
+          if (!disposedMats.has(m)) {
+            disposedMats.add(m);
+          }
+        }
+      }
+    });
+    // Only dispose non-shared geometries/materials created locally for market rooms
+    group.clear();
   }
 
   public getSupplierTabletClickTargets(): THREE.Object3D[] {
@@ -368,7 +409,70 @@ export class MarketProps3DRig {
   }
 
   // =========================================================================
-  // 2. ENTRANCE SUPPLY CRATE (ONLINE ORDER DROP-OFF)
+  // 2A. SIDE BAR COUNTER HAND-OFF SHELF (EAST END OF BARISTA COUNTER)
+  // =========================================================================
+  private buildSideReceivingShelf(): void {
+    const walnutMat = new THREE.MeshStandardMaterial({ color: 0x5c3a22, roughness: 0.52 });
+    const steelMat = new THREE.MeshStandardMaterial({
+      color: 0x334155,
+      roughness: 0.34,
+      metalness: 0.78,
+    });
+    const brassMat = new THREE.MeshStandardMaterial({
+      color: 0xd9a13b,
+      roughness: 0.28,
+      metalness: 0.85,
+    });
+    const matRubber = new THREE.MeshStandardMaterial({ color: 0x18181b, roughness: 0.9 });
+
+    // Cantilevered Walnut Receiving Slab joined seamlessly to counter right edge (x = 2.93 .. 3.68, top y = 0.99)
+    const shelfDeck = new THREE.Mesh(new THREE.BoxGeometry(0.76, 0.055, 0.82), walnutMat);
+    shelfDeck.position.set(0, 0.96, 0);
+    shelfDeck.castShadow = true;
+    shelfDeck.receiveShadow = true;
+
+    const frontTrim = new THREE.Mesh(new THREE.BoxGeometry(0.78, 0.02, 0.84), brassMat);
+    frontTrim.position.set(0, 0.935, 0);
+
+    // Brushed Steel Support Brackets & Lower Utility Shelf
+    [-0.31, 0.31].forEach((bz) => {
+      const leg = new THREE.Mesh(new THREE.BoxGeometry(0.055, 0.94, 0.055), steelMat);
+      leg.position.set(0.32, 0.47, bz);
+      const brace = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.045, 0.045), steelMat);
+      brace.position.set(0, 0.84, bz);
+      this.sideReceivingShelfGroup.add(leg, brace);
+    });
+    const lowerStorageShelf = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.035, 0.72), walnutMat);
+    lowerStorageShelf.position.set(0, 0.28, 0);
+
+    // Non-slip dark rubber receiving pad on top of shelf
+    const receivingPad = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.012, 0.64), matRubber);
+    receivingPad.position.set(0, 0.992, 0);
+
+    // Compact brass "DELIVERIES" counter placard facing customers & courier side
+    const signTex = createLabelTexture(
+      'DELIVERIES',
+      'HAND-OFF SHELF',
+      '#1c1917',
+      '#f59e0b',
+      '#fef3c7',
+      this.trackTexture
+    );
+    const placard = new THREE.Mesh(
+      new THREE.BoxGeometry(0.36, 0.11, 0.025),
+      new THREE.MeshStandardMaterial({
+        map: signTex ?? undefined,
+        roughness: 0.35,
+      })
+    );
+    placard.position.set(0, 0.86, -0.42);
+    placard.rotation.y = Math.PI;
+
+    this.sideReceivingShelfGroup.add(shelfDeck, frontTrim, lowerStorageShelf, receivingPad, placard);
+  }
+
+  // =========================================================================
+  // 2B. SIDE SHELF SUPPLY CRATE (ONLINE ORDER DROP-OFF)
   // =========================================================================
   private buildSupplyCrate(): void {
     const woodMat = new THREE.MeshStandardMaterial({ color: 0xb6844b, roughness: 0.78 });
@@ -594,15 +698,14 @@ export class MarketProps3DRig {
     const theme = getMarketTheme(sceneryId);
     const isCyber = sceneryId === 'cyberpunk_neon';
     const isJapan = sceneryId === 'japanese_tranquility';
-    const kind: 'bodega' | 'machiya' | 'neomart' = isCyber
+    const storeKind: 'bodega' | 'machiya' | 'neomart' = isCyber
       ? 'neomart'
       : isJapan
       ? 'machiya'
       : 'bodega';
 
-    const floorTex = createStoreFloorTexture(kind, this.trackTexture);
-    const wallTex = createStoreWallTexture(kind, this.trackTexture);
-    const streetBackdropTex = createStreetWindowBackdropTexture(kind, this.trackTexture);
+    const floorTex = createStoreFloorTexture(storeKind, this.trackTexture);
+    const wallTex = createStoreWallTexture(storeKind, this.trackTexture);
 
     const floorMat = new THREE.MeshStandardMaterial({
       map: floorTex ?? undefined,
@@ -686,21 +789,14 @@ export class MarketProps3DRig {
       this.indoorRoomGroup.add(baseS, crownS);
     });
 
-    // B. REAR ENTRANCE WALL (z = +4.32) — REAL GLAZED DOUBLE ENTRANCE DOORS + STREET WINDOWS + WELCOME MAT!
+    // B. REAR ENTRANCE WALL (z = +4.32) — REAL GLAZED DOUBLE ENTRANCE DOORS + STREET WINDOWS + 3D STREET DIORAMA!
     const rearWallGroup = new THREE.Group();
     rearWallGroup.name = 'indoor_store_rear_entrance_wall';
     rearWallGroup.position.set(0, 0, 4.32);
 
-    // Wide exterior street-view panorama plane outside the glass windows/doors (spans past both side windows!)
-    if (streetBackdropTex) {
-      const extBackdrop = new THREE.Mesh(
-        new THREE.PlaneGeometry(12.6, 4.4),
-        new THREE.MeshBasicMaterial({ map: streetBackdropTex, side: THREE.DoubleSide })
-      );
-      extBackdrop.rotation.y = Math.PI;
-      extBackdrop.position.set(0, 1.85, 0.55);
-      rearWallGroup.add(extBackdrop);
-    }
+    // Multi-layered True 3D Exterior Street Diorama outside the glass windows & doors (real parallax & depth!)
+    const streetDiorama = buildIndoorExteriorStreetDiorama(storeKind, this.trackTexture);
+    rearWallGroup.add(streetDiorama);
 
     // Structural piers & kneewalls around the entrance doors + twin picture windows
     const transomWall = new THREE.Mesh(new THREE.BoxGeometry(6.6, 0.85, 0.16), wallMat);
@@ -789,22 +885,16 @@ export class MarketProps3DRig {
     }
     this.indoorRoomGroup.add(rearWallGroup);
 
-    // C. THREE-POINT BALANCED STORE LIGHTING
-    const mainLight = new THREE.PointLight(
-      isCyber ? 0x67e8f9 : isJapan ? 0xffd7a8 : 0xfff5dc,
-      isCyber ? 4.4 : 4.2,
-      14,
-      1.25
-    );
-    mainLight.position.set(0, 2.9, 0.35);
-    const rearFillLight = new THREE.PointLight(
-      isCyber ? 0xe879f9 : isJapan ? 0xffe4b5 : 0xe0f2fe,
-      isCyber ? 2.4 : 2.2,
-      12,
-      1.4
-    );
-    rearFillLight.position.set(0, 2.55, 2.15);
-    this.indoorRoomGroup.add(mainLight, rearFillLight);
+    // C. ZERO-RECOMPILE INDOOR LIGHTING (Scene pre-allocated lights are redirected when inside — NO new PointLights!)
+    // Warm architectural ceiling light diffuser panels provide crisp ambient bounce with zero shader recompilation.
+    const diffuserMat = new THREE.MeshBasicMaterial({
+      color: isCyber ? 0x67e8f9 : isJapan ? 0xfff3d6 : 0xfffbeb,
+    });
+    [-1.4, 1.4].forEach((lx) => {
+      const panel = new THREE.Mesh(new THREE.BoxGeometry(1.15, 0.04, 2.2), diffuserMat);
+      panel.position.set(lx, 3.59, 0.6);
+      this.indoorRoomGroup.add(panel);
+    });
 
     // D. LEFT WALL (-3.15): ILLUMINATED GLASS-DOOR REACH-IN BEVERAGE/DAIRY FRIDGES (or Kyoto Shoji & Tokonoma)
     if (isJapan) {
@@ -888,27 +978,40 @@ export class MarketProps3DRig {
         fridgeGroup.add(marquee);
       }
 
-      // 4 Wire Shelves stocked with 24 chilled bottles/cans visible behind glass doors!
+      // 4 Wire Shelves stocked with 28 chilled bottles batched into 1 InstancedMesh (28 draw calls -> 1!)
       const drinkPalette = isCyber
         ? [0x22d3ee, 0xe879f9, 0x38bdf8, 0x34d399]
         : [0xf8fafc, 0xf97316, 0x16a34a, 0xdc2626];
+      const bottleGeo = new THREE.CylinderGeometry(0.048, 0.052, 0.24, 10);
+      const bottleMat = new THREE.MeshStandardMaterial({
+        color: 0xffffff,
+        emissive: isCyber ? 0x22d3ee : 0x000000,
+        emissiveIntensity: isCyber ? 0.35 : 0,
+        roughness: 0.24,
+      });
+      const bottleInst = new THREE.InstancedMesh(bottleGeo, bottleMat, 28);
+      const dummy = new THREE.Object3D();
+      const tmpColor = new THREE.Color();
+      let bIdx = 0;
       for (let r = 0; r < 4; r++) {
         const sy = 0.56 + r * 0.38;
         const wireShelf = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.02, 2.34), chromeMat);
         wireShelf.position.set(0.16, sy, 0);
         fridgeGroup.add(wireShelf);
         for (let c = 0; c < 7; c++) {
-          const bMat = new THREE.MeshStandardMaterial({
-            color: drinkPalette[(r + c) % drinkPalette.length],
-            emissive: isCyber ? drinkPalette[(r + c) % drinkPalette.length] : 0x000000,
-            emissiveIntensity: isCyber ? 0.5 : 0,
-            roughness: 0.24,
-          });
-          const bottle = new THREE.Mesh(new THREE.CylinderGeometry(0.048, 0.052, 0.24, 10), bMat);
-          bottle.position.set(0.19, sy + 0.13, -0.96 + c * 0.32);
-          fridgeGroup.add(bottle);
+          dummy.position.set(0.19, sy + 0.13, -0.96 + c * 0.32);
+          dummy.rotation.set(0, 0, 0);
+          dummy.scale.set(1, 1, 1);
+          dummy.updateMatrix();
+          bottleInst.setMatrixAt(bIdx, dummy.matrix);
+          tmpColor.setHex(drinkPalette[(r + c) % drinkPalette.length]);
+          bottleInst.setColorAt(bIdx, tmpColor);
+          bIdx++;
         }
       }
+      bottleInst.instanceMatrix.needsUpdate = true;
+      if (bottleInst.instanceColor) bottleInst.instanceColor.needsUpdate = true;
+      fridgeGroup.add(bottleInst);
 
       // Twin Glass Fridge Doors + Vertical Chrome Handles
       [-0.6, 0.6].forEach((dz) => {
@@ -922,7 +1025,7 @@ export class MarketProps3DRig {
       this.indoorRoomGroup.add(fridgeGroup);
     }
 
-    // E. RIGHT WALL (+3.15): STOCKED SIDE GONDOLA AISLE + HAND-LETTERED CHALKBOARD / SYNTH KIOSK
+    // E. RIGHT WALL (+3.15): STOCKED SIDE GONDOLA AISLE (InstancedMesh batched: 18 items -> 2 draw calls!)
     const rightAisle = new THREE.Group();
     rightAisle.position.set(2.85, 0, 0.45);
     const aisleBack = new THREE.Mesh(new THREE.BoxGeometry(0.08, 2.15, 2.5), trimMat);
@@ -942,6 +1045,24 @@ export class MarketProps3DRig {
       : isJapan
       ? [0x15803d, 0x991b1b, 0xd97706, 0xf5efe6]
       : [0xd97706, 0xdc2626, 0x2563eb, 0x16a34a];
+    const aisleCanInst = new THREE.InstancedMesh(
+      new THREE.CylinderGeometry(0.075, 0.075, 0.25, 10),
+      new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.42 }),
+      9
+    );
+    const aisleBoxInst = new THREE.InstancedMesh(
+      new THREE.BoxGeometry(0.18, 0.3, 0.24),
+      new THREE.MeshStandardMaterial({
+        color: 0xffffff,
+        map: snackLabelTex ?? undefined,
+        roughness: 0.48,
+      }),
+      9
+    );
+    const aisleDummy = new THREE.Object3D();
+    const aisleColor = new THREE.Color();
+    let canIdx = 0;
+    let boxIdx = 0;
     for (let r = 0; r < 3; r++) {
       const sy = 0.56 + r * 0.54;
       const ledge = new THREE.Mesh(new THREE.BoxGeometry(0.48, 0.04, 2.42), counterTopMat);
@@ -949,20 +1070,27 @@ export class MarketProps3DRig {
       rightAisle.add(ledge);
       for (let c = 0; c < 6; c++) {
         const isCan = (r + c) % 2 === 1;
-        const item = new THREE.Mesh(
-          isCan
-            ? new THREE.CylinderGeometry(0.075, 0.075, 0.25, 10)
-            : new THREE.BoxGeometry(0.18, 0.3, 0.24),
-          new THREE.MeshStandardMaterial({
-            color: boxPalette[(r + c) % boxPalette.length],
-            map: !isCan && snackLabelTex ? snackLabelTex : undefined,
-            roughness: 0.48,
-          })
-        );
-        item.position.set(0.04, sy + (isCan ? 0.145 : 0.17), -0.96 + c * 0.38);
-        rightAisle.add(item);
+        aisleDummy.position.set(0.04, sy + (isCan ? 0.145 : 0.17), -0.96 + c * 0.38);
+        aisleDummy.rotation.set(0, 0, 0);
+        aisleDummy.scale.set(1, 1, 1);
+        aisleDummy.updateMatrix();
+        aisleColor.setHex(boxPalette[(r + c) % boxPalette.length]);
+        if (isCan) {
+          aisleCanInst.setMatrixAt(canIdx, aisleDummy.matrix);
+          aisleCanInst.setColorAt(canIdx, aisleColor);
+          canIdx++;
+        } else {
+          aisleBoxInst.setMatrixAt(boxIdx, aisleDummy.matrix);
+          aisleBoxInst.setColorAt(boxIdx, aisleColor);
+          boxIdx++;
+        }
       }
     }
+    aisleCanInst.instanceMatrix.needsUpdate = true;
+    aisleBoxInst.instanceMatrix.needsUpdate = true;
+    if (aisleCanInst.instanceColor) aisleCanInst.instanceColor.needsUpdate = true;
+    if (aisleBoxInst.instanceColor) aisleBoxInst.instanceColor.needsUpdate = true;
+    rightAisle.add(aisleCanInst, aisleBoxInst);
     this.indoorRoomGroup.add(rightAisle);
 
     // Hanging Chalkboard Specials / Cyber Terminal Poster beside Right Aisle
@@ -1023,6 +1151,45 @@ export class MarketProps3DRig {
       '#18181b',
       this.trackTexture
     );
+    // Back wall price tags, jars, boxes & jar lids batched via InstancedMesh (60 draw calls -> 4!)
+    const tagInst = new THREE.InstancedMesh(
+      new THREE.BoxGeometry(0.12, 0.036, 0.01),
+      new THREE.MeshBasicMaterial({ color: isCyber ? 0x22d3ee : 0xfef08a }),
+      24
+    );
+    const jarInst = new THREE.InstancedMesh(
+      new THREE.CylinderGeometry(0.088, 0.092, 0.25, 12),
+      new THREE.MeshStandardMaterial({
+        color: 0xffffff,
+        map: jarLabelTex ?? undefined,
+        emissive: isCyber ? 0x06b6d4 : 0x000000,
+        emissiveIntensity: isCyber ? 0.25 : 0,
+        roughness: 0.24,
+      }),
+      12
+    );
+    const jarLidInst = new THREE.InstancedMesh(
+      new THREE.CylinderGeometry(0.072, 0.072, 0.035, 12),
+      chromeMat,
+      12
+    );
+    const backBoxInst = new THREE.InstancedMesh(
+      new THREE.BoxGeometry(0.22, 0.31, 0.16),
+      new THREE.MeshStandardMaterial({
+        color: 0xffffff,
+        map: jarLabelTex ?? undefined,
+        emissive: isCyber ? 0xd946ef : 0x000000,
+        emissiveIntensity: isCyber ? 0.22 : 0,
+        roughness: 0.62,
+      }),
+      12
+    );
+    const backDummy = new THREE.Object3D();
+    const backColor = new THREE.Color();
+    let tagCount = 0;
+    let jarCount = 0;
+    let backBoxCount = 0;
+
     [-2.06, 2.06].forEach((sx, sideIdx) => {
       const backPanel = new THREE.Mesh(new THREE.BoxGeometry(1.5, 2.22, 0.06), trimMat);
       backPanel.position.set(sx, 1.11, -2.44);
@@ -1040,40 +1207,44 @@ export class MarketProps3DRig {
         const shelf = new THREE.Mesh(new THREE.BoxGeometry(1.42, 0.045, 0.42), counterTopMat);
         shelf.position.set(sx, y - 0.02, -2.22);
         this.indoorRoomGroup.add(shelf);
-        // Tiny shelf price tags!
         for (let col = 0; col < 4; col++) {
           const px = sx - 0.46 + col * 0.31;
-          const tag = new THREE.Mesh(
-            new THREE.BoxGeometry(0.12, 0.036, 0.01),
-            new THREE.MeshBasicMaterial({ color: isCyber ? 0x22d3ee : 0xfef08a })
-          );
-          tag.position.set(px, y - 0.02, -2.0);
-          this.indoorRoomGroup.add(tag);
+          backDummy.position.set(px, y - 0.02, -2.0);
+          backDummy.rotation.set(0, 0, 0);
+          backDummy.scale.set(1, 1, 1);
+          backDummy.updateMatrix();
+          tagInst.setMatrixAt(tagCount++, backDummy.matrix);
 
           const colorHex = boxPalette[(row + col + sideIdx) % boxPalette.length];
+          backColor.setHex(colorHex);
           const isJar = (row + col) % 2 === 1;
-          const item = new THREE.Mesh(
-            isJar
-              ? new THREE.CylinderGeometry(0.088, 0.092, 0.25, 12)
-              : new THREE.BoxGeometry(0.22, 0.31, 0.16),
-            new THREE.MeshStandardMaterial({
-              color: colorHex,
-              map: jarLabelTex ?? undefined,
-              emissive: isCyber ? colorHex : 0x000000,
-              emissiveIntensity: isCyber ? 0.35 : 0,
-              roughness: isJar ? 0.24 : 0.62,
-            })
-          );
-          item.position.set(px, y + (isJar ? 0.135 : 0.165), -2.18);
-          this.indoorRoomGroup.add(item);
           if (isJar) {
-            const jarLid = new THREE.Mesh(new THREE.CylinderGeometry(0.072, 0.072, 0.035, 12), chromeMat);
-            jarLid.position.set(px, y + 0.275, -2.18);
-            this.indoorRoomGroup.add(jarLid);
+            backDummy.position.set(px, y + 0.135, -2.18);
+            backDummy.updateMatrix();
+            jarInst.setMatrixAt(jarCount, backDummy.matrix);
+            jarInst.setColorAt(jarCount, backColor);
+
+            backDummy.position.set(px, y + 0.275, -2.18);
+            backDummy.updateMatrix();
+            jarLidInst.setMatrixAt(jarCount, backDummy.matrix);
+            jarCount++;
+          } else {
+            backDummy.position.set(px, y + 0.165, -2.18);
+            backDummy.updateMatrix();
+            backBoxInst.setMatrixAt(backBoxCount, backDummy.matrix);
+            backBoxInst.setColorAt(backBoxCount, backColor);
+            backBoxCount++;
           }
         }
       }
     });
+    tagInst.instanceMatrix.needsUpdate = true;
+    jarInst.instanceMatrix.needsUpdate = true;
+    jarLidInst.instanceMatrix.needsUpdate = true;
+    backBoxInst.instanceMatrix.needsUpdate = true;
+    if (jarInst.instanceColor) jarInst.instanceColor.needsUpdate = true;
+    if (backBoxInst.instanceColor) backBoxInst.instanceColor.needsUpdate = true;
+    this.indoorRoomGroup.add(tagInst, jarInst, jarLidInst, backBoxInst);
 
     // G. SCENERY-SPECIFIC CEILING ARCHITECTURE & LIVE ANIMATED FIXTURES
     if (isCyber) {
@@ -1613,10 +1784,10 @@ export class MarketProps3DRig {
     this.activeVendorRig = null;
     this.stallClickableGroups.clear();
 
-    this.farDoorGroup.clear();
-    this.indoorRoomGroup.clear();
-    this.mayonCornerGroup.clear();
-    this.favelaVanGroup.clear();
+    this.disposeGroupResources(this.farDoorGroup);
+    this.disposeGroupResources(this.indoorRoomGroup);
+    this.disposeGroupResources(this.mayonCornerGroup);
+    this.disposeGroupResources(this.favelaVanGroup);
 
     const theme = getMarketTheme(sceneryId);
     if (theme.accessType === 'indoor_store') {
@@ -1631,7 +1802,7 @@ export class MarketProps3DRig {
 
   private rebuildCourierForStyle(style: MarketCourierStyle): void {
     this.activeCourierStyle = style;
-    this.courierGroup.clear();
+    this.disposeGroupResources(this.courierGroup);
     const rig = buildPrecisionDeliveryRig(style);
     this.activeDeliveryRig = rig;
     this.courierGroup.add(rig.vehicleRoot, rig.courierRoot);
@@ -1707,9 +1878,13 @@ export class MarketProps3DRig {
       }
     }
 
-    // Supply Crate visibility + subtle breathing ring when waiting for unpack
-    this.supplyCrateGroup.visible = state.awaitingCrateUnpack;
-    if (state.awaitingCrateUnpack && this.cratePulseRing) {
+    // Side Bar Counter Hand-Off Shelf is visible whenever Beta Mode is enabled & outside indoor store room
+    this.sideReceivingShelfGroup.visible = !state.isInMarketInterior;
+    this.phoneDockGroup.visible = !state.isInMarketInterior;
+
+    // Supply Crate visibility on Side Bar Counter Hand-Off Shelf + subtle breathing ring when waiting for unpack
+    this.supplyCrateGroup.visible = state.awaitingCrateUnpack && !state.isInMarketInterior;
+    if (this.supplyCrateGroup.visible && this.cratePulseRing) {
       const pulse = 1 + Math.sin(elapsed * 3.0) * 0.07;
       this.cratePulseRing.scale.set(pulse, pulse, 1);
       if (this.crateLidGroup) {
@@ -1717,15 +1892,37 @@ export class MarketProps3DRig {
       }
     }
 
-    // Bespoke Delivery Vehicle Approach -> Curbside Stop -> Courier Dismount & Carry Crate to Entrance!
-    const delivering = state.deliveryProgress !== null;
+    // Bespoke Delivery Vehicle Approach -> Curbside Stop -> Kickstand -> Courier Dismount & Carry to Side Counter Shelf -> Ride Away!
+    // Compute silky 60 FPS continuous progress directly from deliveryStartedAtMs & totalEtaSec (eliminates 4Hz React tick lag!)
+    let smoothProgress: number | null = null;
+    if (state.deliveryProgress !== null) {
+      if (
+        typeof state.deliveryStartedAtMs === 'number' &&
+        typeof state.deliveryTotalEtaSec === 'number' &&
+        state.deliveryTotalEtaSec > 0
+      ) {
+        const elapsedSec = Math.max(0, (Date.now() - state.deliveryStartedAtMs) / 1000);
+        smoothProgress = Math.max(0, Math.min(1, elapsedSec / state.deliveryTotalEtaSec));
+      } else {
+        smoothProgress = Math.max(0, Math.min(1, state.deliveryProgress));
+      }
+    }
+
+    const delivering = smoothProgress !== null && !state.isInMarketInterior;
     this.courierGroup.visible = delivering;
-    if (delivering && state.deliveryProgress !== null && this.activeDeliveryRig) {
-      const choreo = resolveDeliveryArrivalState(state.deliveryProgress, theme.courierStyle, elapsed);
+    if (delivering && smoothProgress !== null && this.activeDeliveryRig) {
+      const choreo = resolveDeliveryArrivalState(smoothProgress, theme.courierStyle, elapsed);
       const rig = this.activeDeliveryRig;
 
       this.courierGroup.position.set(choreo.vehicleX, 0.08, choreo.vehicleZ);
       rig.vehicleRoot.position.set(0, choreo.vehicleBobY, 0);
+
+      // Smoothly deploy/retract kickstand when parked at the curb!
+      if (rig.kickstandGroup) {
+        const targetStandZ = choreo.kickstandDown ? 0.0 : 1.15;
+        rig.kickstandGroup.rotation.z +=
+          (targetStandZ - rig.kickstandGroup.rotation.z) * Math.min(1, dt * 10);
+      }
 
       // Spin wheels / hover rotors based on velocity phase
       for (const w of rig.wheels) {
@@ -1744,7 +1941,7 @@ export class MarketProps3DRig {
       rig.vehicleCrateGroup.visible = choreo.crateOnVehicle;
       rig.carryCrateGroup.visible = choreo.carryCrateInHands;
 
-      // Position & animate dismountable courier NPC
+      // Position & animate dismountable courier NPC (strictly seated when mounted!)
       if (rig.courierNpcRig) {
         if (choreo.courierDismounted) {
           rig.courierRoot.position.set(

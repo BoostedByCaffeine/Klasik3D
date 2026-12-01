@@ -66,9 +66,14 @@ export interface InventoryCategorySpec {
   readonly accentHex: string;
 }
 
+/** Hard maximum inventory cap for every supply category even at Max Storage Tier 3. */
+export const MAX_STORAGE_CAP = 35;
+/** Maximum espresso shots held inside the coffee grinder's visible glass bean hopper. */
+export const GRINDER_HOPPER_MAX = 10;
+
 /**
- * Calibrated for ~1.2–1.5 shifts (against a 35-cup daily quota) so players experience
- * steady natural depletion without repetitive mid-shift micro-trips.
+ * Tighter active-economy caps (starting at 14–20 units, upgradeable up to 35 max)
+ * so physical markets, courier deliveries, and grinder hopper refills matter every shift.
  */
 export const INVENTORY_CATEGORIES: Record<InventoryCategoryId, InventoryCategorySpec> = {
   beans: {
@@ -76,9 +81,9 @@ export const INVENTORY_CATEGORIES: Record<InventoryCategoryId, InventoryCategory
     label: 'Coffee Beans',
     shortLabel: 'Beans',
     unitLabel: 'shots',
-    baseMax: 50,
-    packUnits: 15,
-    basePackCost: 22,
+    baseMax: 20,
+    packUnits: 10,
+    basePackCost: 18,
     stallPropName: 'Roast Bean Sacks',
     accentHex: '#b45309',
   },
@@ -87,9 +92,9 @@ export const INVENTORY_CATEGORIES: Record<InventoryCategoryId, InventoryCategory
     label: 'Fresh Milk',
     shortLabel: 'Milk',
     unitLabel: 'pours',
-    baseMax: 45,
-    packUnits: 15,
-    basePackCost: 18,
+    baseMax: 18,
+    packUnits: 9,
+    basePackCost: 15,
     stallPropName: 'Chilled Milk Crates',
     accentHex: '#e2e8f0',
   },
@@ -98,9 +103,9 @@ export const INVENTORY_CATEGORIES: Record<InventoryCategoryId, InventoryCategory
     label: 'Syrup & Matcha',
     shortLabel: 'Syrups',
     unitLabel: 'servings',
-    baseMax: 40,
-    packUnits: 12,
-    basePackCost: 16,
+    baseMax: 18,
+    packUnits: 9,
+    basePackCost: 14,
     stallPropName: 'Syrup & Matcha Caddy',
     accentHex: '#10b981',
   },
@@ -109,9 +114,9 @@ export const INVENTORY_CATEGORIES: Record<InventoryCategoryId, InventoryCategory
     label: 'Cups & Lids',
     shortLabel: 'Cups',
     unitLabel: 'cups',
-    baseMax: 50,
-    packUnits: 16,
-    basePackCost: 14,
+    baseMax: 20,
+    packUnits: 10,
+    basePackCost: 12,
     stallPropName: 'Kraft Cup Sleeves',
     accentHex: '#d97706',
   },
@@ -120,9 +125,9 @@ export const INVENTORY_CATEGORIES: Record<InventoryCategoryId, InventoryCategory
     label: 'Fresh Pastries',
     shortLabel: 'Pastries',
     unitLabel: 'pcs',
-    baseMax: 24,
-    packUnits: 8,
-    basePackCost: 24,
+    baseMax: 14,
+    packUnits: 6,
+    basePackCost: 18,
     stallPropName: 'Bakery Pastry Tray',
     accentHex: '#f59e0b',
   },
@@ -137,7 +142,7 @@ export const ONLINE_RUSH_FEE_RATE = 0.2;
 /** Base online courier arrival time in seconds (12s, shortened by Luna/Lilo). */
 export const ONLINE_BASE_DELIVERY_SEC = 12;
 /** Free broke-safety mini-pack amount restored to zeroed categories when player cannot afford restock. */
-export const EMERGENCY_CARE_PACK_UNITS = 8;
+export const EMERGENCY_CARE_PACK_UNITS = 6;
 
 export interface StorageUpgradeSpec {
   readonly id: StorageUpgradeId;
@@ -146,45 +151,45 @@ export interface StorageUpgradeSpec {
   readonly categories: readonly InventoryCategoryId[];
   readonly maxTier: number;
   readonly tierCosts: readonly [number, number, number];
-  /** Fractional capacity boost per tier (+25% per tier, up to +75% at Tier 3). */
+  /** Legacy fractional indicator kept for metadata; actual cap scales smoothly up to MAX_STORAGE_CAP (35). */
   readonly capacityBoostPerTier: number;
 }
 
 export const STORAGE_UPGRADES: readonly StorageUpgradeSpec[] = [
   {
     id: 'twin_bean_hopper',
-    name: 'Twin Bean Hopper',
-    description: 'Expands espresso bean storage capacity by +25% per tier.',
+    name: 'Twin Bean Canister',
+    description: 'Expands Coffee Beans storage from 20 up to 35 max (+5 per tier).',
     categories: ['beans'],
     maxTier: 3,
-    tierCosts: [140, 280, 480],
+    tierCosts: [120, 240, 420],
     capacityBoostPerTier: 0.25,
   },
   {
     id: 'commercial_mini_fridge',
     name: 'Commercial Mini-Fridge',
-    description: 'Adds chilled milk capacity by +25% per tier for heavy latte rushes.',
+    description: 'Expands Fresh Milk capacity from 18 up to 35 max across 3 tiers.',
     categories: ['milk'],
     maxTier: 3,
-    tierCosts: [130, 260, 440],
+    tierCosts: [110, 220, 390],
     capacityBoostPerTier: 0.25,
   },
   {
     id: 'artisan_syrup_cup_rack',
     name: 'Artisan Syrup & Cup Rack',
-    description: 'Expands both Syrup & Matcha and Cups & Lids storage by +25% per tier.',
+    description: 'Expands Syrup & Matcha (18→35) and Cups & Lids (20→35) across 3 tiers.',
     categories: ['syrup', 'cups'],
     maxTier: 3,
-    tierCosts: [160, 310, 520],
+    tierCosts: [140, 280, 460],
     capacityBoostPerTier: 0.25,
   },
   {
     id: 'expanded_pastry_case',
     name: 'Expanded Pastry Case',
-    description: 'Widens the display shelves for +25% more fresh pastries per tier.',
+    description: 'Expands Fresh Pastries display storage from 14 up to 35 max (+7 per tier).',
     categories: ['pastries'],
     maxTier: 3,
-    tierCosts: [150, 290, 490],
+    tierCosts: [130, 250, 430],
     capacityBoostPerTier: 0.25,
   },
 ];
@@ -510,12 +515,16 @@ export interface PendingSupplyDelivery {
   readonly totalEtaSec: number;
   readonly sceneryId: SceneryId;
   readonly courierLabel: string;
+  /** High-resolution epoch timestamp when the order was dispatched for smooth 60 FPS scene interpolation. */
+  readonly startedAtMs?: number;
 }
 
 export interface BetaInventoryState {
   readonly enabled: boolean;
   readonly initializedOnce: boolean;
   readonly stock: Record<InventoryCategoryId, number>;
+  /** Current espresso bean shots loaded inside the coffee grinder's visible glass hopper (0..GRINDER_HOPPER_MAX). */
+  readonly hopperBeans: number;
   readonly storageUpgrades: Record<StorageUpgradeId, number>;
   readonly pendingDelivery: PendingSupplyDelivery | null;
   readonly awaitingCrateUnpack: Partial<Record<InventoryCategoryId, number>> | null;
@@ -557,14 +566,18 @@ export function getMaxCapacity(
   storageUpgrades: Record<StorageUpgradeId, number>
 ): number {
   const base = INVENTORY_CATEGORIES[category].baseMax;
-  let boost = 0;
+  let totalTier = 0;
+  let maxTier = 3;
   for (const upg of STORAGE_UPGRADES) {
     if (upg.categories.includes(category)) {
-      const tier = Math.max(0, Math.min(upg.maxTier, storageUpgrades[upg.id] || 0));
-      boost += tier * upg.capacityBoostPerTier;
+      totalTier += Math.max(0, Math.min(upg.maxTier, storageUpgrades[upg.id] || 0));
+      maxTier = upg.maxTier;
     }
   }
-  return Math.round(base * (1 + boost));
+  if (totalTier <= 0) return Math.min(MAX_STORAGE_CAP, base);
+  const fraction = Math.min(1, totalTier / Math.max(1, maxTier));
+  const expanded = Math.round(base + (MAX_STORAGE_CAP - base) * fraction);
+  return Math.min(MAX_STORAGE_CAP, expanded);
 }
 
 export function buildFullStockRecord(
@@ -589,10 +602,12 @@ export function createInitialBetaInventoryState(
     artisan_syrup_cup_rack: 0,
     expanded_pastry_case: 0,
   };
+  const stock = buildFullStockRecord(storageUpgrades);
   return {
     enabled,
     initializedOnce: enabled,
-    stock: buildFullStockRecord(storageUpgrades),
+    stock,
+    hopperBeans: Math.min(GRINDER_HOPPER_MAX, stock.beans),
     storageUpgrades,
     pendingDelivery: null,
     awaitingCrateUnpack: null,
@@ -625,15 +640,19 @@ export function enableBetaMarketMode(
   favelaVanRoll: number = Math.random()
 ): BetaInventoryState {
   if (state.enabled) return state;
-  // First activation initializes all 5 pools at 100% full so testers are never soft-locked.
+  // First activation initializes all 5 pools & grinder hopper at 100% full so testers are never soft-locked.
   const nextStock = state.initializedOnce
     ? { ...state.stock }
     : buildFullStockRecord(state.storageUpgrades);
+  const nextHopper = state.initializedOnce
+    ? Math.max(0, Math.min(GRINDER_HOPPER_MAX, state.hopperBeans ?? GRINDER_HOPPER_MAX))
+    : Math.min(GRINDER_HOPPER_MAX, nextStock.beans);
   return {
     ...state,
     enabled: true,
     initializedOnce: true,
     stock: nextStock,
+    hopperBeans: nextHopper,
     flashSaleCategory: state.flashSaleCategory || rollFlashSaleCategory(seedValue),
     favelaVanPresent: state.initializedOnce
       ? Boolean(state.favelaVanPresent)
@@ -863,6 +882,129 @@ export function consumeStockForCategory(
   };
 }
 
+export function getGrinderHopperRatio(state: BetaInventoryState): number {
+  const cur = Math.max(0, Math.min(GRINDER_HOPPER_MAX, state.hopperBeans ?? 0));
+  return cur / GRINDER_HOPPER_MAX;
+}
+
+export interface GrinderHopperConsumeResult extends StockConsumptionResult {
+  readonly hopperEmpty: boolean;
+}
+
+/**
+ * Deducts 1 shot from the coffee grinder's visible bean hopper (`hopperBeans`) when Beta Mode is ON.
+ * When `hopperBeans <= 0`, grinding is blocked until the player taps the grinder to pour beans from `stock.beans`.
+ */
+export function consumeGrinderHopperBean(
+  state: BetaInventoryState,
+  equippedCatId: CafeCatId,
+  randomRoll: number = Math.random()
+): GrinderHopperConsumeResult {
+  if (!state.enabled) {
+    return {
+      allowed: true,
+      blockedCategory: null,
+      savedByCat: false,
+      hopperEmpty: false,
+      nextState: state,
+    };
+  }
+  const current = Math.max(0, state.hopperBeans ?? 0);
+  if (current <= 0) {
+    return {
+      allowed: false,
+      blockedCategory: 'beans',
+      savedByCat: false,
+      hopperEmpty: true,
+      nextState: state,
+    };
+  }
+  const catPerk = getCatMarketPerk(equippedCatId);
+  const applies =
+    catPerk.freeUseCategory === 'all' || catPerk.freeUseCategory === 'beans';
+  if (applies && catPerk.freeUseChance && randomRoll < catPerk.freeUseChance) {
+    return {
+      allowed: true,
+      blockedCategory: null,
+      savedByCat: true,
+      hopperEmpty: false,
+      nextState: state,
+    };
+  }
+  const nextHopper = Math.max(0, current - 1);
+  return {
+    allowed: true,
+    blockedCategory: null,
+    savedByCat: false,
+    hopperEmpty: nextHopper === 0,
+    nextState: {
+      ...state,
+      hopperBeans: nextHopper,
+    },
+  };
+}
+
+export interface GrinderHopperRefillResult {
+  readonly refilled: boolean;
+  readonly unitsTransferred: number;
+  readonly outOfBeanStock: boolean;
+  readonly alreadyFull: boolean;
+  readonly nextState: BetaInventoryState;
+}
+
+/**
+ * Pours whole roasted beans from `stock.beans` into the grinder's glass hopper up to `GRINDER_HOPPER_MAX` (10).
+ */
+export function refillGrinderHopperFromStock(
+  state: BetaInventoryState
+): GrinderHopperRefillResult {
+  if (!state.enabled) {
+    return {
+      refilled: false,
+      unitsTransferred: 0,
+      outOfBeanStock: false,
+      alreadyFull: true,
+      nextState: state,
+    };
+  }
+  const currentHopper = Math.max(0, Math.min(GRINDER_HOPPER_MAX, state.hopperBeans ?? 0));
+  const needed = GRINDER_HOPPER_MAX - currentHopper;
+  if (needed <= 0) {
+    return {
+      refilled: false,
+      unitsTransferred: 0,
+      outOfBeanStock: false,
+      alreadyFull: true,
+      nextState: state,
+    };
+  }
+  const availableStock = Math.max(0, state.stock.beans ?? 0);
+  if (availableStock <= 0) {
+    return {
+      refilled: false,
+      unitsTransferred: 0,
+      outOfBeanStock: true,
+      alreadyFull: false,
+      nextState: state,
+    };
+  }
+  const transfer = Math.min(needed, availableStock);
+  return {
+    refilled: true,
+    unitsTransferred: transfer,
+    outOfBeanStock: false,
+    alreadyFull: false,
+    nextState: {
+      ...state,
+      hopperBeans: currentHopper + transfer,
+      stock: {
+        ...state.stock,
+        beans: Math.max(0, availableStock - transfer),
+      },
+    },
+  };
+}
+
 export function applyRestockUnits(
   state: BetaInventoryState,
   unitsByCategory: Partial<Record<InventoryCategoryId, number>>
@@ -975,6 +1117,7 @@ export function placeOnlineSupplierOrder(
         totalEtaSec: eta,
         sceneryId,
         courierLabel: theme.courierLabel,
+        startedAtMs: Date.now(),
       },
     },
   };
@@ -1165,10 +1308,16 @@ export function loadBetaInventoryFromStorage(): BetaInventoryState {
     const flash = INVENTORY_CATEGORY_ORDER.includes(parsed.flashSaleCategory as InventoryCategoryId)
       ? (parsed.flashSaleCategory as InventoryCategoryId)
       : 'beans';
+    const rawHopper = parsed.hopperBeans;
+    const hopperBeans =
+      typeof rawHopper === 'number' && Number.isFinite(rawHopper)
+        ? Math.max(0, Math.min(GRINDER_HOPPER_MAX, Math.round(rawHopper)))
+        : Math.min(GRINDER_HOPPER_MAX, stock.beans);
     return {
       enabled: Boolean(parsed.enabled),
       initializedOnce: Boolean(parsed.initializedOnce),
       stock,
+      hopperBeans,
       storageUpgrades: upgrades,
       pendingDelivery: parsed.pendingDelivery ?? null,
       awaitingCrateUnpack: parsed.awaitingCrateUnpack ?? null,

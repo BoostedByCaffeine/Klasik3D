@@ -76,6 +76,7 @@ import { AppRuntimeVersion } from '../pwa/pwaManager';
 import { formatAppVersionBadge } from '../game/appVersion';
 import {
   BetaInventoryState,
+  GRINDER_HOPPER_MAX,
   INVENTORY_CATEGORIES,
   InventoryCategoryId,
   canClaimEmergencyCarePack,
@@ -138,6 +139,7 @@ interface HudOverlayProps {
   onOpenSupplierApp?: (highlightCategory?: InventoryCategoryId | null) => void;
   onUnpackSupplyCrate?: () => void;
   onClaimEmergencyCarePack?: () => void;
+  onRefillGrinderHopper?: () => void;
   onOpenModal: (
     modal: 'recipes' | 'upgrades' | 'customize' | 'spotify' | 'pwa' | 'export' | 'devnote' | 'whatsnew'
   ) => void;
@@ -198,6 +200,7 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
   onOpenSupplierApp,
   onUnpackSupplyCrate,
   onClaimEmergencyCarePack,
+  onRefillGrinderHopper,
   onOpenModal,
 }) => {
   const [hudHidden, setHudHidden] = useState(false);
@@ -209,6 +212,13 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
   const lowStockCats = betaInventory ? getLowStockCategories(betaInventory) : [];
   const pendingDelivery = betaInventory?.pendingDelivery ?? null;
   const crateWaiting = Boolean(betaInventory?.awaitingCrateUnpack);
+  const hopperBeans = betaInventory?.hopperBeans ?? GRINDER_HOPPER_MAX;
+  const showHopperRefillPrompt =
+    betaEnabled &&
+    Boolean(onRefillGrinderHopper) &&
+    (hopperBeans === 0 ||
+      hopperBeans <= 3 ||
+      (gameState.activeStation === 3 && hopperBeans < GRINDER_HOPPER_MAX));
   const canClaimCarePack =
     betaInventory && betaEnabled
       ? canClaimEmergencyCarePack(
@@ -1075,8 +1085,8 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
           </div>
         )}
 
-        {/* Beta Market Contextual Strip: Crate Ready / Empty Stock Prompt / Calm Low-Stock Alert (<20%) */}
-        {betaEnabled && (crateWaiting || emptyStockCategory || lowStockCats.length > 0) && (
+        {/* Beta Market Contextual Strip: Crate Ready / Grinder Hopper Refill / Empty Stock Prompt / Calm Low-Stock Alert (<20%) */}
+        {betaEnabled && (crateWaiting || showHopperRefillPrompt || emptyStockCategory || lowStockCats.length > 0) && (
           <div className="pointer-events-none flex flex-wrap items-center justify-end gap-1.5 px-2.5 mt-1">
             {crateWaiting && onUnpackSupplyCrate && (
               <button
@@ -1086,7 +1096,27 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
                 className="pointer-events-auto px-2.5 py-1 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-zinc-950 text-[11px] font-bold flex items-center gap-1.5 shadow-lg cursor-pointer whitespace-nowrap"
               >
                 <ShoppingBag className="w-3.5 h-3.5 shrink-0" strokeWidth={2.3} />
-                <span>Supply Crate at Door · Unpack</span>
+                <span>Supply Crate on Side Shelf · Unpack</span>
+              </button>
+            )}
+
+            {showHopperRefillPrompt && onRefillGrinderHopper && (
+              <button
+                type="button"
+                data-testid="btn-hud-refill-hopper"
+                onClick={onRefillGrinderHopper}
+                className={`pointer-events-auto px-2.5 py-1 rounded-lg text-[11px] font-bold flex items-center gap-1.5 shadow-lg cursor-pointer whitespace-nowrap transition-colors ${
+                  hopperBeans === 0
+                    ? 'bg-amber-400 hover:bg-amber-300 text-zinc-950 border border-amber-200/80'
+                    : 'bg-[#141418]/95 hover:bg-[#1f1c18] text-amber-200 border border-amber-400/50'
+                }`}
+              >
+                <Coffee className="w-3.5 h-3.5 shrink-0" strokeWidth={2.3} />
+                <span className="tabular-nums">
+                  {hopperBeans === 0
+                    ? `Grinder Empty · Tap to Refill (0/${GRINDER_HOPPER_MAX})`
+                    : `Grinder Hopper ${hopperBeans}/${GRINDER_HOPPER_MAX} · Refill`}
+                </span>
               </button>
             )}
 
