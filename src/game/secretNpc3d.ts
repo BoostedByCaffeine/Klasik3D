@@ -197,6 +197,8 @@ export function applySecretNpcLookToRig(
       aglet.position.set(dx, 0.376, 0.152);
       downHoodGroup.add(aglet);
     });
+    // Fix #3: Default Secret NPC jacket has hood cleanly removed (zero dangling/pulled-up hood geometry)
+    downHoodGroup.visible = false;
     torsoGroup.add(downHoodGroup);
 
     // Elasticized windbreaker hem & fitted sleeve cuffs
@@ -549,6 +551,18 @@ const _partBox = new THREE.Box3();
 const _partCenter = new THREE.Vector3();
 
 /**
+ * Fix #3: Exact pulled-up & folded hood sub-mesh names in `secretnpc.js` (default variant ONLY).
+ * Stripped cleanly when `variant === 'default'`; `hat`, `helmet`, and `hike` remain 100% untouched.
+ */
+export const DEFAULT_SECRET_NPC_HOOD_MESH_NAMES: ReadonlySet<string> = new Set([
+  'Mesh_46',
+  'Mesh_85',
+  'Mesh_86',
+  'Mesh_87',
+  'Mesh_88',
+]);
+
+/**
  * Automatically partitions the 88-122 sub-meshes of an imported Secret NPC `.js` asset
  * into an 11-joint articulated humanoid pivot hierarchy while preserving 100% of every
  * original triangle, material, and world-space rest transform.
@@ -622,7 +636,11 @@ export function partitionSecretNpcGroupToRig(
   const meshes: THREE.Mesh[] = [];
   rawGroup.traverse((obj) => {
     if ((obj as THREE.Mesh).isMesh) {
-      meshes.push(obj as THREE.Mesh);
+      const m = obj as THREE.Mesh;
+      if (variant === 'default' && DEFAULT_SECRET_NPC_HOOD_MESH_NAMES.has(m.name)) {
+        return;
+      }
+      meshes.push(m);
     }
   });
 

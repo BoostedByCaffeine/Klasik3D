@@ -35,6 +35,7 @@ import {
   getOrderVesselType,
   getPastryById,
   getRecipeById,
+  getVirtualShiftNormalizedTime,
   isClearOfMiataBay,
   isNightWeather,
   isOrderReadyToServe,
@@ -77,8 +78,10 @@ import {
   MILK_PITCHER_REST_POS,
   POST_PULL_HANDOFF_DURATION_SEC,
   TEA_POT_REST_POS,
+  computeRecipeNormalizedLiquidFill,
   evaluateMilkPourPose,
   evaluateTeaSteepPose,
+  getIngredientLiquidColor,
   resolveBaristaCameraTarget,
 } from './baristaChoreography';
 import {
@@ -120,7 +123,7 @@ import {
   type InteriorDecorTheme3DRig,
   buildInteriorDecorThemes3D,
 } from './interiorDecorThemes3d';
-import { MarketProps3DRig } from './marketStalls3d';
+import { MarketProps3DRig, shouldIsolateOutdoorWorldForMarket } from './marketStalls3d';
 import type { InventoryCategoryId } from './marketInventory';
 
 // Pre-allocated scratch math objects (Zero GC in render loop)
@@ -190,6 +193,7 @@ export interface SceneInteractionCallbacks {
   onTapMarketStallCategory?: (category: InventoryCategoryId) => void;
   onSelectOutdoorVantage?: (vantage: OutdoorVantageKey) => void;
   onEnterMarketStore?: () => void;
+  onSelectCupVessel?: (vessel: CupVesselType) => void;
 }
 
 interface StationCameraPreset {
@@ -8101,6 +8105,74 @@ export class KlasikCafeScene3D {
     this.activeBaristaCupGroup.add(this.activeCupIceGroup);
     st2Group.add(this.activeBaristaCupGroup);
 
+    // Fix #4: 4 Clickable Countertop Cup Stacks (Manual Step 0 Vessel Selection on Station 3)
+    const cupStacksGroup = new THREE.Group();
+    cupStacksGroup.name = 'counter_cup_stacks';
+    const cupStackSpecs: Array<{
+      vessel: CupVesselType;
+      label: string;
+      x: number;
+      z: number;
+      color: number;
+      isGlass?: boolean;
+      isTall?: boolean;
+    }> = [
+      { vessel: 'hot-mug', label: 'Ceramic Mug Stack — Pick Hot Dine-In Mug', x: -1.12, z: 0.48, color: 0xf5efe6 },
+      { vessel: 'iced-glass', label: 'Iced Glass Stack — Pick Cold Dine-In Glass', x: -0.96, z: 0.48, color: 0xdbeafe, isGlass: true, isTall: true },
+      { vessel: 'hot-takeout', label: 'Hot Takeout Stack — Pick Paper To-Go Cup', x: -1.12, z: 0.30, color: 0xd6b894, isTall: true },
+      { vessel: 'iced-takeout', label: 'Iced Takeout Stack — Pick Clear Iced To-Go Cup', x: -0.96, z: 0.30, color: 0xe0f2fe, isGlass: true, isTall: true },
+    ];
+    cupStackSpecs.forEach((spec) => {
+      const stack = new THREE.Group();
+      stack.position.set(spec.x, 1.0, spec.z);
+      const baseCoaster = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.056, 0.058, 0.008, 16),
+        new THREE.MeshStandardMaterial({ color: 0x292524, roughness: 0.65 })
+      );
+      baseCoaster.position.y = 0.004;
+      stack.add(baseCoaster);
+
+      const mat = spec.isGlass
+        ? new THREE.MeshStandardMaterial({
+            color: spec.color,
+            roughness: 0.12,
+            metalness: 0.1,
+            transparent: true,
+            opacity: 0.72,
+          })
+        : new THREE.MeshStandardMaterial({
+            color: spec.color,
+            roughness: 0.36,
+          });
+      const h = spec.isTall ? 0.092 : 0.068;
+      for (let i = 0; i < 3; i++) {
+        const cupMesh = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.042, 0.032, h, 14),
+          mat
+        );
+        cupMesh.position.y = 0.01 + h * 0.5 + i * 0.022;
+        stack.add(cupMesh);
+      }
+      if (spec.vessel === 'hot-takeout') {
+        const sleeve = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.041, 0.037, 0.042, 14),
+          new THREE.MeshStandardMaterial({ color: 0x78350f, roughness: 0.8 })
+        );
+        sleeve.position.y = 0.01 + h * 0.5 + 0.044;
+        stack.add(sleeve);
+      }
+      this.registerInteractiveTool(
+        `cup-stack-${spec.vessel}`,
+        stack,
+        spec.label,
+        3,
+        () => this.callbacks.onSelectCupVessel?.(spec.vessel)
+      );
+      cupStacksGroup.add(stack);
+    });
+    this.toolGroups.set('cup', cupStacksGroup);
+    st2Group.add(cupStacksGroup);
+
     this.scene.add(st2Group);
   }
 
@@ -13560,23 +13632,32 @@ export class KlasikCafeScene3D {
       cup.hasSteamedMilk ||
       cup.syrup !== 'none';
 
-    // Sync active barista vessel (Hot Mug, Iced Glass, Hot Takeout, Iced Takeout) to active pinned customer order!
+    // Fix #4: Manual Step 0 Vessel Sync — show empty counter until barista picks a cup,
+    // then render the exact selectedVessel they chose!
     const pinnedOrder =
       this.gameState.customers.find(
         (c) => c.id === this.gameState.pinnedOrderId && c.state === 'ordering'
       ) || this.gameState.customers.find((c) => c.state === 'ordering');
-    let nextVessel: CupVesselType = pinnedOrder
-      ? getOrderVesselType(pinnedOrder)
-      : cup.hasIce
-      ? 'iced-glass'
-      : 'hot-mug';
-    // If barista explicitly added ice to a dine-in cup, visually adapt to iced glass
-    if (cup.hasIce && nextVessel === 'hot-mug') nextVessel = 'iced-glass';
-    if (cup.hasIce && nextVessel === 'hot-takeout') nextVessel = 'iced-takeout';
+    const isAnimHoldingCup =
+      this.stepAnim?.type === 'serve_drink' || this.stepAnim?.type === 'rinse_cup';
+    const chosenVessel = cup.selectedVessel ?? null;
 
-    if (this.activeVesselVariants && this.currentActiveVesselType !== nextVessel) {
-      this.currentActiveVesselType = nextVessel;
-      this.setVesselVariantVisibility(this.activeVesselVariants, nextVessel);
+    if (!chosenVessel && !isAnimHoldingCup) {
+      this.activeBaristaCupGroup.visible = false;
+    } else {
+      this.activeBaristaCupGroup.visible = true;
+      const nextVessel: CupVesselType =
+        chosenVessel ||
+        (pinnedOrder
+          ? getOrderVesselType(pinnedOrder)
+          : cup.hasIce
+          ? 'iced-glass'
+          : 'hot-mug');
+
+      if (this.activeVesselVariants && this.currentActiveVesselType !== nextVessel) {
+        this.currentActiveVesselType = nextVessel;
+        this.setVesselVariantVisibility(this.activeVesselVariants, nextVessel);
+      }
     }
 
     // Snap takeout lids (black sip lid / clear dome lid + emerald straw) ONLY when moving to Pickup Counter (Station 5) / serving!
@@ -14146,14 +14227,22 @@ export class KlasikCafeScene3D {
   }
 
   // Smoothly lerps Custom ShaderMaterial Liquid height, base color, crema color & milk ratio
+  // Fixes #2 & #5: Calibrated tea fill heights (0.92 pure tea, 0.70 -> 0.94 tea+milk) and frame-0 stream/cup color sync!
   private updateDynamicCupShaderLiquid(dt: number) {
     const cup = this.gameState.currentCup;
     const damp = 1 - Math.exp(-12.0 * dt);
+    const activeOrder =
+      this.gameState.customers.find(
+        (c) => c.id === this.gameState.pinnedOrderId && c.state === 'ordering'
+      ) || this.gameState.customers.find((c) => c.state === 'ordering');
+    const activeRecipe = activeOrder ? getRecipeById(activeOrder.recipeId) : null;
 
-    let targetFill = 0.0;
-    if (cup.hasSteamedMilk) targetFill = 0.96;
-    else if (cup.hasEspresso || cup.hasSteepedTea) targetFill = 0.62;
-    else if (cup.syrup !== 'none') targetFill = 0.28;
+    let targetFill = computeRecipeNormalizedLiquidFill(
+      cup,
+      activeRecipe,
+      this.stepAnim?.type ?? null,
+      this.stepAnim?.progress ?? 0
+    );
 
     const isMatchaPouringNow =
       this.stepAnim?.type === 'add_syrup' &&
@@ -14162,17 +14251,15 @@ export class KlasikCafeScene3D {
 
     // During active serve_drink Stage 1, keep the cup looking full on the Pickup Coaster!
     if (this.stepAnim?.type === 'serve_drink' && this.stepAnim.progress < 0.65) {
-      targetFill = 0.96;
-    } else if (this.stepAnim?.type === 'pull_espresso' || this.stepAnim?.type === 'steep_tea') {
-      targetFill = Math.max(targetFill, Math.min(0.62, this.stepAnim.progress * 0.68));
-    } else if (this.stepAnim?.type === 'steam_milk' && this.stepAnim.progress > 0.48) {
-      const pourP = Math.min(1, (this.stepAnim.progress - 0.48) / 0.36);
-      targetFill = Math.max(targetFill, 0.54 + pourP * 0.42);
+      targetFill = Math.max(targetFill, 0.94);
+    } else if (this.stepAnim?.type === 'pull_espresso') {
+      targetFill = Math.max(targetFill, Math.min(0.58, this.stepAnim.progress * 0.64));
     } else if (isMatchaPouringNow && this.stepAnim) {
       const matchaPourP = Math.min(1, (this.stepAnim.progress - 0.71) / 0.2);
       targetFill = Math.max(targetFill, 0.16 + matchaPourP * 0.48);
     }
 
+    const wasEmpty = this.currentLiquidFill < 0.04;
     this.currentLiquidFill = THREE.MathUtils.lerp(this.currentLiquidFill, targetFill, damp);
     const targetMilk =
       cup.hasSteamedMilk ||
@@ -14182,12 +14269,26 @@ export class KlasikCafeScene3D {
         : 0.0;
     this.currentLiquidMilk = THREE.MathUtils.lerp(this.currentLiquidMilk, targetMilk, damp);
 
+    const isSteepingTeaNow = this.stepAnim?.type === 'steep_tea';
     if (cup.syrup === 'matcha' || isMatchaPouringNow) {
-      _targetColor.setHex(0x4d7c0f);
-      _targetCremaColor.setHex(0x84cc16);
-    } else if (cup.hasSteepedTea && !cup.hasEspresso) {
-      _targetColor.setHex(cup.hasSteamedMilk ? 0xd6bcfa : 0x84cc16);
-      _targetCremaColor.setHex(0xd9f99d);
+      const spec = getIngredientLiquidColor('tea', {
+        id: 'matcha',
+        name: 'Matcha',
+        syrup: 'matcha',
+        needsTeaSteep: true,
+        colorHex: '#6e9f4a',
+      });
+      _targetColor.setHex(spec.baseHex);
+      _targetCremaColor.setHex(spec.cremaHex);
+    } else if ((cup.hasSteepedTea || isSteepingTeaNow) && !cup.hasEspresso) {
+      const teaSpec = getIngredientLiquidColor('tea', activeRecipe);
+      if (cup.hasSteamedMilk) {
+        _targetColor.setHex(teaSpec.baseHex).lerp(new THREE.Color(0xf6f1e7), 0.42);
+        _targetCremaColor.setHex(0xfef3c7);
+      } else {
+        _targetColor.setHex(teaSpec.baseHex);
+        _targetCremaColor.setHex(teaSpec.cremaHex);
+      }
     } else if (cup.syrup === 'chocolate') {
       _targetColor.setHex(0x5c3317);
       _targetCremaColor.setHex(0xd99b66);
@@ -14201,11 +14302,18 @@ export class KlasikCafeScene3D {
       _targetColor.setHex(0xc68b59);
       _targetCremaColor.setHex(0xfef3c7);
     } else {
-      _targetColor.setHex(0x3b1d0e);
-      _targetCremaColor.setHex(0xd98a3c);
+      const espSpec = getIngredientLiquidColor('espresso', activeRecipe);
+      _targetColor.setHex(espSpec.baseHex);
+      _targetCremaColor.setHex(espSpec.cremaHex);
     }
 
-    this.currentLiquidColor.lerp(_targetColor, damp);
+    // Fix #5: Snap cup color on frame 0 when filling from empty (zero stale color bleed!), lerp smoothly on secondary pours!
+    if (wasEmpty && targetFill > 0.02) {
+      this.currentLiquidColor.copy(_targetColor);
+      this.currentCremaColor.copy(_targetCremaColor);
+    } else {
+      this.currentLiquidColor.lerp(_targetColor, damp);
+    }
     this.currentLiquidCremaHelper(damp);
   }
 
@@ -14853,6 +14961,17 @@ export class KlasikCafeScene3D {
         );
       }
       if (teaPose.streamActive && this.teaPotSpoutTip) {
+        // Fix #5: Synchronize live tea pouring stream material color on frame 0 with single-source getIngredientLiquidColor!
+        const activeOrderTea =
+          this.gameState.customers.find(
+            (c) => c.id === this.gameState.pinnedOrderId && c.state === 'ordering'
+          ) || this.gameState.customers.find((c) => c.state === 'ordering');
+        const activeRecipeTea = activeOrderTea ? getRecipeById(activeOrderTea.recipeId) : null;
+        const teaColorSpec = getIngredientLiquidColor('tea', activeRecipeTea);
+        const streamMat = this.teaPourStreamMesh.material as THREE.MeshStandardMaterial;
+        streamMat.color.setHex(teaColorSpec.streamHex);
+        streamMat.emissive.setHex(teaColorSpec.baseHex);
+
         this.teaPotGroup.updateMatrixWorld(true);
         this.teaPotSpoutTip.getWorldPosition(this.streamSpoutScratch);
         this.streamTargetScratch.set(
@@ -15168,14 +15287,18 @@ export class KlasikCafeScene3D {
       this.camera.lookAt(this.currentLookAt);
     }
 
-    // Indoor Market World-Isolation Culling: when inside an indoor store room, cull the entire main cafe & outdoor world!
-    const isInMarketInteriorNow =
-      this.marketVisualState.enabled &&
-      this.outdoorOverlook.active &&
-      this.outdoorOverlook.vantageKey === 'market';
+    // Fix #1: Indoor Market World-Isolation Culling STRICTLY gated to the 3 enclosed indoor_store sceneries
+    // (busy_street, japanese_tranquility, cyberpunk_neon). NEVER hides outdoor world for Mayon or Favela!
+    const activeSceneryForMarket = this.gameState.activeScenery || 'busy_street';
+    const isInMarketInteriorNow = shouldIsolateOutdoorWorldForMarket(
+      activeSceneryForMarket,
+      this.marketVisualState.enabled,
+      this.outdoorOverlook.active,
+      this.outdoorOverlook.vantageKey
+    );
     this.setIndoorMarketWorldIsolation(
       isInMarketInteriorNow,
-      this.gameState.activeScenery || 'busy_street'
+      activeSceneryForMarket
     );
 
     // Update active 3D Outdoor Scenery animations (bypassed while inside cafe OR inside an indoor market store!)
@@ -15297,7 +15420,8 @@ export class KlasikCafeScene3D {
         this.titleGlide.active &&
         this.titleGlide.elapsed >= 0.02 &&
         this.titleGlide.elapsed <= this.titleGlide.duration * 0.88;
-      const shouldOpen = minDoorDist < 1.65 || glideDoorOpen;
+      const courierDoorOpen = Boolean(this.marketRig?.doorwayTransitActive);
+      const shouldOpen = minDoorDist < 1.65 || glideDoorOpen || courierDoorOpen;
       const targetDoorAngle = shouldOpen ? 1.48 : 0.0;
       const doorSpeed = glideDoorOpen ? 14.0 : 6.5;
       this.doorAngle += (targetDoorAngle - this.doorAngle) * (1 - Math.exp(-doorSpeed * dt));
@@ -15479,6 +15603,23 @@ export class KlasikCafeScene3D {
       if (this.seatingPoolLight) this.seatingPoolLight.color.setHex(lightProfile.seatingLightHex);
     }
 
+    // Continuous Virtual Shift Sun Arc (9:00 AM -> 1:00 PM -> 5:00 PM) unless Lock Custom Vibe is active!
+    if (
+      this.gameState.phase === 'playing' &&
+      !this.gameState.virtualShift?.lockCustomVibe &&
+      !isInMarketInteriorNow
+    ) {
+      const shiftT = getVirtualShiftNormalizedTime(this.gameState.virtualShift);
+      const sunX = THREE.MathUtils.lerp(7.2, -9.8, shiftT);
+      const sunY = 7.4 + Math.sin(shiftT * Math.PI) * 8.6;
+      const sunZ = THREE.MathUtils.lerp(-8.2, -13.2, shiftT);
+      this.sunLight.position.set(sunX, sunY, sunZ);
+      if (shiftT > 0.65 && this.cafeWarmLight) {
+        const duskT = Math.min(1, (shiftT - 0.65) / 0.35);
+        this.cafeWarmLight.intensity = THREE.MathUtils.lerp(1.45, 2.05, duskT);
+      }
+    }
+
     // Market & Inventory Beta: Sync 3D Barista Phone Dock, Side Counter Hand-Off Shelf, Scenery Markets & 60 FPS Couriers
     if (this.marketRig) {
       this.marketRig.update(dt, this.elapsed, {
@@ -15492,8 +15633,7 @@ export class KlasikCafeScene3D {
         deliveryTotalEtaSec: this.marketVisualState.deliveryTotalEtaSec,
         awaitingCrateUnpack: this.marketVisualState.hasCrateAtDoor,
         isOutdoorMode: this.outdoorOverlook.active,
-        isInMarketInterior:
-          this.outdoorOverlook.active && this.outdoorOverlook.vantageKey === 'market',
+        isInMarketInterior: isInMarketInteriorNow,
         favelaVanPresent: this.marketVisualState.favelaVanPresent,
       });
     }

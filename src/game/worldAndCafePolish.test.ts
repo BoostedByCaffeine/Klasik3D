@@ -62,6 +62,7 @@ import {
   performCupAction,
   preparePastry,
   purchaseOrEquipInteriorTheme,
+  selectCupVessel,
   serveCurrentCupToCustomer,
   unlockAllEverythingCheat,
 } from './rules';
@@ -560,6 +561,8 @@ test('interactive first-drink tutorial advances dynamically across espresso/milk
     ),
   };
 
+  assert.equal(resolveFirstDrinkTutorialStep(state, baseline).stepId, 'select_cup');
+  state = selectCupVessel(state, 'hot-mug');
   assert.equal(resolveFirstDrinkTutorialStep(state, baseline).stepId, 'grinder');
   state = performCupAction(state, 'grind');
   assert.equal(resolveFirstDrinkTutorialStep(state, baseline).stepId, 'tamper');

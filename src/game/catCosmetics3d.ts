@@ -1300,6 +1300,129 @@ function buildCatSkeletonTorsoSuit(
   return g;
 }
 
+function buildWelcomeBowtieMesh(profile: CatFitProfile): THREE.Group {
+  const g = new THREE.Group();
+  const s = profile.neckRadius;
+  g.scale.set(s, s, s);
+  g.position.set(0, -0.004, 0.004);
+
+  const ribbonMat = new THREE.MeshStandardMaterial({
+    color: 0xb91c1c,
+    roughness: 0.42,
+    metalness: 0.08,
+  });
+  const collarMat = new THREE.MeshStandardMaterial({
+    color: 0x261a14,
+    roughness: 0.65,
+  });
+  const goldMat = new THREE.MeshStandardMaterial({
+    color: 0xf59e0b,
+    metalness: 0.88,
+    roughness: 0.22,
+  });
+
+  const band = new THREE.Mesh(new THREE.TorusGeometry(0.058, 0.0072, 8, 22), collarMat);
+  band.rotation.x = Math.PI / 2 + 0.34;
+  g.add(band);
+
+  [-1, 1].forEach((side) => {
+    const wing = new THREE.Mesh(new THREE.ConeGeometry(0.017, 0.032, 4), ribbonMat);
+    wing.position.set(side * 0.02, -0.02, 0.062);
+    wing.rotation.z = side * (Math.PI / 2);
+    wing.rotation.y = side * -0.18;
+    wing.scale.set(0.85, 1.0, 0.52);
+    g.add(wing);
+  });
+
+  const knot = new THREE.Mesh(new THREE.BoxGeometry(0.013, 0.015, 0.013), goldMat);
+  knot.position.set(0, -0.02, 0.064);
+  g.add(knot);
+
+  return g;
+}
+
+function buildWelcomeCrownMesh(profile: CatFitProfile): THREE.Group {
+  const g = new THREE.Group();
+  const hs = profile.headScale;
+  g.scale.set(hs, hs, hs);
+  g.position.set(0, -0.002, -0.001);
+  g.rotation.x = -0.04;
+
+  const goldMat = new THREE.MeshStandardMaterial({
+    color: 0xfbbf24,
+    metalness: 0.9,
+    roughness: 0.18,
+    emissive: 0x78350f,
+    emissiveIntensity: 0.14,
+  });
+  const velvetMat = new THREE.MeshStandardMaterial({
+    color: 0x991b1b,
+    roughness: 0.78,
+  });
+  const gemMat = new THREE.MeshStandardMaterial({
+    color: 0xfef08a,
+    emissive: 0xf59e0b,
+    emissiveIntensity: 0.45,
+    roughness: 0.12,
+    metalness: 0.4,
+  });
+
+  const baseRing = new THREE.Mesh(new THREE.CylinderGeometry(0.042, 0.038, 0.02, 16), goldMat);
+  baseRing.position.set(0, 0.013, 0);
+  g.add(baseRing);
+
+  const cushion = new THREE.Mesh(new THREE.SphereGeometry(0.035, 14, 10), velvetMat);
+  cushion.scale.set(1, 0.55, 1);
+  cushion.position.set(0, 0.02, 0);
+  g.add(cushion);
+
+  const pointGeo = new THREE.ConeGeometry(0.011, 0.028, 4);
+  const orbGeo = new THREE.SphereGeometry(0.0045, 8, 8);
+  for (let i = 0; i < 5; i++) {
+    const angle = (i / 5) * Math.PI * 2 + Math.PI / 2;
+    const rx = Math.cos(angle) * 0.038;
+    const rz = Math.sin(angle) * 0.038;
+    const spire = new THREE.Mesh(pointGeo, goldMat);
+    spire.position.set(rx, 0.033, rz);
+    spire.rotation.y = -angle;
+    g.add(spire);
+
+    const orb = new THREE.Mesh(orbGeo, gemMat);
+    orb.position.set(rx, 0.048, rz);
+    g.add(orb);
+  }
+
+  return g;
+}
+
+function buildWelcomeBaristaApronMesh(
+  profile: CatFitProfile,
+  dims: CatRigDimensions = DEFAULT_CAT_RIG_DIMENSIONS
+): THREE.Group {
+  const g = buildClothVestMesh('#3b2416', profile, dims);
+  const pocketMat = new THREE.MeshStandardMaterial({
+    color: 0xf5efe6,
+    roughness: 0.72,
+    metalness: 0.04,
+  });
+  const pinMat = new THREE.MeshStandardMaterial({
+    color: 0xfbbf24,
+    metalness: 0.9,
+    roughness: 0.2,
+  });
+  const chestY = dims.neckY - 0.042;
+  const frontPt = sampleCatTorsoOuterPoint(chestY, 0, dims, Math.max(CAT_COSMETIC_CLEARANCE, 0.033));
+  const badge = new THREE.Mesh(new THREE.BoxGeometry(0.034, 0.022, 0.006), pocketMat);
+  badge.position.set(frontPt.x, frontPt.y, frontPt.z + 0.002);
+  g.add(badge);
+
+  const pin = new THREE.Mesh(new THREE.CylinderGeometry(0.0055, 0.0055, 0.004, 12), pinMat);
+  pin.rotation.x = Math.PI / 2;
+  pin.position.set(frontPt.x + 0.009, frontPt.y + 0.003, frontPt.z + 0.006);
+  g.add(pin);
+  return g;
+}
+
 // Phase 7 ThumbnailStudio helper: build a standalone 3D preview mesh for any cat cosmetic
 export function buildCatCosmeticPreviewMesh(cosmeticId: CatCosmeticId): THREE.Group {
   const profile = CAT_FIT_PROFILES.default;
@@ -1323,6 +1446,8 @@ export function buildCatCosmeticPreviewMesh(cosmeticId: CatCosmeticId): THREE.Gr
     wrap.add(buildGoldChainMesh(profile));
   } else if (cosmeticId === 'platinum_chain') {
     wrap.add(buildPlatinumChainMesh(profile));
+  } else if (cosmeticId === 'welcome_bowtie') {
+    wrap.add(buildWelcomeBowtieMesh(profile));
   } else if (
     cosmeticId === 'necktie_black' ||
     cosmeticId === 'necktie_white' ||
@@ -1331,12 +1456,18 @@ export function buildCatCosmeticPreviewMesh(cosmeticId: CatCosmeticId): THREE.Gr
     wrap.add(buildNecktieMesh(cosmeticId, profile));
   } else if (cosmeticId === 'beret') {
     wrap.add(buildBeretMesh(profile));
+  } else if (cosmeticId === 'welcome_crown') {
+    wrap.add(buildWelcomeCrownMesh(profile));
   } else if (cosmeticId === 'top_hat_white') {
     wrap.add(buildTopHatMesh(0xf4f1ea, profile));
   } else if (cosmeticId === 'top_hat_black') {
     wrap.add(buildTopHatMesh(0x18181b, profile));
   } else if (cosmeticId === 'top_hat_gray') {
     wrap.add(buildTopHatMesh(0x71717a, profile));
+  } else if (cosmeticId === 'welcome_barista_apron') {
+    const apron = buildWelcomeBaristaApronMesh(profile, dims);
+    apron.position.set(0, -0.125, -0.01);
+    wrap.add(apron);
   } else if (cosmeticId === 'dino_costume') {
     const hood = buildDinoHeadHood(profile, dims);
     hood.position.set(0, 0.145, 0.052);
@@ -1412,7 +1543,7 @@ export function attachCatCosmeticsRig(
   sockets.anchorEyes.add(monocle);
   cosmeticMeshes.set('monocle', [monocle]);
 
-  // 2. Neck (Gold Chain, Platinum Chain, Necktie x3)
+  // 2. Neck (Gold Chain, Platinum Chain, Necktie x3, Welcome Bowtie)
   const goldChain = buildGoldChainMesh(profile);
   goldChain.visible = false;
   sockets.anchorNeck.add(goldChain);
@@ -1422,6 +1553,11 @@ export function attachCatCosmeticsRig(
   platinumChain.visible = false;
   sockets.anchorNeck.add(platinumChain);
   cosmeticMeshes.set('platinum_chain', [platinumChain]);
+
+  const welcomeBowtie = buildWelcomeBowtieMesh(profile);
+  welcomeBowtie.visible = false;
+  sockets.anchorNeck.add(welcomeBowtie);
+  cosmeticMeshes.set('welcome_bowtie', [welcomeBowtie]);
 
   const necktieIds: Array<'necktie_black' | 'necktie_white' | 'necktie_saul_yellow'> = [
     'necktie_black',
@@ -1435,11 +1571,16 @@ export function attachCatCosmeticsRig(
     cosmeticMeshes.set(id, [tie]);
   });
 
-  // 3. Headwear (Beret & Cat Top Hat x3)
+  // 3. Headwear (Beret, Welcome Crown & Cat Top Hat x3)
   const beret = buildBeretMesh(profile);
   beret.visible = false;
   sockets.anchorHeadTop.add(beret);
   cosmeticMeshes.set('beret', [beret]);
+
+  const welcomeCrown = buildWelcomeCrownMesh(profile);
+  welcomeCrown.visible = false;
+  sockets.anchorHeadTop.add(welcomeCrown);
+  cosmeticMeshes.set('welcome_crown', [welcomeCrown]);
 
   const topHatSpecs: Array<{ id: CatCosmeticId; hex: number }> = [
     { id: 'top_hat_white', hex: 0xf4f1ea },
@@ -1457,7 +1598,7 @@ export function attachCatCosmeticsRig(
   const bodyMountParent = sockets.bodyRoot ?? sockets.anchorTorso;
   const needsFallbackOffset = !sockets.bodyRoot;
 
-  // 4. Conformal Sleeveless Knit Pet Vests (5 colors — zero chest/belly clipping on all cat sizes)
+  // 4. Conformal Sleeveless Knit Pet Vests (5 colors + Welcome Barista Apron)
   const clothSpecs: Array<{ id: CatCosmeticId; hex: string }> = [
     { id: 'cloth_pink', hex: '#f48fb1' },
     { id: 'cloth_yellow', hex: '#f6d365' },
@@ -1475,6 +1616,15 @@ export function attachCatCosmeticsRig(
     bodyMountParent.add(vest);
     cosmeticMeshes.set(id, [vest]);
   });
+
+  const welcomeApron = buildWelcomeBaristaApronMesh(profile, rigDims);
+  if (needsFallbackOffset) {
+    welcomeApron.position.set(0, -0.116, 0.006);
+    welcomeApron.rotation.x = -0.24;
+  }
+  welcomeApron.visible = false;
+  bodyMountParent.add(welcomeApron);
+  cosmeticMeshes.set('welcome_barista_apron', [welcomeApron]);
 
   // 5. Full Suit: Dinosaur Costume + 3 Secret Cat Skeleton Outfits (Warm White, Gray, Black)
   const dinoHood = buildDinoHeadHood(profile, rigDims);
@@ -1528,11 +1678,12 @@ export function attachCatCosmeticsRig(
       }
     });
 
-    // Hide cat's stock collar while Gold Chain, Platinum Chain, or Necktie is equipped so they don't overlap
+    // Hide cat's stock collar while Gold Chain, Platinum Chain, Necktie, or Welcome Bowtie is equipped
     if (onToggleBaseCollar) {
       onToggleBaseCollar(
         !activeIds.has('gold_chain') &&
           !activeIds.has('platinum_chain') &&
+          !activeIds.has('welcome_bowtie') &&
           !activeIds.has('necktie_black') &&
           !activeIds.has('necktie_white') &&
           !activeIds.has('necktie_saul_yellow')

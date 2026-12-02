@@ -49,12 +49,115 @@ const FAR_SHOP_DOOR_BY_SCENERY: Partial<Record<SceneryId, [number, number, numbe
 const DEFAULT_FAR_SHOP_DOOR_POS = new THREE.Vector3(0.95, 0.08, -17.92);
 
 /**
+ * Fix #1: Strict Market World Isolation Guard.
+ * Returns true ONLY for the 3 enclosed indoor store sceneries ('busy_street', 'japanese_tranquility',
+ * 'cyberpunk_neon') when viewing the 'market' vantage. NEVER isolates/hides the outdoor world for
+ * Mayon Volcano ('corner_stall'), Brazilian Favela ('mobile_van'), or online-only sceneries!
+ */
+export function shouldIsolateOutdoorWorldForMarket(
+  sceneryId: SceneryId,
+  betaInventoryEnabled: boolean,
+  outdoorOverlookActive: boolean,
+  vantageKey: string | null | undefined
+): boolean {
+  if (!betaInventoryEnabled || !outdoorOverlookActive || vantageKey !== 'market') {
+    return false;
+  }
+  return getMarketTheme(sceneryId).accessType === 'indoor_store';
+}
+
+export interface FixtureCollisionViolation {
+  fixtureA: string;
+  fixtureB: string;
+  overlapX: number;
+  overlapY: number;
+  overlapZ: number;
+}
+
+/**
+ * Fix #6: Automated 3D bounding-box audit ensuring zero structural penetration between
+ * indoor store walls/baseboards, reach-in fridge, right gondola aisle, and checkout counter.
+ */
+export function auditIndoorMarketFixtureCollisions(
+  indoorRoomGroup: THREE.Group,
+  minWallClearance = 0.05
+): {
+  violations: FixtureCollisionViolation[];
+  checkedFixtures: string[];
+} {
+  indoorRoomGroup.updateMatrixWorld(true);
+  const namedObjects = new Map<string, THREE.Object3D>();
+  indoorRoomGroup.traverse((obj) => {
+    if (obj.name) namedObjects.set(obj.name, obj);
+  });
+
+  const fixtureNames = [
+    'indoor_reach_in_fridge',
+    'indoor_tea_chests',
+    'indoor_right_aisle',
+    'indoor_checkout_counter',
+  ].filter((name) => namedObjects.has(name));
+
+  const wallNames = ['indoor_left_wall', 'indoor_right_wall', 'indoor_back_wall'].filter((name) =>
+    namedObjects.has(name)
+  );
+
+  const violations: FixtureCollisionViolation[] = [];
+  const boxA = new THREE.Box3();
+  const boxB = new THREE.Box3();
+
+  // Check fixtures against walls (with minWallClearance margin for baseboards/trim)
+  for (const fName of fixtureNames) {
+    const fObj = namedObjects.get(fName)!;
+    boxA.setFromObject(fObj);
+    for (const wName of wallNames) {
+      const wObj = namedObjects.get(wName)!;
+      boxB.setFromObject(wObj);
+      boxB.expandByScalar(minWallClearance);
+      if (boxA.intersectsBox(boxB)) {
+        const overlapX = Math.min(boxA.max.x, boxB.max.x) - Math.max(boxA.min.x, boxB.min.x);
+        const overlapY = Math.min(boxA.max.y, boxB.max.y) - Math.max(boxA.min.y, boxB.min.y);
+        const overlapZ = Math.min(boxA.max.z, boxB.max.z) - Math.max(boxA.min.z, boxB.min.z);
+        if (overlapX > 0.001 && overlapY > 0.001 && overlapZ > 0.001) {
+          violations.push({ fixtureA: fName, fixtureB: wName, overlapX, overlapY, overlapZ });
+        }
+      }
+    }
+  }
+
+  // Check pairwise fixture-to-fixture penetration
+  for (let i = 0; i < fixtureNames.length; i++) {
+    for (let j = i + 1; j < fixtureNames.length; j++) {
+      boxA.setFromObject(namedObjects.get(fixtureNames[i])!);
+      boxB.setFromObject(namedObjects.get(fixtureNames[j])!);
+      if (boxA.intersectsBox(boxB)) {
+        const overlapX = Math.min(boxA.max.x, boxB.max.x) - Math.max(boxA.min.x, boxB.min.x);
+        const overlapY = Math.min(boxA.max.y, boxB.max.y) - Math.max(boxA.min.y, boxB.min.y);
+        const overlapZ = Math.min(boxA.max.z, boxB.max.z) - Math.max(boxA.min.z, boxB.min.z);
+        if (overlapX > 0.001 && overlapY > 0.001 && overlapZ > 0.001) {
+          violations.push({
+            fixtureA: fixtureNames[i],
+            fixtureB: fixtureNames[j],
+            overlapX,
+            overlapY,
+            overlapZ,
+          });
+        }
+      }
+    }
+  }
+
+  return { violations, checkedFixtures: fixtureNames };
+}
+
+/**
  * Market & Inventory Beta 3D Rig (V3 — Microscopic-Precision 360° Indoor Stores,
  * Detailed Counter Merchandise, Rich Vendors, Upgraded Mayon/Favela Markets &
  * Curbside Delivery Vehicle + Courier Dismount Choreography).
  */
 export class MarketProps3DRig {
   public readonly rootGroup = new THREE.Group();
+  public doorwayTransitActive = false;
 
   private readonly phoneDockGroup = new THREE.Group();
   private readonly sideReceivingShelfGroup = new THREE.Group();
@@ -763,12 +866,15 @@ export class MarketProps3DRig {
     ceiling.position.set(0, 3.62, 0.9);
 
     const backWall = new THREE.Mesh(new THREE.BoxGeometry(6.6, 3.64, 0.16), wallMat);
+    backWall.name = 'indoor_back_wall';
     backWall.position.set(0, 1.82, -2.6);
 
     const leftWall = new THREE.Mesh(new THREE.BoxGeometry(0.16, 3.64, 7.1), wallMat);
+    leftWall.name = 'indoor_left_wall';
     leftWall.position.set(-3.26, 1.82, 0.9);
 
     const rightWall = new THREE.Mesh(new THREE.BoxGeometry(0.16, 3.64, 7.1), wallMat);
+    rightWall.name = 'indoor_right_wall';
     rightWall.position.set(3.26, 1.82, 0.9);
 
     this.indoorRoomGroup.add(floor, ceiling, backWall, leftWall, rightWall);
@@ -916,15 +1022,18 @@ export class MarketProps3DRig {
           this.indoorRoomGroup.add(bar);
         }
       });
-      // Stacked cedar Chabako tea chests along left floor
+      // Stacked cedar Chabako tea chests along left floor (>= 0.09m clear of left wall & baseboard)
+      const teaChestsGroup = new THREE.Group();
+      teaChestsGroup.name = 'indoor_tea_chests';
       for (let c = 0; c < 3; c++) {
         const chest = new THREE.Mesh(
           new THREE.BoxGeometry(0.62, 0.48, 0.62),
           new THREE.MeshStandardMaterial({ color: 0xb6864c, roughness: 0.78 })
         );
-        chest.position.set(-2.78, 0.24 + (c === 2 ? 0.48 : 0), c === 2 ? -0.75 : -0.75 + c * 0.75);
-        this.indoorRoomGroup.add(chest);
+        chest.position.set(-2.76, 0.24 + (c === 2 ? 0.48 : 0), c === 2 ? -0.75 : -0.75 + c * 0.75);
+        teaChestsGroup.add(chest);
       }
+      this.indoorRoomGroup.add(teaChestsGroup);
     } else {
       // Busy Street Bodega & Cyberpunk Neo-Mart Left Wall: Twin Illuminated Glass-Door Reach-In Refrigerators!
       const fridgeBodyMat = new THREE.MeshStandardMaterial({
@@ -947,25 +1056,27 @@ export class MarketProps3DRig {
         this.trackTexture
       );
 
+      // Fix #6: Precision-aligned reach-in fridge with >= 0.12m clearance from left wall & baseboard
+      // (left wall inner face x = -3.18, baseboard x = -3.14; fridge spans x = [-3.02, -2.42], z = [-0.47, +1.77])
       const fridgeGroup = new THREE.Group();
       fridgeGroup.name = 'indoor_reach_in_fridge';
-      fridgeGroup.position.set(-2.82, 0, 0.35);
+      fridgeGroup.position.set(-2.74, 0, 0.65);
 
-      const cabinet = new THREE.Mesh(new THREE.BoxGeometry(0.66, 2.38, 2.55), fridgeBodyMat);
-      cabinet.position.set(-0.04, 1.19, 0);
-      const cavity = new THREE.Mesh(new THREE.PlaneGeometry(2.36, 1.62), fridgeCavityMat);
+      const cabinet = new THREE.Mesh(new THREE.BoxGeometry(0.56, 2.38, 2.24), fridgeBodyMat);
+      cabinet.position.set(0, 1.19, 0);
+      const cavity = new THREE.Mesh(new THREE.PlaneGeometry(2.08, 1.62), fridgeCavityMat);
       cavity.rotation.y = Math.PI / 2;
-      cavity.position.set(0.3, 1.24, 0);
+      cavity.position.set(0.285, 1.24, 0);
       const grille = new THREE.Mesh(
-        new THREE.BoxGeometry(0.06, 0.32, 2.36),
+        new THREE.BoxGeometry(0.05, 0.32, 2.08),
         new THREE.MeshStandardMaterial({ color: 0x18181b, roughness: 0.7 })
       );
-      grille.position.set(0.28, 0.2, 0);
+      grille.position.set(0.27, 0.2, 0);
       fridgeGroup.add(cabinet, cavity, grille);
 
       if (fridgeHeaderTex) {
         const marquee = new THREE.Mesh(
-          new THREE.BoxGeometry(0.08, 0.3, 2.42),
+          new THREE.BoxGeometry(0.06, 0.3, 2.16),
           new THREE.MeshStandardMaterial({
             map: fridgeHeaderTex,
             emissiveMap: fridgeHeaderTex,
@@ -974,7 +1085,7 @@ export class MarketProps3DRig {
           })
         );
         marquee.rotation.y = Math.PI / 2;
-        marquee.position.set(0.28, 2.2, 0);
+        marquee.position.set(0.27, 2.2, 0);
         fridgeGroup.add(marquee);
       }
 
@@ -982,7 +1093,7 @@ export class MarketProps3DRig {
       const drinkPalette = isCyber
         ? [0x22d3ee, 0xe879f9, 0x38bdf8, 0x34d399]
         : [0xf8fafc, 0xf97316, 0x16a34a, 0xdc2626];
-      const bottleGeo = new THREE.CylinderGeometry(0.048, 0.052, 0.24, 10);
+      const bottleGeo = new THREE.CylinderGeometry(0.046, 0.05, 0.24, 10);
       const bottleMat = new THREE.MeshStandardMaterial({
         color: 0xffffff,
         emissive: isCyber ? 0x22d3ee : 0x000000,
@@ -995,11 +1106,11 @@ export class MarketProps3DRig {
       let bIdx = 0;
       for (let r = 0; r < 4; r++) {
         const sy = 0.56 + r * 0.38;
-        const wireShelf = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.02, 2.34), chromeMat);
-        wireShelf.position.set(0.16, sy, 0);
+        const wireShelf = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.02, 2.06), chromeMat);
+        wireShelf.position.set(0.14, sy, 0);
         fridgeGroup.add(wireShelf);
         for (let c = 0; c < 7; c++) {
-          dummy.position.set(0.19, sy + 0.13, -0.96 + c * 0.32);
+          dummy.position.set(0.16, sy + 0.13, -0.87 + c * 0.29);
           dummy.rotation.set(0, 0, 0);
           dummy.scale.set(1, 1, 1);
           dummy.updateMatrix();
@@ -1014,22 +1125,23 @@ export class MarketProps3DRig {
       fridgeGroup.add(bottleInst);
 
       // Twin Glass Fridge Doors + Vertical Chrome Handles
-      [-0.6, 0.6].forEach((dz) => {
-        const doorGlass = new THREE.Mesh(new THREE.PlaneGeometry(1.12, 1.62), glassMat);
+      [-0.53, 0.53].forEach((dz) => {
+        const doorGlass = new THREE.Mesh(new THREE.PlaneGeometry(1.0, 1.62), glassMat);
         doorGlass.rotation.y = Math.PI / 2;
-        doorGlass.position.set(0.32, 1.24, dz);
-        const handle = new THREE.Mesh(new THREE.CylinderGeometry(0.016, 0.016, 0.65, 8), chromeMat);
-        handle.position.set(0.36, 1.28, dz + (dz < 0 ? 0.44 : -0.44));
+        doorGlass.position.set(0.295, 1.24, dz);
+        const handle = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.015, 0.65, 8), chromeMat);
+        handle.position.set(0.325, 1.28, dz + (dz < 0 ? 0.39 : -0.39));
         fridgeGroup.add(doorGlass, handle);
       });
       this.indoorRoomGroup.add(fridgeGroup);
     }
 
-    // E. RIGHT WALL (+3.15): STOCKED SIDE GONDOLA AISLE (InstancedMesh batched: 18 items -> 2 draw calls!)
+    // E. RIGHT WALL (+3.15): STOCKED SIDE GONDOLA AISLE (InstancedMesh batched, >= 0.08m clear of right wall & baseboard)
     const rightAisle = new THREE.Group();
-    rightAisle.position.set(2.85, 0, 0.45);
-    const aisleBack = new THREE.Mesh(new THREE.BoxGeometry(0.08, 2.15, 2.5), trimMat);
-    aisleBack.position.set(0.28, 1.08, 0);
+    rightAisle.name = 'indoor_right_aisle';
+    rightAisle.position.set(2.80, 0, 0.55);
+    const aisleBack = new THREE.Mesh(new THREE.BoxGeometry(0.08, 2.15, 2.46), trimMat);
+    aisleBack.position.set(0.24, 1.08, 0);
     rightAisle.add(aisleBack);
 
     const snackLabelTex = createLabelTexture(
@@ -1376,6 +1488,8 @@ export class MarketProps3DRig {
     }
 
     // H. DETAILED MAIN CHECKOUT COUNTER (BEVELED MOLDING, TOE-KICK, POS REGISTER, BELL, 5 PRECISION GOODS & VENDOR)
+    const counterGroup = new THREE.Group();
+    counterGroup.name = 'indoor_checkout_counter';
     const counterBody = new THREE.Mesh(new THREE.BoxGeometry(3.26, 0.94, 0.96), counterBaseMat);
     counterBody.position.set(0, 0.47, -0.22);
     const toeKick = new THREE.Mesh(
@@ -1385,13 +1499,14 @@ export class MarketProps3DRig {
     toeKick.position.set(0, 0.05, -0.22);
     const counterTop = new THREE.Mesh(new THREE.BoxGeometry(3.42, 0.08, 1.08), counterTopMat);
     counterTop.position.set(0, 0.98, -0.22);
+    counterGroup.add(counterBody, toeKick, counterTop);
     // Decorative recessed front counter wainscot panels
     [-1.02, 0, 1.02].forEach((px) => {
       const panel = new THREE.Mesh(new THREE.BoxGeometry(0.86, 0.62, 0.03), trimMat);
       panel.position.set(px, 0.49, 0.27);
-      this.indoorRoomGroup.add(panel);
+      counterGroup.add(panel);
     });
-    this.indoorRoomGroup.add(counterBody, toeKick, counterTop);
+    this.indoorRoomGroup.add(counterGroup);
 
     // Rich Precision Vendor NPC stationed behind the checkout counter facing +Z
     const vendorRig = buildPrecisionVendorNpc(sceneryId);
@@ -1573,6 +1688,48 @@ export class MarketProps3DRig {
     vendorRig.root.rotation.y = 0;
     this.activeVendorRig = vendorRig;
     this.mayonCornerGroup.add(vendorRig.root);
+
+    // Fix #6: Upgraded Mayon Palengke low-draw-call InstancedMesh hanging coffee/spice sachets & bamboo display jars
+    const sachetInst = new THREE.InstancedMesh(
+      new THREE.BoxGeometry(0.11, 0.15, 0.03),
+      new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.55 }),
+      10
+    );
+    const mayonJarInst = new THREE.InstancedMesh(
+      new THREE.CylinderGeometry(0.068, 0.072, 0.19, 10),
+      new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.28 }),
+      6
+    );
+    const mayonDummy = new THREE.Object3D();
+    const mayonCol = new THREE.Color();
+    const sachetColors = [0xd97706, 0xdc2626, 0x16a34a, 0xfacc15, 0xb45309];
+    for (let i = 0; i < 10; i++) {
+      const sx = -1.05 + i * 0.23;
+      mayonDummy.position.set(sx, 2.02 - (i % 2) * 0.08, 0.52);
+      mayonDummy.rotation.set(0, 0, (i % 2 === 0 ? 1 : -1) * 0.06);
+      mayonDummy.scale.set(1, 1, 1);
+      mayonDummy.updateMatrix();
+      sachetInst.setMatrixAt(i, mayonDummy.matrix);
+      mayonCol.setHex(sachetColors[i % sachetColors.length]);
+      sachetInst.setColorAt(i, mayonCol);
+    }
+    const jarColors = [0xf59e0b, 0x92400e, 0x15803d, 0xfef3c7, 0xb91c1c, 0xd97706];
+    for (let j = 0; j < 6; j++) {
+      const side = j < 3 ? -1 : 1;
+      const idx = j % 3;
+      mayonDummy.position.set(side * (1.28 + idx * 0.14), 1.07, -0.28 + idx * 0.18);
+      mayonDummy.rotation.set(0, 0, 0);
+      mayonDummy.scale.set(1, 1, 1);
+      mayonDummy.updateMatrix();
+      mayonJarInst.setMatrixAt(j, mayonDummy.matrix);
+      mayonCol.setHex(jarColors[j % jarColors.length]);
+      mayonJarInst.setColorAt(j, mayonCol);
+    }
+    sachetInst.instanceMatrix.needsUpdate = true;
+    mayonJarInst.instanceMatrix.needsUpdate = true;
+    if (sachetInst.instanceColor) sachetInst.instanceColor.needsUpdate = true;
+    if (mayonJarInst.instanceColor) mayonJarInst.instanceColor.needsUpdate = true;
+    this.mayonCornerGroup.add(sachetInst, mayonJarInst);
 
     buildPrecisionCounterGoods(
       this.mayonCornerGroup,
@@ -1766,6 +1923,50 @@ export class MarketProps3DRig {
     this.activeVendorRig = vendorRig;
     this.favelaVanGroup.add(vendorRig.root);
 
+    // Fix #6: Upgraded Favela Mobile Van low-draw-call InstancedMesh stacked Rio roast tins & wooden delivery crates
+    const roastTinInst = new THREE.InstancedMesh(
+      new THREE.CylinderGeometry(0.072, 0.072, 0.21, 10),
+      new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.34, metalness: 0.45 }),
+      12
+    );
+    const favelaCrateInst = new THREE.InstancedMesh(
+      new THREE.BoxGeometry(0.44, 0.28, 0.36),
+      new THREE.MeshStandardMaterial({ color: 0x9a6b39, roughness: 0.85 }),
+      4
+    );
+    const favelaDummy = new THREE.Object3D();
+    const favelaCol = new THREE.Color();
+    const tinPalette = [0xfacc15, 0x15803d, 0x1d4ed8, 0xdc2626];
+    for (let i = 0; i < 12; i++) {
+      const side = i < 6 ? -0.82 : 0.82;
+      const row = Math.floor((i % 6) / 3);
+      const col = i % 3;
+      favelaDummy.position.set(side, 0.72 + row * 0.24, -1.65 + col * 0.42);
+      favelaDummy.rotation.set(0, 0, 0);
+      favelaDummy.scale.set(1, 1, 1);
+      favelaDummy.updateMatrix();
+      roastTinInst.setMatrixAt(i, favelaDummy.matrix);
+      favelaCol.setHex(tinPalette[i % tinPalette.length]);
+      roastTinInst.setColorAt(i, favelaCol);
+    }
+    const cratePositions: Array<[number, number, number]> = [
+      [-1.52, 0.14, 0.18],
+      [-1.52, 0.42, 0.18],
+      [1.52, 0.14, 0.22],
+      [1.52, 0.42, 0.22],
+    ];
+    cratePositions.forEach(([cx, cy, cz], idx) => {
+      favelaDummy.position.set(cx, cy, cz);
+      favelaDummy.rotation.set(0, idx % 2 === 0 ? 0.12 : -0.08, 0);
+      favelaDummy.scale.set(1, 1, 1);
+      favelaDummy.updateMatrix();
+      favelaCrateInst.setMatrixAt(idx, favelaDummy.matrix);
+    });
+    roastTinInst.instanceMatrix.needsUpdate = true;
+    favelaCrateInst.instanceMatrix.needsUpdate = true;
+    if (roastTinInst.instanceColor) roastTinInst.instanceColor.needsUpdate = true;
+    this.favelaVanGroup.add(roastTinInst, favelaCrateInst);
+
     buildPrecisionCounterGoods(
       this.favelaVanGroup,
       1.0,
@@ -1774,6 +1975,17 @@ export class MarketProps3DRig {
       this.stallClickableGroups,
       this.trackTexture
     );
+  }
+
+  /** Expose indoor room group for automated Fix #6 Box3 collision checks. */
+  public getIndoorRoomGroup(): THREE.Group {
+    return this.indoorRoomGroup;
+  }
+
+  /** Force build a scenery's indoor room (helpful for headless unit testing). */
+  public buildSceneryForAudit(sceneryId: SceneryId): THREE.Group {
+    this.rebuildForScenery(sceneryId);
+    return this.indoorRoomGroup;
   }
 
   // =========================================================================
@@ -1910,8 +2122,10 @@ export class MarketProps3DRig {
 
     const delivering = smoothProgress !== null && !state.isInMarketInterior;
     this.courierGroup.visible = delivering;
+    this.doorwayTransitActive = false;
     if (delivering && smoothProgress !== null && this.activeDeliveryRig) {
       const choreo = resolveDeliveryArrivalState(smoothProgress, theme.courierStyle, elapsed);
+      this.doorwayTransitActive = choreo.doorwayTransitActive;
       const rig = this.activeDeliveryRig;
 
       this.courierGroup.position.set(choreo.vehicleX, 0.08, choreo.vehicleZ);

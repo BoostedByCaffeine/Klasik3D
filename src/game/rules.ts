@@ -262,6 +262,265 @@ export interface DailyLoginState {
   claimedToday: boolean; // True if lastClaimDateKey === getLocalDateKey()
 }
 
+// --- Virtual Shift Loop (9:00 AM -> 5:00 PM in 6m 00s = 360s, 45s per virtual hour) ---
+export const VIRTUAL_SHIFT_DURATION_SEC = 360;
+export const VIRTUAL_SHIFT_ORDER_QUOTA = 10;
+export const VIRTUAL_SHIFT_QUOTA_BONUS = 45;
+
+export type ShiftPhase = 'active' | 'quota_prompt' | 'closing' | 'summary';
+export type ShiftWeatherProfile =
+  | 'clear'
+  | 'overcast'
+  | 'afternoon_shower'
+  | 'rainy'
+  | 'snowy';
+
+export interface VirtualShiftStats {
+  ordersServed: number;
+  revenueEarned: number;
+  tipsEarned: number;
+  quotaBonusEarned: number;
+}
+
+export interface VirtualShiftState {
+  shiftNumber: number;
+  elapsedSec: number; // 0 .. 360 (6m 00s = 8 virtual hours: 9:00 AM -> 5:00 PM)
+  durationSec: number;
+  quotaTarget: number;
+  ordersCompleted: number;
+  phase: ShiftPhase;
+  quotaPromptShown: boolean;
+  quotaBonusClaimed: boolean;
+  weatherProfile: ShiftWeatherProfile;
+  lockCustomVibe: boolean;
+  stats: VirtualShiftStats;
+}
+
+export interface ActiveShiftBoosters {
+  tipAndPatienceShiftsRemaining: number; // +50% Tips & +25% Customer Patience
+}
+
+export type WelcomeTrackRewardKind =
+  | 'cash'
+  | 'restock_voucher'
+  | 'cat_cosmetic'
+  | 'cash_and_booster'
+  | 'interior_decor'
+  | 'grand_prize_cat_set';
+
+export interface WelcomeTrackRewardSpec {
+  day: number; // 1..7 cumulative
+  title: string;
+  rewardLabel: string;
+  description: string;
+  kind: WelcomeTrackRewardKind;
+  cashBonus: number;
+  restockVouchers?: number;
+  boosterShifts?: number;
+  cosmeticIds?: readonly CatCosmeticId[];
+  decorThemeId?: InteriorThemeId;
+  duplicateFallbackCash?: number;
+}
+
+export const WELCOME_TRACK_REWARDS: readonly WelcomeTrackRewardSpec[] = [
+  {
+    day: 1,
+    title: 'Grand Opening Grant',
+    rewardLabel: '+$120 Starter Cash',
+    description: 'Fresh register float to stock beans, syrups & your first upgrades.',
+    kind: 'cash',
+    cashBonus: 120,
+  },
+  {
+    day: 2,
+    title: 'Supplier Restock Pass',
+    rewardLabel: '1x Free Full Market Restock Voucher',
+    description: 'Redeem at any Market or Supplier App for a $0 full pantry refill (or +$110 cash if Market Beta is off).',
+    kind: 'restock_voucher',
+    cashBonus: 0,
+    restockVouchers: 1,
+    duplicateFallbackCash: 110,
+  },
+  {
+    day: 3,
+    title: 'Cafe Mascot Style',
+    rewardLabel: 'Welcome Velvet Bowtie + $80 Cash',
+    description: 'Exclusive crimson satin cafe bowtie with gold clasp for your counter cat.',
+    kind: 'cat_cosmetic',
+    cashBonus: 80,
+    cosmeticIds: ['welcome_bowtie'],
+    duplicateFallbackCash: 140,
+  },
+  {
+    day: 4,
+    title: 'Rush Hour Momentum',
+    rewardLabel: '+$150 Cash + 2-Shift Tip & Patience Booster',
+    description: 'Grants +50% Tips and +25% calmer customer patience across your next 2 shifts.',
+    kind: 'cash_and_booster',
+    cashBonus: 150,
+    boosterShifts: 2,
+  },
+  {
+    day: 5,
+    title: 'Architectural Remodel',
+    rewardLabel: 'Free Cafe Interior Theme Unlock',
+    description: 'Unlocks Botanical Greenhouse (or your next unowned interior decor theme) for free.',
+    kind: 'interior_decor',
+    cashBonus: 0,
+    decorThemeId: 'botanical_greenhouse',
+    duplicateFallbackCash: 220,
+  },
+  {
+    day: 6,
+    title: 'Golden Pantry Restock',
+    rewardLabel: '1x Free Full Market Restock + $180 Cash',
+    description: 'Top off every pantry bin at zero cost alongside a $180 barista bonus.',
+    kind: 'restock_voucher',
+    cashBonus: 180,
+    restockVouchers: 1,
+    duplicateFallbackCash: 110,
+  },
+  {
+    day: 7,
+    title: 'Master Barista Grand Prize',
+    rewardLabel: 'Exclusive Welcome Cat Cosmetic Set + $400 Cash',
+    description: 'Unlocks the Welcome Cafe Crown + Welcome Master Barista Apron set and $400 cash bonus!',
+    kind: 'grand_prize_cat_set',
+    cashBonus: 400,
+    cosmeticIds: ['welcome_crown', 'welcome_barista_apron'],
+    duplicateFallbackCash: 280,
+  },
+] as const;
+
+export interface WelcomeTrackState {
+  completed: boolean;
+  daysClaimed: number; // 0..7 cumulative (never resets on missed days)
+  lastClaimDateKey: string | null; // 'YYYY-MM-DD' local calendar gate (max 1 claim/day)
+  freeRestockVouchers: number;
+  claimedDays: number[];
+}
+
+export const CUP_VESSEL_LABELS: Record<CupVesselType, string> = {
+  'hot-mug': 'Ceramic Mug',
+  'iced-glass': 'Iced Glass',
+  'hot-takeout': 'Hot Takeout',
+  'iced-takeout': 'Iced Takeout',
+};
+
+export function createInitialWelcomeTrackState(): WelcomeTrackState {
+  return {
+    completed: false,
+    daysClaimed: 0,
+    lastClaimDateKey: null,
+    freeRestockVouchers: 0,
+    claimedDays: [],
+  };
+}
+
+export function rollShiftWeatherProfile(
+  sceneryId: SceneryId = 'busy_street',
+  rng: () => number = Math.random
+): ShiftWeatherProfile {
+  if (isAlwaysWinterScenery(sceneryId)) {
+    return 'snowy';
+  }
+  const allowSnow = isSnowAllowedForScenery(sceneryId);
+  const r = rng();
+  if (allowSnow) {
+    if (r < 0.35) return 'clear';
+    if (r < 0.55) return 'overcast';
+    if (r < 0.72) return 'afternoon_shower';
+    if (r < 0.84) return 'rainy';
+    return 'snowy';
+  }
+  if (r < 0.44) return 'clear';
+  if (r < 0.66) return 'overcast';
+  if (r < 0.86) return 'afternoon_shower';
+  return 'rainy';
+}
+
+export function createInitialVirtualShiftState(
+  shiftNumber = 1,
+  sceneryId: SceneryId = 'busy_street',
+  lockCustomVibe = false,
+  weatherProfile?: ShiftWeatherProfile
+): VirtualShiftState {
+  return {
+    shiftNumber: Math.max(1, Math.floor(shiftNumber)),
+    elapsedSec: 0,
+    durationSec: VIRTUAL_SHIFT_DURATION_SEC,
+    quotaTarget: VIRTUAL_SHIFT_ORDER_QUOTA,
+    ordersCompleted: 0,
+    phase: 'active',
+    quotaPromptShown: false,
+    quotaBonusClaimed: false,
+    weatherProfile: weatherProfile ?? (shiftNumber === 1 ? 'clear' : rollShiftWeatherProfile(sceneryId)),
+    lockCustomVibe,
+    stats: {
+      ordersServed: 0,
+      revenueEarned: 0,
+      tipsEarned: 0,
+      quotaBonusEarned: 0,
+    },
+  };
+}
+
+export function getVirtualShiftNormalizedTime(
+  shift: Pick<VirtualShiftState, 'elapsedSec' | 'durationSec'> | undefined
+): number {
+  if (!shift || shift.durationSec <= 0) return 0;
+  return Math.max(0, Math.min(1, shift.elapsedSec / shift.durationSec));
+}
+
+/** Formats 0..360s across 9:00 AM -> 5:00 PM in crisp 15-minute increments (45s per virtual hour). */
+export function formatVirtualShiftClock(
+  elapsedSec: number,
+  durationSec: number = VIRTUAL_SHIFT_DURATION_SEC
+): string {
+  const safeDur = Math.max(1, durationSec);
+  const clamped = Math.max(0, Math.min(safeDur, elapsedSec));
+  const totalVirtualMins = (clamped / safeDur) * 480; // 8 hours = 480 minutes (9:00 AM -> 5:00 PM)
+  const snappedMins = Math.min(480, Math.floor(totalVirtualMins / 15) * 15);
+  const clockMinsFromMidnight = 9 * 60 + snappedMins;
+  const h24 = Math.floor(clockMinsFromMidnight / 60);
+  const mins = clockMinsFromMidnight % 60;
+  const suffix = h24 >= 12 ? 'PM' : 'AM';
+  const h12 = h24 % 12 || 12;
+  return `${h12}:${String(mins).padStart(2, '0')} ${suffix}`;
+}
+
+export function resolveVirtualShiftTimeOfDay(normalizedT: number): ResolvedTimeOfDay {
+  const t = Math.max(0, Math.min(1, normalizedT));
+  if (t < 0.25) return 'morning'; // 9:00 AM - 11:00 AM
+  if (t < 0.7) return 'noon'; // 11:00 AM - 2:36 PM
+  return 'golden'; // 2:36 PM - 5:00 PM
+}
+
+/**
+ * Returns live precipitation intensity (0..1) for the current shift weather profile at normalized time t (0..1).
+ * `afternoon_shower` ramps smoothly in between t=0.45 and t=0.53, holds through t=0.72, and clears by t=0.80.
+ */
+export function getVirtualShiftRainIntensity(
+  weatherProfile: ShiftWeatherProfile,
+  normalizedT: number
+): number {
+  const t = Math.max(0, Math.min(1, normalizedT));
+  if (weatherProfile === 'rainy') return 1;
+  if (weatherProfile === 'afternoon_shower') {
+    if (t < 0.45 || t > 0.8) return 0;
+    if (t < 0.53) return (t - 0.45) / 0.08;
+    if (t > 0.72) return Math.max(0, (0.8 - t) / 0.08);
+    return 1;
+  }
+  return 0;
+}
+
+export function computeShiftQuotaBonus(state: Pick<KlasikGameState, 'equippedMachineSkin'>): number {
+  return state.equippedMachineSkin === 'golden-espresso-machine'
+    ? VIRTUAL_SHIFT_QUOTA_BONUS * 2
+    : VIRTUAL_SHIFT_QUOTA_BONUS;
+}
+
 export function getLocalDateKey(now: Date = new Date()): string {
   const y = now.getFullYear();
   const m = String(now.getMonth() + 1).padStart(2, '0');
@@ -1304,6 +1563,7 @@ export function canServePreparedItem(itemCreatedAt: number, orderAcceptedAt: num
 }
 
 export interface CupBuildState {
+  selectedVessel?: CupVesselType | null;
   hasGrounds: boolean;
   isTamped: boolean;
   hasEspresso: boolean;
@@ -1626,6 +1886,9 @@ export interface KlasikGameState {
   quotaBonusAwarded: boolean;
   dailyQuota: DailyQuotaState;
   dailyLogin: DailyLoginState;
+  virtualShift: VirtualShiftState;
+  welcomeTrack: WelcomeTrackState;
+  activeShiftBoosters: ActiveShiftBoosters;
   cupsServedToday: number;
   totalCupsServed: number;
   satisfactionScore: number; // 0..100
@@ -2094,6 +2357,7 @@ const SOCIAL_BEHAVIORS: CustomerSocialBehavior[] = [
 
 export function createEmptyCup(): CupBuildState {
   return {
+    selectedVessel: null,
     hasGrounds: false,
     isTamped: false,
     hasEspresso: false,
@@ -2226,6 +2490,11 @@ export function createInitialGameState(): KlasikGameState {
       lastClaimTimestamp: null,
       streakDay: 1,
       claimedToday: false,
+    },
+    virtualShift: createInitialVirtualShiftState(1, 'busy_street', false, 'clear'),
+    welcomeTrack: createInitialWelcomeTrackState(),
+    activeShiftBoosters: {
+      tipAndPatienceShiftsRemaining: 0,
     },
     cupsServedToday: 0,
     totalCupsServed: 0,
@@ -2582,6 +2851,81 @@ export function isOrderReadyToServe(
   };
 }
 
+export function getCupVesselMismatch(
+  cup: CupBuildState,
+  targetOrder?: CustomerOrder | null,
+  fallbackRecipe?: DrinkRecipe | null
+): {
+  isMismatch: boolean;
+  selectedVessel: CupVesselType | null;
+  expectedVessel: CupVesselType;
+} {
+  const expectedVessel = getOrderVesselType(targetOrder, fallbackRecipe);
+  const selectedVessel = cup.selectedVessel ?? null;
+  return {
+    isMismatch: selectedVessel !== null && selectedVessel !== expectedVessel,
+    selectedVessel,
+    expectedVessel,
+  };
+}
+
+export function selectCupVessel(
+  state: KlasikGameState,
+  vessel: CupVesselType,
+  nowMs: number = Date.now()
+): KlasikGameState {
+  if (isStepLockActive(state.activeStepLock, nowMs)) {
+    return state;
+  }
+  const guardState = buildOrderPrepGuardState(state);
+  if (guardState.acceptedOrders.length === 0) {
+    return {
+      ...state,
+      lastActionFeedback: "Accept a customer's order first",
+    };
+  }
+  const cupAlreadyHasIngredients = isCupInProgress(state.currentCup);
+  if (cupAlreadyHasIngredients && state.currentCup.selectedVessel && state.currentCup.selectedVessel !== vessel) {
+    return {
+      ...state,
+      lastActionFeedback:
+        'Drink already poured! Rinse/Discard [R] to switch cups cleanly, or serve as-is.',
+    };
+  }
+
+  const activeOrder =
+    state.customers.find(
+      (c) => c.id === state.pinnedOrderId && c.state === 'ordering' && c.orderAccepted
+    ) || state.customers.find((c) => c.state === 'ordering' && c.orderAccepted);
+  const expected = getOrderVesselType(activeOrder);
+  const nextCup: CupBuildState = {
+    ...state.currentCup,
+    selectedVessel: vessel,
+    createdAt: state.currentCup.createdAt ?? nowMs,
+  };
+  const label = CUP_VESSEL_LABELS[vessel];
+  const expectedLabel = CUP_VESSEL_LABELS[expected];
+  const mismatchMsg =
+    activeOrder && vessel !== expected
+      ? `Picked ${label} — heads up: ${activeOrder.customerName} ordered ${expectedLabel}. Tap Swap Cup anytime before pouring!`
+      : `Picked ${label} for ${activeOrder ? activeOrder.customerName + "'s order" : 'your drink'}! Ready to brew.`;
+
+  return {
+    ...state,
+    activeStation: 3,
+    currentCup: nextCup,
+    lastActionFeedback: mismatchMsg,
+  };
+}
+
+export function swapCupVessel(
+  state: KlasikGameState,
+  vessel: CupVesselType,
+  nowMs: number = Date.now()
+): KlasikGameState {
+  return selectCupVessel(state, vessel, nowMs);
+}
+
 // Determines the next recommended action & station for the smart diegetic halo highlighter
 export function getNextRecommendedStep(
   cup: CupBuildState,
@@ -2590,12 +2934,22 @@ export function getNextRecommendedStep(
   preparedPastry?: PastryId | null
 ): {
   station: BaristaStationId;
-  toolKey: 'pastry' | 'grinder' | 'tamper' | 'espresso' | 'tea' | 'milk' | 'ice' | 'syrup' | 'serve' | 'rinse';
+  toolKey: 'cup' | 'pastry' | 'grinder' | 'tamper' | 'espresso' | 'tea' | 'milk' | 'ice' | 'syrup' | 'serve' | 'rinse';
   instruction: string;
   isError?: boolean;
 } {
   const recipe = getEffectiveRecipeForOrder(targetOrder, targetRecipe);
   const validation = validateDrinkForServe(cup, recipe, targetOrder);
+
+  if (!cup.selectedVessel) {
+    const expected = getOrderVesselType(targetOrder, recipe);
+    const label = CUP_VESSEL_LABELS[expected];
+    return {
+      station: 3,
+      toolKey: 'cup',
+      instruction: `Step 0: Pick a ${label} from the Cup Stack or Cup Selector before brewing`,
+    };
+  }
 
   if (validation.hasWrongIngredient) {
     return {
@@ -2754,7 +3108,8 @@ export function calculateDrinkPayout(
   customBonusTip = 0,
   pastryId: PastryId | null = null,
   isDeliveryRider = false,
-  isSecretNpc = false
+  isSecretNpc = false,
+  wrongCupMismatch = false
 ): {
   totalPayout: number;
   basePrice: number;
@@ -2787,7 +3142,14 @@ export function calculateDrinkPayout(
   }
 
   const earnedCustomTip = accuracy === 100 ? customBonusTip : 0;
-  const rawTip = accuracy >= 75 ? moodTip + upgradeBonus + earnedCustomTip + deliveryBonus : 0;
+  let rawTip = accuracy >= 75 ? moodTip + upgradeBonus + earnedCustomTip + deliveryBonus : 0;
+  if (wrongCupMismatch) {
+    rawTip = Math.round(rawTip * 0.75);
+  }
+  const hasTipBooster = (state.activeShiftBoosters?.tipAndPatienceShiftsRemaining ?? 0) > 0;
+  if (hasTipBooster) {
+    rawTip = Math.round(rawTip * 1.5);
+  }
   const tip = isSecretNpc ? rawTip * SECRET_NPC_TIP_MULTIPLIER : rawTip;
 
   // Golden Espresso Machine Skin doubles (2x) all drink sale income once equipped!
@@ -2891,7 +3253,13 @@ export function performCupAction(
     const step = getNextRecommendedStep(cup, targetRecipe, pinnedOrder, state.preparedPastry);
     activeStation = step.station;
 
-    if (step.toolKey === 'rinse') {
+    if (step.toolKey === 'cup') {
+      return {
+        ...state,
+        activeStation: 3,
+        lastActionFeedback: step.instruction,
+      };
+    } else if (step.toolKey === 'rinse') {
       return {
         ...state,
         activeStation: 3,
@@ -2954,6 +3322,20 @@ export function performCupAction(
       activeStation,
       currentCup: cup,
       lastActionFeedback: feedback,
+    };
+  }
+
+  // Fix #4: Manual Step 0 Cup Selection is ALWAYS required before any brewing/pouring action!
+  if (!cup.selectedVessel) {
+    const activeOrderForCup =
+      state.customers.find(
+        (c) => c.id === state.pinnedOrderId && c.state === 'ordering' && c.orderAccepted
+      ) || state.customers.find((c) => c.state === 'ordering' && c.orderAccepted);
+    const expectedLabel = CUP_VESSEL_LABELS[getOrderVesselType(activeOrderForCup)];
+    return {
+      ...state,
+      activeStation: 3,
+      lastActionFeedback: `Pick a cup first! Choose a ${expectedLabel} (or any vessel) from the Cup Stack or Cup Selector.`,
     };
   }
 
@@ -3467,6 +3849,15 @@ export function serveCurrentCupToCustomer(
   const recipe = getRecipeById(targetCustomer.recipeId);
   const validation = validateDrinkForServe(state.currentCup, recipe, targetCustomer);
 
+  // 0. Step 0 Vessel Check: Require a picked cup before serving
+  if (!state.currentCup.selectedVessel) {
+    return {
+      ...state,
+      activeStation: 3,
+      lastActionFeedback: 'Pick a cup first before serving!',
+    };
+  }
+
   // 1. STRICT ANTI-EXPLOIT GUARD: Block premature serving when required steps are missing!
   if (!validation.isComplete) {
     return {
@@ -3526,6 +3917,7 @@ export function serveCurrentCupToCustomer(
   }
 
   const evaluation = evaluateDrinkMatch(state.currentCup, recipe, targetCustomer);
+  const vesselCheck = getCupVesselMismatch(state.currentCup, targetCustomer, recipe);
   const customerMood =
     state.equippedCatId === 'lilo' || state.mode === 'zen'
       ? 100
@@ -3540,7 +3932,8 @@ export function serveCurrentCupToCustomer(
     targetCustomer.customBonusTip,
     reqPastry ? reqPastry.id : null,
     Boolean(targetCustomer.isDeliveryRider),
-    Boolean(targetCustomer.isSecretNpc)
+    Boolean(targetCustomer.isSecretNpc),
+    vesselCheck.isMismatch
   );
 
   // Takeout & Delivery Rider patrons leave straight through the front entrance without occupying any indoor seat!
@@ -3628,7 +4021,32 @@ export function serveCurrentCupToCustomer(
   const justCompletedQuota = !alreadyClaimedQuota && newCupsToday >= quotaTarget;
   const quotaBonus = justCompletedQuota ? DAILY_QUOTA_COMPLETION_BONUS : 0;
 
-  const grossEarned = payout.totalPayout + quotaBonus;
+  // Virtual Shift Loop progress (Shift Goal: 0/10 orders, modest completion bonus once per shift)
+  const curShift: VirtualShiftState =
+    state.virtualShift || createInitialVirtualShiftState(state.day, state.activeScenery || 'busy_street');
+  const nextShiftOrders = curShift.ordersCompleted + 1;
+  const justHitShiftQuota =
+    !curShift.quotaBonusClaimed && nextShiftOrders >= curShift.quotaTarget;
+  const shiftQuotaBonus = justHitShiftQuota ? computeShiftQuotaBonus(state) : 0;
+  const shouldOpenQuotaPrompt =
+    !curShift.quotaPromptShown &&
+    nextShiftOrders >= curShift.quotaTarget &&
+    curShift.phase === 'active';
+  const nextVirtualShift: VirtualShiftState = {
+    ...curShift,
+    ordersCompleted: nextShiftOrders,
+    quotaBonusClaimed: curShift.quotaBonusClaimed || justHitShiftQuota,
+    quotaPromptShown: curShift.quotaPromptShown || shouldOpenQuotaPrompt,
+    phase: shouldOpenQuotaPrompt ? 'quota_prompt' : curShift.phase,
+    stats: {
+      ordersServed: curShift.stats.ordersServed + 1,
+      revenueEarned: curShift.stats.revenueEarned + payout.totalPayout + shiftQuotaBonus,
+      tipsEarned: curShift.stats.tipsEarned + payout.tip,
+      quotaBonusEarned: curShift.stats.quotaBonusEarned + shiftQuotaBonus,
+    },
+  };
+
+  const grossEarned = payout.totalPayout + quotaBonus + shiftQuotaBonus;
   const newCash = state.cash + grossEarned;
   const newDailyRevenue = (isSameDay ? state.dailyRevenue : 0) + grossEarned;
   const newLifetimeGross = (state.lifetimeGrossIncome || 0) + grossEarned;
@@ -3663,6 +4081,12 @@ export function serveCurrentCupToCustomer(
   const quotaSuffix = justCompletedQuota
     ? ` · DAILY QUOTA (${quotaTarget}/${quotaTarget} CUPS) COMPLETE! +$${DAILY_QUOTA_COMPLETION_BONUS} BONUS!`
     : '';
+  const shiftQuotaSuffix = justHitShiftQuota
+    ? ` · SHIFT GOAL (${curShift.quotaTarget}/${curShift.quotaTarget}) COMPLETE! +$${shiftQuotaBonus} SHIFT BONUS!`
+    : '';
+  const wrongCupNote = vesselCheck.isMismatch
+    ? ` (Served in ${CUP_VESSEL_LABELS[vesselCheck.selectedVessel!]} instead of ${CUP_VESSEL_LABELS[vesselCheck.expectedVessel]} · -25% presentation tip)`
+    : '';
 
   const scenerySync = syncSceneryMilestones(state.unlockedSceneries || ['busy_street'], newLifetimeGross);
   const sceneryUnlockSuffix =
@@ -3679,8 +4103,8 @@ export function serveCurrentCupToCustomer(
   const speedBadge =
     payout.speedTipLabel && payout.speedTip > 0 ? ` · ${payout.speedTipLabel}` : '';
   const feedbackMsg = evaluation.isPerfect
-    ? `Ding! ${targetCustomer.customerName} picked up Perfect ${recipe.name}${pastryBadge}${takeoutLabel}! +$${payout.totalPayout}${goldenBadge}${mikmikBadge}${deliveryBadge}${secretTipBadge}${speedBadge} (incl. $${payout.tip} tip)${quotaSuffix}${unlockSuffix}${sceneryUnlockSuffix}`
-    : `Served ${recipe.name}${pastryBadge}${takeoutLabel} (${evaluation.accuracy}% match) to ${targetCustomer.customerName} for +$${payout.totalPayout}${goldenBadge}${mikmikBadge}${deliveryBadge}${secretTipBadge}.${quotaSuffix}${unlockSuffix}${sceneryUnlockSuffix}`;
+    ? `Ding! ${targetCustomer.customerName} picked up Perfect ${recipe.name}${pastryBadge}${takeoutLabel}! +$${payout.totalPayout}${goldenBadge}${mikmikBadge}${deliveryBadge}${secretTipBadge}${speedBadge} (incl. $${payout.tip} tip)${wrongCupNote}${shiftQuotaSuffix}${quotaSuffix}${unlockSuffix}${sceneryUnlockSuffix}`
+    : `Served ${recipe.name}${pastryBadge}${takeoutLabel} (${evaluation.accuracy}% match) to ${targetCustomer.customerName} for +$${payout.totalPayout}${goldenBadge}${mikmikBadge}${deliveryBadge}${secretTipBadge}.${wrongCupNote}${shiftQuotaSuffix}${quotaSuffix}${unlockSuffix}${sceneryUnlockSuffix}`;
 
   const anyCatOrCosmeticUnlock =
     catSync.newlyUnlocked.length > 0 || cosmeticSync.newlyUnlocked.length > 0;
@@ -3701,6 +4125,7 @@ export function serveCurrentCupToCustomer(
       dailyCupQuota: quotaTarget,
       quotaBonusClaimed: alreadyClaimedQuota || justCompletedQuota,
     },
+    virtualShift: nextVirtualShift,
     cupsServedToday: newCupsToday,
     totalCupsServed: newTotalCups,
     satisfactionScore: newSatisfaction,
@@ -4425,6 +4850,268 @@ export function claimLoginReward(
   };
 }
 
+export function canClaimWelcomeTrackToday(
+  state: KlasikGameState,
+  now: Date = new Date()
+): boolean {
+  const track = state.welcomeTrack || createInitialWelcomeTrackState();
+  if (track.completed || track.daysClaimed >= 7) return false;
+  const todayKey = getLocalDateKey(now);
+  return track.lastClaimDateKey !== todayKey;
+}
+
+export function claimWelcomeTrackReward(
+  state: KlasikGameState,
+  now: Date = new Date(),
+  marketBetaEnabled = true
+): KlasikGameState {
+  const track = state.welcomeTrack || createInitialWelcomeTrackState();
+  const todayKey = getLocalDateKey(now);
+
+  if (track.completed || track.daysClaimed >= 7) {
+    return claimLoginReward(state, undefined, now);
+  }
+  if (track.lastClaimDateKey === todayKey) {
+    return {
+      ...state,
+      lastActionFeedback: `Already claimed today's Welcome Reward! ${getTimeUntilMidnightLabel(now)}`,
+    };
+  }
+
+  // Cumulative (never resets on missed days!): advance to next unclaimed day 1..7
+  const nextDayNum = Math.min(7, track.daysClaimed + 1);
+  const spec =
+    WELCOME_TRACK_REWARDS.find((r) => r.day === nextDayNum) || WELCOME_TRACK_REWARDS[0];
+
+  let cashDelta = spec.cashBonus || 0;
+  let voucherDelta = 0;
+  let boosterDelta = spec.boosterShifts || 0;
+  let nextCosmetics = [...(state.unlockedCosmetics || [])];
+  let nextThemes = [...(state.unlockedInteriorThemes || ['garage_garden'])];
+  let detailNote = spec.rewardLabel;
+
+  if (spec.kind === 'restock_voucher') {
+    if (marketBetaEnabled) {
+      voucherDelta += spec.restockVouchers || 1;
+    } else {
+      const fallback = spec.duplicateFallbackCash ?? 110;
+      cashDelta += fallback;
+      detailNote = `+$${cashDelta} Cash (Market Beta off — voucher converted to cash)`;
+    }
+  } else if (spec.kind === 'cat_cosmetic' || spec.kind === 'grand_prize_cat_set') {
+    const targetIds = spec.cosmeticIds || [];
+    const missing = targetIds.filter((id) => !nextCosmetics.includes(id));
+    if (missing.length > 0) {
+      nextCosmetics = Array.from(new Set([...nextCosmetics, ...missing]));
+    } else {
+      // Duplicate protection: convert already-owned cosmetics into Cash + 1 Free Full Market Restock Voucher
+      const fallback = spec.duplicateFallbackCash ?? 180;
+      cashDelta += fallback;
+      voucherDelta += 1;
+      detailNote = `Already owned! Converted to +$${cashDelta} Cash + 1x Free Restock Voucher`;
+    }
+  } else if (spec.kind === 'interior_decor') {
+    const preferred = spec.decorThemeId || 'botanical_greenhouse';
+    const candidateThemes = [
+      preferred,
+      ...INTERIOR_THEMES_CATALOG.filter((t) => t.cost > 0 && !t.unlockedByScenery).map((t) => t.id),
+    ];
+    const unowned = candidateThemes.find((id) => !nextThemes.includes(id));
+    if (unowned) {
+      nextThemes = Array.from(new Set([...nextThemes, unowned]));
+      const themeSpec = getInteriorThemeSpec(unowned);
+      detailNote = `Unlocked ${themeSpec.name} Interior Theme!`;
+    } else {
+      // Duplicate protection: all paid interior themes owned -> Cash + 1 Free Restock Voucher
+      const fallback = spec.duplicateFallbackCash ?? 220;
+      cashDelta += fallback;
+      voucherDelta += 1;
+      detailNote = `All interior themes owned! Converted to +$${fallback} Cash + 1x Free Restock Voucher`;
+    }
+  }
+
+  const nextCash = state.cash + cashDelta;
+  const nextGross = (state.lifetimeGrossIncome || 0) + cashDelta;
+  const isGoldenUnlocked =
+    Boolean(state.goldenEspressoUnlocked) || nextGross >= GOLDEN_MACHINE_GROSS_THRESHOLD;
+  const catSync = syncCatUnlocks(state.unlockedCats, nextGross, isGoldenUnlocked);
+  const cosmeticSync = syncCatCosmeticMilestones(nextCosmetics, nextGross, isGoldenUnlocked);
+
+  const completedNow = nextDayNum >= 7;
+  const nextTrack: WelcomeTrackState = {
+    completed: completedNow,
+    daysClaimed: nextDayNum,
+    lastClaimDateKey: todayKey,
+    freeRestockVouchers: Math.max(0, (track.freeRestockVouchers || 0) + voucherDelta),
+    claimedDays: Array.from(new Set([...(track.claimedDays || []), nextDayNum])).sort((a, b) => a - b),
+  };
+
+  const nextBoosters: ActiveShiftBoosters = {
+    tipAndPatienceShiftsRemaining:
+      (state.activeShiftBoosters?.tipAndPatienceShiftsRemaining ?? 0) + boosterDelta,
+  };
+
+  return {
+    ...state,
+    cash: nextCash,
+    lifetimeGrossIncome: nextGross,
+    goldenEspressoUnlocked: isGoldenUnlocked,
+    unlockedInteriorThemes: nextThemes,
+    unlockedCats: catSync.unlockedCats,
+    secretCatsUnlocked: catSync.secretCatsUnlocked,
+    unlockedCosmetics: cosmeticSync.unlockedCosmetics,
+    welcomeTrack: nextTrack,
+    activeShiftBoosters: nextBoosters,
+    // Lock today's calendar check-in so player smoothly transitions to repeating 24h Daily Check-In tomorrow after Day 7
+    dailyLogin: {
+      ...(state.dailyLogin || {
+        lastClaimDateKey: null,
+        lastClaimTimestamp: null,
+        streakDay: 1,
+        claimedToday: false,
+      }),
+      lastClaimDateKey: todayKey,
+      lastClaimTimestamp: now.getTime(),
+      claimedToday: true,
+    },
+    hasUnseenCatUnlock:
+      spec.kind === 'cat_cosmetic' ||
+      spec.kind === 'grand_prize_cat_set' ||
+      catSync.newlyUnlocked.length > 0 ||
+      cosmeticSync.newlyUnlocked.length > 0
+        ? true
+        : state.hasUnseenCatUnlock,
+    lastActionFeedback: `Welcome Day ${nextDayNum}/7 Claimed: ${spec.title} — ${detailNote}${
+      completedNow ? ' (7-Day Welcome Complete! Repeating Daily Check-In unlocks tomorrow.)' : ''
+    }`,
+  };
+}
+
+export function consumeFreeRestockVoucher(state: KlasikGameState): KlasikGameState {
+  const track = state.welcomeTrack || createInitialWelcomeTrackState();
+  if ((track.freeRestockVouchers || 0) <= 0) {
+    return state;
+  }
+  return {
+    ...state,
+    welcomeTrack: {
+      ...track,
+      freeRestockVouchers: Math.max(0, track.freeRestockVouchers - 1),
+    },
+    lastActionFeedback:
+      'Redeemed Free Full Market Restock Voucher ($0) — all pantry bins & grinder hopper refilled!',
+  };
+}
+
+export function setLockCustomVibe(
+  state: KlasikGameState,
+  locked: boolean
+): KlasikGameState {
+  const curShift =
+    state.virtualShift || createInitialVirtualShiftState(state.day, state.activeScenery || 'busy_street');
+  return {
+    ...state,
+    virtualShift: {
+      ...curShift,
+      lockCustomVibe: locked,
+    },
+    lastActionFeedback: locked
+      ? 'Custom Vibe Locked — your chosen lighting & weather will stay fixed across shifts.'
+      : 'Dynamic Shift Lighting & Weather active — sky follows the 9:00 AM–5:00 PM shift clock.',
+  };
+}
+
+export function continueCurrentShiftAfterQuota(state: KlasikGameState): KlasikGameState {
+  const curShift =
+    state.virtualShift || createInitialVirtualShiftState(state.day, state.activeScenery || 'busy_street');
+  const nextPhase: ShiftPhase =
+    curShift.elapsedSec >= curShift.durationSec ? 'closing' : 'active';
+  return {
+    ...state,
+    virtualShift: {
+      ...curShift,
+      phase: nextPhase,
+      quotaPromptShown: true,
+    },
+    lastActionFeedback:
+      nextPhase === 'closing'
+        ? 'Continuing until the last patron finishes up!'
+        : 'Keeping the cafe open for extra tips until 5:00 PM!',
+  };
+}
+
+export function startNextVirtualShift(
+  state: KlasikGameState,
+  rng: () => number = Math.random
+): KlasikGameState {
+  const curShift =
+    state.virtualShift || createInitialVirtualShiftState(state.day, state.activeScenery || 'busy_street');
+  const nextShiftNumber = curShift.shiftNumber + 1;
+  const activeSceneryId: SceneryId = state.activeScenery || 'busy_street';
+  const nextWeatherProfile = rollShiftWeatherProfile(activeSceneryId, rng);
+  const nextShift = createInitialVirtualShiftState(
+    nextShiftNumber,
+    activeSceneryId,
+    curShift.lockCustomVibe,
+    nextWeatherProfile
+  );
+
+  // Decrement multi-shift booster if one was active during the shift that just ended
+  const curBoosters = state.activeShiftBoosters?.tipAndPatienceShiftsRemaining ?? 0;
+  const nextBoosters: ActiveShiftBoosters = {
+    tipAndPatienceShiftsRemaining: Math.max(0, curBoosters > 0 ? curBoosters - 1 : 0),
+  };
+
+  // Update dynamic weather for the new 9:00 AM opening unless Lock Custom Vibe is enabled
+  let nextWeather = state.weather;
+  let nextIsRaining = state.isRaining;
+  let nextIsSnowing = state.isSnowing;
+  let nextClimate = state.climateState;
+  if (!curShift.lockCustomVibe) {
+    nextIsSnowing = nextWeatherProfile === 'snowy' || isAlwaysWinterScenery(activeSceneryId);
+    nextIsRaining = !nextIsSnowing && nextWeatherProfile === 'rainy';
+    nextWeather = resolveCompositeWeather('morning', nextIsRaining);
+    nextClimate = resolveClimateState(
+      activeSceneryId,
+      nextIsSnowing ? 'snow' : nextIsRaining ? 'rain' : 'clear',
+      nextIsSnowing
+    );
+  }
+
+  const activePack =
+    state.customerSkinPacks.find((p) => p.id === state.activeCustomerSkinPack) ||
+    INITIAL_CUSTOMER_SKIN_PACKS[0];
+  const openingCustomer = spawnCustomerOrder(
+    nextShiftNumber,
+    1,
+    activePack.paletteColors,
+    rng,
+    activeSceneryId
+  );
+
+  return {
+    ...state,
+    phase: 'playing',
+    day: nextShiftNumber,
+    activeStation: 2,
+    weather: nextWeather,
+    isRaining: nextIsRaining,
+    isSnowing: nextIsSnowing,
+    climateState: nextClimate,
+    virtualShift: nextShift,
+    activeShiftBoosters: nextBoosters,
+    currentCup: createEmptyCup(),
+    preparedPastry: null,
+    preparedPastryCreatedAt: null,
+    activeStepLock: null,
+    waveCustomersRemaining: 2,
+    nextCustomerSpawnTimer: 5,
+    customers: [openingCustomer],
+    pinnedOrderId: openingCustomer.id,
+    lastActionFeedback: `Shift #${nextShiftNumber} Open (9:00 AM · ${nextWeatherProfile.replace('_', ' ')}). Goal: ${nextShift.quotaTarget} orders!`,
+  };
+}
+
 export function reachGoldenMachineMilestone(state: KlasikGameState): KlasikGameState {
   const newGross = Math.max(state.lifetimeGrossIncome, GOLDEN_MACHINE_GROSS_THRESHOLD);
   const updatedSkins = state.equipmentSkins.map((s) =>
@@ -4471,6 +5158,12 @@ export function advanceSimulationTick(
   options: SimulationTickOptions = {}
 ): KlasikGameState {
   if (state.phase !== 'playing') return state;
+  const curShift: VirtualShiftState =
+    state.virtualShift || createInitialVirtualShiftState(state.day, state.activeScenery || 'busy_street');
+  // Freeze simulation completely while Shift Quota Prompt or Shift Summary modal is open
+  if (curShift.phase === 'quota_prompt' || curShift.phase === 'summary') {
+    return state;
+  }
   // Pause countdowns completely while informational modals (Settings/Upgrades/Customize/Audio/etc.) are open
   if (
     options.modalOpen &&
@@ -4491,6 +5184,8 @@ export function advanceSimulationTick(
   const equippedCat = getCafeCatSpec(state.equippedCatId);
   const isLiloActive = Boolean(equippedCat.disablesMoodMeter);
   const catMoodDrainMult = equippedCat.moodDrainMultiplier ?? 1.0;
+  const boosterPatienceMult =
+    (state.activeShiftBoosters?.tipAndPatienceShiftsRemaining ?? 0) > 0 ? 0.75 : 1.0;
   const moodTickScale =
     state.mode === 'zen' ||
     isLiloActive ||
@@ -4498,7 +5193,22 @@ export function advanceSimulationTick(
     options.outdoorOverlookOpen ||
     options.tutorialActive
       ? 0
-      : upgradeGrace * modalTimeScale * catMoodDrainMult;
+      : upgradeGrace * modalTimeScale * catMoodDrainMult * boosterPatienceMult;
+
+  // Virtual Shift clock freezes whenever ANY modal, recipe book, cat station, outdoor overlook, or tutorial is open!
+  const shiftClockPaused = Boolean(
+    options.modalOpen ||
+      options.isRecipeBookOpen ||
+      options.catStationOpen ||
+      options.outdoorOverlookOpen ||
+      options.tutorialActive
+  );
+  const nextShiftElapsed = shiftClockPaused
+    ? curShift.elapsedSec
+    : Math.min(curShift.durationSec, curShift.elapsedSec + dt);
+  const reachedClosingBell =
+    curShift.phase === 'active' && nextShiftElapsed >= curShift.durationSec;
+  let nextShiftPhase: ShiftPhase = reachedClosingBell ? 'closing' : curShift.phase;
 
   let bonusTableTip = 0;
   let tipMessage: string | null = null;
@@ -4734,7 +5444,10 @@ export function advanceSimulationTick(
     return attachPatronOutfit(custOrder);
   };
 
+  // Halt new customer arrivals during 5:00 PM soft-close ('closing') until last patron exits!
+  const allowNewSpawns = nextShiftPhase === 'active';
   if (
+    allowNewSpawns &&
     orderingCount < MAX_QUEUE &&
     waveRemaining > 0 &&
     spawnTimer <= 0 &&
@@ -4752,6 +5465,7 @@ export function advanceSimulationTick(
         : `${newlyArrived.customerName} walked in through the Garage Garden door!`;
     }
   } else if (
+    allowNewSpawns &&
     orderingCount === 0 &&
     waveRemaining <= 0 &&
     spawnTimer <= 0 &&
@@ -4767,6 +5481,37 @@ export function advanceSimulationTick(
         : `New wave arriving: ${firstOfNewWave.customerName} walked in!`;
     }
   }
+
+  // Soft-close completion: once 5:00 PM closing bell rang and the last patron exits, open Shift Summary!
+  if (nextShiftPhase === 'closing' && nextCustomers.length === 0) {
+    nextShiftPhase = 'summary';
+  }
+  if (reachedClosingBell && !tipMessage) {
+    tipMessage = '5:00 PM Closing Bell! No new walk-ins — finish serving remaining patrons to close the shift.';
+  }
+
+  // Dynamic Shift Weather & Sky sync (skipped whenever player toggled Lock Custom Vibe!)
+  let nextWeather = state.weather;
+  let nextIsRaining = state.isRaining;
+  let nextIsSnowing = state.isSnowing;
+  if (!curShift.lockCustomVibe) {
+    const normT = getVirtualShiftNormalizedTime({
+      elapsedSec: nextShiftElapsed,
+      durationSec: curShift.durationSec,
+    });
+    const shiftTod = resolveVirtualShiftTimeOfDay(normT);
+    const rainIntensity = getVirtualShiftRainIntensity(curShift.weatherProfile, normT);
+    nextIsSnowing =
+      curShift.weatherProfile === 'snowy' || isAlwaysWinterScenery(activeSceneryId);
+    nextIsRaining = !nextIsSnowing && rainIntensity > 0.08;
+    nextWeather = resolveCompositeWeather(shiftTod, nextIsRaining);
+  }
+
+  const nextVirtualShift: VirtualShiftState = {
+    ...curShift,
+    elapsedSec: nextShiftElapsed,
+    phase: nextShiftPhase,
+  };
 
   // Phase 1 V2: Continuous real-time 24-hour owner loop — NEVER forcibly end the game after 5 minutes!
   const nextShiftTime = state.shiftTimeRemaining;
@@ -4798,6 +5543,10 @@ export function advanceSimulationTick(
   return {
     ...state,
     phase: nextPhase,
+    weather: nextWeather,
+    isRaining: nextIsRaining,
+    isSnowing: nextIsSnowing,
+    virtualShift: nextVirtualShift,
     cash: state.cash + bonusTableTip,
     lifetimeGrossIncome: newLifetimeGross,
     dailyRevenue: state.dailyRevenue + bonusTableTip,
@@ -4907,6 +5656,9 @@ export function exportSaveJson(state: KlasikGameState): string {
         dailyOrderQuota: state.dailyOrderQuota,
         dailyQuota: state.dailyQuota,
         dailyLogin: state.dailyLogin,
+        virtualShift: state.virtualShift,
+        welcomeTrack: state.welcomeTrack,
+        activeShiftBoosters: state.activeShiftBoosters,
         cupsServedToday: state.cupsServedToday,
         quotaBonusAwarded: state.quotaBonusAwarded,
         totalCupsServed: state.totalCupsServed,
@@ -5224,6 +5976,62 @@ export function importSaveJson(jsonStr: string): KlasikGameState | null {
       cupsServedToday: restoredCupsToday,
       quotaBonusAwarded: restoredQuotaClaimed,
       dailyLogin: restoredLoginState,
+      virtualShift:
+        d.virtualShift && typeof d.virtualShift === 'object'
+          ? {
+              ...createInitialVirtualShiftState(restoredDay, restoredActiveScenery),
+              ...d.virtualShift,
+              durationSec: VIRTUAL_SHIFT_DURATION_SEC,
+              quotaTarget: VIRTUAL_SHIFT_ORDER_QUOTA,
+              phase:
+                d.virtualShift.phase === 'closing' ||
+                d.virtualShift.phase === 'quota_prompt' ||
+                d.virtualShift.phase === 'summary'
+                  ? d.virtualShift.phase
+                  : 'active',
+              elapsedSec: Math.max(
+                0,
+                Math.min(
+                  VIRTUAL_SHIFT_DURATION_SEC,
+                  Number(d.virtualShift.elapsedSec) || 0
+                )
+              ),
+              ordersCompleted: Math.max(0, Math.floor(Number(d.virtualShift.ordersCompleted) || 0)),
+              lockCustomVibe: Boolean(d.virtualShift.lockCustomVibe),
+              stats: {
+                ordersServed: Math.max(0, Math.floor(Number(d.virtualShift.stats?.ordersServed) || 0)),
+                revenueEarned: Math.max(0, Math.floor(Number(d.virtualShift.stats?.revenueEarned) || 0)),
+                tipsEarned: Math.max(0, Math.floor(Number(d.virtualShift.stats?.tipsEarned) || 0)),
+                quotaBonusEarned: Math.max(0, Math.floor(Number(d.virtualShift.stats?.quotaBonusEarned) || 0)),
+              },
+            }
+          : createInitialVirtualShiftState(restoredDay, restoredActiveScenery),
+      welcomeTrack:
+        d.welcomeTrack && typeof d.welcomeTrack === 'object'
+          ? {
+              completed: Boolean(d.welcomeTrack.completed),
+              daysClaimed: Math.max(0, Math.min(7, Math.floor(Number(d.welcomeTrack.daysClaimed) || 0))),
+              lastClaimDateKey:
+                typeof d.welcomeTrack.lastClaimDateKey === 'string'
+                  ? d.welcomeTrack.lastClaimDateKey
+                  : null,
+              freeRestockVouchers: Math.max(
+                0,
+                Math.floor(Number(d.welcomeTrack.freeRestockVouchers) || 0)
+              ),
+              claimedDays: Array.isArray(d.welcomeTrack.claimedDays)
+                ? d.welcomeTrack.claimedDays.filter(
+                    (n: unknown): n is number => typeof n === 'number' && n >= 1 && n <= 7
+                  )
+                : [],
+            }
+          : createInitialWelcomeTrackState(), // Grandfather legacy saves into 7-Day Welcome Track!
+      activeShiftBoosters: {
+        tipAndPatienceShiftsRemaining: Math.max(
+          0,
+          Math.floor(Number(d.activeShiftBoosters?.tipAndPatienceShiftsRemaining) || 0)
+        ),
+      },
       totalCupsServed: typeof d.totalCupsServed === 'number' ? d.totalCupsServed : 0,
       activeShiftSeconds: typeof d.activeShiftSeconds === 'number' ? d.activeShiftSeconds : 0,
       satisfactionScore: typeof d.satisfactionScore === 'number' ? d.satisfactionScore : 100,

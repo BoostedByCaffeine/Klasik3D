@@ -16,6 +16,7 @@ import {
   getStepDurationMs,
   calculateDrinkPayout,
   performCupAction,
+  selectCupVessel,
   serveCurrentCupToCustomer,
   purchaseUpgrade,
   claimLoginReward,
@@ -247,7 +248,14 @@ test('performCupAction enforces strict sequential step order and blocks prematur
   state = acceptCustomerOrder(state, 'cust-initial-1');
   const initialCash = state.cash;
 
-  // 1. Attempting to serve an empty/incomplete cup MUST be blocked with $0 cash awarded!
+  // 1. Attempting to serve without picking a cup MUST be blocked with $0 cash awarded!
+  state = serveCurrentCupToCustomer(state);
+  assert.equal(state.cash, initialCash);
+  assert.equal(state.cupsServedToday, 0);
+  assert.ok(state.lastActionFeedback.includes('Pick a cup first'));
+
+  // Step 0: Pick matching Ceramic Mug; serving an empty mug is still blocked with Drink incomplete!
+  state = selectCupVessel(state, 'hot-mug');
   state = serveCurrentCupToCustomer(state);
   assert.equal(state.cash, initialCash);
   assert.equal(state.cupsServedToday, 0);
@@ -289,6 +297,7 @@ test('validateDrinkForServe and serveCurrentCupToCustomer penalize wrong ingredi
 
   // Maya ordered a hot Garage Velvet Latte (no syrup, no ice). Add all base steps + unrequested Chocolate syrup!
   state.currentCup = {
+    selectedVessel: 'hot-mug',
     hasGrounds: true,
     isTamped: true,
     hasEspresso: true,
@@ -340,6 +349,7 @@ test('performCupAction steep_tea brews Artisanal Tea & Cold Refreshers step-by-s
   // Accept & Pin Customer 3 (Sora - ordering Earl Grey Vanilla London Fog)
   state = acceptCustomerOrder(state, 'cust-initial-3');
   state.pinnedOrderId = 'cust-initial-3';
+  state = selectCupVessel(state, 'hot-mug');
 
   state = performCupAction(state, 'quick_brew_step'); // steep_tea at Station 4
   assert.equal(state.currentCup.hasSteepedTea, true);
@@ -428,6 +438,7 @@ test('serveCurrentCupToCustomer seats the served customer at a Garage Garden tab
   state = acceptCustomerOrder(state, 'cust-initial-1');
   state.cupsServedToday = state.dailyOrderQuota - 1;
   state.currentCup = {
+    selectedVessel: 'hot-mug',
     hasGrounds: true,
     isTamped: true,
     hasEspresso: true,
@@ -773,6 +784,7 @@ test('Phase 6: every Garage-Garden lounge table and chair is strictly clear of t
 test('Phase 2 Anti-Exploit: authoritative single-flight step lock blocks rapid-tap shortcuts & serves until duration expires', () => {
   let state = createInitialGameState();
   state = acceptCustomerOrder(state, 'cust-initial-1');
+  state = selectCupVessel(state, 'hot-mug');
   const t0 = 10_000;
 
   // Create an active lock for 'grind' (1800ms on starter equipment)
@@ -797,6 +809,7 @@ test('Phase 2 Anti-Exploit: authoritative single-flight step lock blocks rapid-t
   const readyLocked = {
     ...state,
     currentCup: {
+      selectedVessel: 'hot-mug' as const,
       hasGrounds: true,
       isTamped: true,
       hasEspresso: true,
@@ -879,6 +892,7 @@ test('Phase 2: serving a Takeout order routes the customer straight to departing
   state = acceptCustomerOrder(state, 'cust-initial-2');
   state.pinnedOrderId = 'cust-initial-2';
   state.currentCup = {
+    selectedVessel: 'iced-takeout',
     hasGrounds: true,
     isTamped: true,
     hasEspresso: true,
@@ -1293,7 +1307,8 @@ test('V2 Phase 6: Pastries catalog has 3 pastries and preparePastry is 100% deco
   state.customers = state.customers.map((c) =>
     c.id === 'cust-initial-1' ? { ...c, requestedPastry: 'miata-cake' as const } : c
   );
-  // Start brewing coffee (Grind + Tamp)
+  // Start brewing coffee (Pick Cup + Grind + Tamp)
+  state = selectCupVessel(state, 'hot-mug');
   state = performCupAction(state, 'grind');
   state = performCupAction(state, 'tamp');
   assert.equal(state.currentCup.hasGrounds, true);
@@ -1338,6 +1353,7 @@ test('V2 Phase 7: Delivery Rider spawns as takeout + pastry + variant uniform an
   state.pinnedOrderId = riderAccepted.id;
   const rec = getRecipeById(riderAccepted.recipeId);
   state.currentCup = {
+    selectedVessel: getOrderVesselType(riderAccepted, rec),
     hasGrounds: rec.needsEspresso,
     isTamped: rec.needsEspresso,
     hasEspresso: rec.needsEspresso,
@@ -1402,6 +1418,7 @@ test('Expansion Phase 1: returnPreparedPastry clears plated pastry back to displ
   state.customers = state.customers.map((c) =>
     c.id === 'cust-initial-1' ? { ...c, requestedPastry: 'miata-cake' as const } : c
   );
+  state = selectCupVessel(state, 'hot-mug');
   state = performCupAction(state, 'grind');
   state = preparePastry(state, 'miata-cake');
   const cashBefore = state.cash;
@@ -1492,7 +1509,7 @@ test('Expansion Phase 3: New cats Amby ($1,500), Gigi ($500 kitten), and Secret 
 
 test('Expansion Phase 4: Adaptive Cat Cosmetics, CAT_FIT_PROFILES, Dinosaur Costume 9/9 Meta-Unlock, and full_suit override work cleanly', () => {
   assert.equal(BASE_CAT_COSMETIC_IDS.length, 9);
-  assert.equal(CAT_COSMETICS_CATALOG.length, 25);
+  assert.equal(CAT_COSMETICS_CATALOG.length, 28);
   assert.equal(BERET_REVENUE_MILESTONE, 10000);
   assert.equal(MONOCLE_REVENUE_MILESTONE, 50000);
 
@@ -2338,6 +2355,7 @@ test('Extended Detail Polish Phase 2: Pre-acceptance order crafting & serve anti
   acceptedState = {
     ...acceptedState,
     currentCup: {
+      selectedVessel: 'hot-mug',
       hasGrounds: true,
       isTamped: true,
       hasEspresso: true,
@@ -2354,6 +2372,7 @@ test('Extended Detail Polish Phase 2: Pre-acceptance order crafting & serve anti
 
   // Anti-stashing cap: with 1 accepted drink-only order and 1 active cup in progress, cannot also stash a pastry
   let normalState = acceptCustomerOrder(state, 'cust-initial-1');
+  normalState = selectCupVessel(normalState, 'hot-mug');
   normalState = performCupAction(normalState, 'grind');
   assert.equal(normalState.currentCup.hasGrounds, true);
   const stashedPastry = preparePastry(normalState, 'croissant');
@@ -2819,6 +2838,7 @@ test('Optimization Batch: Customer dynamic facial expressions react to mood mete
     c.id === 'cust-initial-1' ? { ...c, mood: 82, patience: 82 } : c
   );
   state.currentCup = {
+    selectedVessel: 'hot-mug',
     hasGrounds: true,
     isTamped: true,
     hasEspresso: true,

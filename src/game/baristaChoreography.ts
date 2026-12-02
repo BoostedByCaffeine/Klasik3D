@@ -1,4 +1,142 @@
-import type { BaristaStationId } from './rules';
+import type { BaristaStationId, CupBuildState, DrinkRecipe } from './rules';
+
+export interface IngredientLiquidColorSpec {
+  baseHex: number;
+  cremaHex: number;
+  streamHex: number;
+}
+
+/**
+ * Fix #5: Single-source-of-truth liquid color mapping shared between live pouring streams
+ * and the dynamic cup liquid shader from frame 0.
+ */
+export function getIngredientLiquidColor(
+  ingredientId: 'espresso' | 'tea' | 'milk' | 'syrup' | 'water' | string,
+  recipe?: Pick<DrinkRecipe, 'id' | 'name' | 'syrup' | 'needsTeaSteep' | 'colorHex'> | null
+): IngredientLiquidColorSpec {
+  const idLower = (recipe?.id || '').toLowerCase();
+  const nameLower = (recipe?.name || '').toLowerCase();
+  const key = (ingredientId || '').toLowerCase();
+
+  if (key === 'espresso' || key === 'pull_espresso') {
+    return { baseHex: 0x3b2114, cremaHex: 0x9c6537, streamHex: 0x4b2a17 };
+  }
+  if (key === 'milk' || key === 'steam_milk') {
+    return { baseHex: 0xf6f1e7, cremaHex: 0xfffaf0, streamHex: 0xf7f2e8 };
+  }
+  const syrup: string = recipe?.syrup || 'none';
+  if (key === 'syrup' || key === 'add_syrup') {
+    if (syrup === 'caramel') return { baseHex: 0xc2782d, cremaHex: 0xdca055, streamHex: 0xc2782d };
+    if (syrup === 'vanilla') return { baseHex: 0xf5e6c4, cremaHex: 0xfff6de, streamHex: 0xf0ddb0 };
+    if (syrup === 'chocolate') return { baseHex: 0x4a2511, cremaHex: 0x734125, streamHex: 0x4e2813 };
+    if (syrup === 'matcha') return { baseHex: 0x6e9f4a, cremaHex: 0x8ebc69, streamHex: 0x6e9f4a };
+    if (syrup === 'brown_sugar') return { baseHex: 0x7c3f14, cremaHex: 0xa6612d, streamHex: 0x834416 };
+    if (syrup === 'honey') return { baseHex: 0xd99b26, cremaHex: 0xf2c14e, streamHex: 0xd99b26 };
+    if (syrup === 'yuzu') return { baseHex: 0xeab308, cremaHex: 0xfacc15, streamHex: 0xeab308 };
+    if (syrup === 'berry') return { baseHex: 0xbe123c, cremaHex: 0xe11d48, streamHex: 0xbe123c };
+    return { baseHex: 0xc2782d, cremaHex: 0xdca055, streamHex: 0xc2782d };
+  }
+  if (key === 'tea' || key === 'steep_tea') {
+    if (idLower.includes('matcha') || nameLower.includes('matcha') || syrup === 'matcha') {
+      return { baseHex: 0x6e9f4a, cremaHex: 0x8ebc69, streamHex: 0x6e9f4a };
+    }
+    if (
+      idLower.includes('hibiscus') ||
+      idLower.includes('berry') ||
+      nameLower.includes('hibiscus') ||
+      nameLower.includes('berry') ||
+      syrup === 'berry'
+    ) {
+      return { baseHex: 0xbe123c, cremaHex: 0xe11d48, streamHex: 0xbe123c };
+    }
+    if (
+      idLower.includes('yuzu') ||
+      idLower.includes('citrus') ||
+      idLower.includes('lemon') ||
+      nameLower.includes('yuzu') ||
+      nameLower.includes('citrus') ||
+      syrup === 'yuzu'
+    ) {
+      return { baseHex: 0xeab308, cremaHex: 0xfacc15, streamHex: 0xeab308 };
+    }
+    if (
+      idLower.includes('green') ||
+      idLower.includes('jasmine') ||
+      nameLower.includes('green') ||
+      nameLower.includes('jasmine')
+    ) {
+      return { baseHex: 0x74a852, cremaHex: 0x99c478, streamHex: 0x74a852 };
+    }
+    // Classic Black Tea / Chai / Earl Grey / Thai Tea / Roasted Oolong (rich amber-mahogany)
+    return { baseHex: 0xb56324, cremaHex: 0xd68843, streamHex: 0xb56324 };
+  }
+  return { baseHex: 0xb56324, cremaHex: 0xd68843, streamHex: 0xb56324 };
+}
+
+/**
+ * Fix #2: Calibrated normalized cup liquid fill level (0..1) across all 4 cup vessels.
+ * - Pure Steep Tea (no milk): fills smoothly up to 0.92 (~92% full cup!).
+ * - Steep Tea + Milk/Add-ons: fills to 0.70 on steep, rising to 0.94 when milk/ice finishes.
+ * - Pure Espresso: 0.56; Espresso + Milk: 0.95; Espresso + Ice: 0.86.
+ */
+export function computeRecipeNormalizedLiquidFill(
+  cup: Pick<CupBuildState, 'hasEspresso' | 'hasSteepedTea' | 'hasSteamedMilk' | 'hasIce' | 'syrup'>,
+  recipe?: Pick<DrinkRecipe, 'needsEspresso' | 'needsTeaSteep' | 'needsSteamedMilk' | 'needsIce'> | null,
+  stepAnimType?: string | null,
+  stepAnimProgress = 0
+): number {
+  const animP = Math.max(0, Math.min(1, stepAnimProgress));
+  const isPureTeaRecipe =
+    Boolean(recipe?.needsTeaSteep) && !recipe?.needsSteamedMilk && !recipe?.needsEspresso;
+  const isTeaMilkRecipe =
+    Boolean(recipe?.needsTeaSteep) && Boolean(recipe?.needsSteamedMilk);
+  const hasTea = Boolean(cup.hasSteepedTea);
+  const hasMilk = Boolean(cup.hasSteamedMilk);
+
+  // Live pouring ramp during active steep_tea animation
+  if (stepAnimType === 'steep_tea') {
+    const startFill = cup.hasEspresso ? 0.42 : cup.syrup !== 'none' ? 0.14 : 0.08;
+    const targetSteepFill = isPureTeaRecipe ? 0.92 : isTeaMilkRecipe ? 0.7 : 0.92;
+    const pourU = Math.max(0, Math.min(1, (animP - 0.22) / 0.56));
+    return startFill + (targetSteepFill - startFill) * pourU;
+  }
+
+  // Live pouring ramp during active steam_milk animation
+  if (stepAnimType === 'steam_milk') {
+    const baseFill = hasTea ? 0.7 : cup.hasEspresso ? (cup.hasIce ? 0.54 : 0.46) : 0.14;
+    const targetMilkFill = hasTea ? 0.94 : 0.95;
+    const pourU = Math.max(0, Math.min(1, (animP - 0.48) / 0.36));
+    return baseFill + (targetMilkFill - baseFill) * pourU;
+  }
+
+  // Static steady-state fill level
+  let level = 0;
+  if (hasTea) {
+    if (hasMilk) {
+      level = 0.94;
+    } else if (isPureTeaRecipe || (!recipe && !cup.hasEspresso)) {
+      level = 0.92;
+    } else if (isTeaMilkRecipe) {
+      level = cup.hasIce || cup.syrup !== 'none' ? 0.74 : 0.7;
+    } else {
+      level = 0.92;
+    }
+  } else if (cup.hasEspresso) {
+    if (hasMilk) {
+      level = 0.95;
+    } else if (cup.hasIce) {
+      level = 0.86;
+    } else {
+      level = cup.syrup !== 'none' ? 0.64 : 0.56;
+    }
+  } else if (hasMilk) {
+    level = 0.9;
+  } else if (cup.syrup !== 'none') {
+    level = 0.22;
+  }
+
+  return Math.max(0, Math.min(0.96, level));
+}
 
 export interface Vec3Like {
   x: number;

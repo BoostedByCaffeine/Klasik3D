@@ -5,11 +5,49 @@ export type DeliveryArrivalPhase = 'approaching' | 'dismount_carry' | 'returning
 /** World position of the Side Bar Counter Hand-Off Shelf mounted off the east end of the barista counter (zero customer obstruction). */
 export const SIDE_SHELF_WORLD_POS = { x: 3.29, y: 0.99, z: 0.20 } as const;
 
+/** Front glass cafe entrance doorway center (x = -1.15, z = -6.20). */
+export const CAFE_DOORWAY_POS = { x: -1.15, z: -6.20 } as const;
+
+export interface WaypointXZ {
+  x: number;
+  z: number;
+}
+
+export interface ObstacleBoxXZ {
+  id: string;
+  minX: number;
+  maxX: number;
+  minZ: number;
+  maxZ: number;
+}
+
+/**
+ * Fix #7: Solid cafe walls (excluding the front doorway gap at x in [-1.80, -0.50]) and interior
+ * tables/bar obstacles used by automated trajectory clearance checks.
+ */
+export const CAFE_WALL_AND_FURNITURE_OBSTACLES: readonly ObstacleBoxXZ[] = [
+  // Front wall west of doorway
+  { id: 'front_wall_west', minX: -6.4, maxX: -1.85, minZ: -6.38, maxZ: -6.02 },
+  // Front wall east of doorway (large picture windows)
+  { id: 'front_wall_east', minX: -0.45, maxX: 6.4, minZ: -6.38, maxZ: -6.02 },
+  // East exterior wall
+  { id: 'east_wall', minX: 5.95, maxX: 6.45, minZ: -6.38, maxZ: 5.0 },
+  // West exterior wall
+  { id: 'west_wall', minX: -6.45, maxX: -5.95, minZ: -6.38, maxZ: 5.0 },
+  // Miata showcase bay (west-front lounge)
+  { id: 'miata_bay', minX: -5.6, maxX: -2.05, minZ: -5.2, maxZ: -1.6 },
+  // Interior guest lounge tables (right side)
+  { id: 'table_ne', minX: 1.75, maxX: 3.15, minZ: -5.1, maxZ: -3.7 },
+  { id: 'table_se', minX: 1.75, maxX: 3.15, minZ: -3.3, maxZ: -2.15 },
+  // Main espresso counter body (barista counter)
+  { id: 'main_counter', minX: -2.55, maxX: 2.35, minZ: -0.35, maxZ: 1.15 },
+];
+
 export interface DeliveryArrivalState {
   phase: DeliveryArrivalPhase;
   /** World X position of the delivery vehicle along the front cafe curb. */
   vehicleX: number;
-  /** World Z position of the delivery vehicle (clearly visible through front windows). */
+  /** World Z position of the delivery vehicle (strictly on road/curb z <= -7.65!). */
   vehicleZ: number;
   /** Vertical hover/suspension bob offset for the vehicle. */
   vehicleBobY: number;
@@ -37,17 +75,30 @@ export interface DeliveryArrivalState {
   crateOnVehicle: boolean;
   /** Hover drone underside claw drop offset (0 = tucked, >0 = extended downward during drop-off). */
   droneDropOffset: number;
+  /** Fix #7: True whenever the courier/drone is passing through the front entrance doorway so the glass door swings open! */
+  doorwayTransitActive: boolean;
 }
 
 const START_X = -15.8;
 const PARK_X = 3.55;
 const EXIT_X = 16.5;
 const CURB_Z = -8.65;
-// Courier steps off outside the east-front window and walks cleanly down the east side-bar apron
-// straight to the Side Bar Counter Hand-Off Shelf (x = 3.29, z = 0.20), completely clear of customer tables & queue!
-const SHELF_APPROACH_OFFSET_X = 0.35; // world x = 3.90 (beside the shelf at x = 3.29)
-const SHELF_APPROACH_OFFSET_Z = 8.45; // world z = -0.20 (right in front of the side bar hand-off shelf)
-const CURB_SIDE_Z = 0.65;
+
+/**
+ * Fix #7: Anti-clipping world-space polyline from parked curbside vehicle -> sidewalk ->
+ * front glass cafe doorway (-1.15, -6.20) -> open center-east interior aisle -> Side Bar Counter Hand-Off Shelf.
+ * Every segment strictly avoids front glass walls, Miata showcase bay, guest lounge tables, and main counter!
+ */
+export const DELIVERY_COURIER_WAYPOINTS: readonly WaypointXZ[] = [
+  { x: PARK_X, z: -7.85 },      // P0: Curb dismount beside parked vehicle
+  { x: -1.15, z: -7.75 },       // P1: Walk west along exterior sidewalk to entrance apron
+  { x: -1.15, z: -6.20 },       // P2: Pass squarely through front glass doorway (triggers door open!)
+  { x: -1.15, z: -4.85 },       // P3: Step cleanly inside front entrance mat
+  { x: 0.45, z: -4.60 },        // P4: Angle into wide open center aisle (clears Miata bay & east tables)
+  { x: 0.45, z: -1.60 },        // P5: Walk south down open aisle toward barista bar
+  { x: 3.15, z: -1.60 },        // P6: Turn east in front of bar toward east side hand-off apron
+  { x: 3.55, z: -0.20 },        // P7: Arrive right beside Side Bar Counter Hand-Off Shelf (x = 3.29, z = 0.20)
+];
 
 function clamp01(v: number): number {
   return Math.max(0, Math.min(1, v));
@@ -58,12 +109,67 @@ function smoothstep(t: number): number {
   return x * x * (3 - 2 * x);
 }
 
+interface PolylineSample {
+  x: number;
+  z: number;
+  yaw: number;
+}
+
+function samplePolylineArcLength(
+  points: readonly WaypointXZ[],
+  tNorm: number,
+  reverse = false
+): PolylineSample {
+  const pts = reverse ? [...points].reverse() : points;
+  if (pts.length === 0) return { x: 0, z: 0, yaw: 0 };
+  if (pts.length === 1) return { x: pts[0].x, z: pts[0].z, yaw: 0 };
+
+  const segLengths: number[] = [];
+  let totalLen = 0;
+  for (let i = 0; i < pts.length - 1; i++) {
+    const len = Math.hypot(pts[i + 1].x - pts[i].x, pts[i + 1].z - pts[i].z);
+    segLengths.push(len);
+    totalLen += len;
+  }
+
+  const targetDist = clamp01(tNorm) * totalLen;
+  let accum = 0;
+  for (let i = 0; i < segLengths.length; i++) {
+    const segLen = segLengths[i];
+    if (accum + segLen >= targetDist || i === segLengths.length - 1) {
+      const localT = segLen > 1e-6 ? clamp01((targetDist - accum) / segLen) : 0;
+      const a = pts[i];
+      const b = pts[i + 1];
+      const dx = b.x - a.x;
+      const dz = b.z - a.z;
+      return {
+        x: a.x + dx * localT,
+        z: a.z + dz * localT,
+        yaw: Math.atan2(dx, dz),
+      };
+    }
+    accum += segLen;
+  }
+
+  const last = pts[pts.length - 1];
+  const prev = pts[pts.length - 2];
+  return {
+    x: last.x,
+    z: last.z,
+    yaw: Math.atan2(last.x - prev.x, last.z - prev.z),
+  };
+}
+
+function isNearCafeDoorway(worldX: number, worldZ: number): boolean {
+  return Math.hypot(worldX - CAFE_DOORWAY_POS.x, worldZ - CAFE_DOORWAY_POS.z) <= 1.35;
+}
+
 /**
  * Pure deterministic choreographer for online supply delivery arrivals.
  * Splits normalized deliveryProgress (0..1) into 4 crisp visible phases:
- *  - 0.00..0.42: Vehicle glides in along the curb (rider properly seated!) and brakes outside the east-front showcase window.
- *  - 0.42..0.72: Kickstand deploys; courier dismounts carrying crate along the east side-bar aisle to the Side Bar Counter Hand-Off Shelf.
- *  - 0.72..0.86: Crate rests on the Side Bar Counter Hand-Off Shelf; courier walks back and remounts seated.
+ *  - 0.00..0.42: Vehicle glides in along the curb (z = -8.65, rider properly seated!) and brakes outside the east-front showcase window.
+ *  - 0.42..0.72: Kickstand deploys; courier dismounts carrying crate via sidewalk -> front cafe doorway (-1.15, -6.20) -> open interior aisle -> Side Bar Counter Hand-Off Shelf.
+ *  - 0.72..0.86: Crate rests on the Side Bar Counter Hand-Off Shelf; courier walks back along exact doorway route and remounts seated.
  *  - 0.86..1.00: Kickstand retracts; courier rides smoothly away along the street out of frame.
  */
 export function resolveDeliveryArrivalState(
@@ -73,7 +179,7 @@ export function resolveDeliveryArrivalState(
 ): DeliveryArrivalState {
   const p = clamp01(deliveryProgress);
 
-  // Hover drone stays airborne, glides to east curb/side pass, lowers supply pod via magnetic claws, ascends & flies away
+  // Hover drone routes cleanly through the open front doorway corridor (NEVER piercing glass walls!)
   if (courierStyle === 'hover_drone') {
     if (p < 0.44) {
       const t = p / 0.44;
@@ -96,15 +202,19 @@ export function resolveDeliveryArrivalState(
         carryCrateInHands: false,
         crateOnVehicle: true,
         droneDropOffset: 0,
+        doorwayTransitActive: false,
       };
     }
     if (p < 0.74) {
-      const t = smoothstep((p - 0.44) / 0.30);
+      const raw = (p - 0.44) / 0.30;
+      const flyT = smoothstep(Math.min(1, raw / 0.85));
+      const dropT = smoothstep((raw - 0.80) / 0.20);
+      const pos = samplePolylineArcLength(DELIVERY_COURIER_WAYPOINTS, flyT, false);
       return {
         phase: 'dismount_carry',
-        vehicleX: PARK_X + (SIDE_SHELF_WORLD_POS.x - PARK_X) * t,
-        vehicleZ: CURB_Z + 0.8 + (SIDE_SHELF_WORLD_POS.z - 0.8 - CURB_Z) * t,
-        vehicleBobY: Math.sin(elapsed * 5.2) * 0.06 - t * 0.55,
+        vehicleX: pos.x,
+        vehicleZ: pos.z,
+        vehicleBobY: Math.sin(elapsed * 5.2) * 0.06 - dropT * 0.55,
         wheelSpinFactor: 0,
         rotorSpinFactor: 1.25,
         kickstandDown: false,
@@ -112,20 +222,22 @@ export function resolveDeliveryArrivalState(
         courierOffsetX: 0,
         courierOffsetY: 0,
         courierOffsetZ: 0,
-        courierYaw: 0,
+        courierYaw: pos.yaw,
         courierPoseMode: 'idle_browse',
         courierWalkSpeed: 0,
         carryCrateInHands: false,
-        crateOnVehicle: t < 0.90,
-        droneDropOffset: t * 0.58,
+        crateOnVehicle: raw < 0.90,
+        droneDropOffset: dropT * 0.58,
+        doorwayTransitActive: isNearCafeDoorway(pos.x, pos.z),
       };
     }
     if (p < 0.86) {
       const t = smoothstep((p - 0.74) / 0.12);
+      const pos = samplePolylineArcLength(DELIVERY_COURIER_WAYPOINTS, t, true);
       return {
         phase: 'returning',
-        vehicleX: SIDE_SHELF_WORLD_POS.x + (PARK_X - SIDE_SHELF_WORLD_POS.x) * t,
-        vehicleZ: SIDE_SHELF_WORLD_POS.z - 0.8 + (CURB_Z + 0.8 - (SIDE_SHELF_WORLD_POS.z - 0.8)) * t,
+        vehicleX: pos.x,
+        vehicleZ: pos.z,
         vehicleBobY: Math.sin(elapsed * 4.5) * 0.1 - (1 - t) * 0.55,
         wheelSpinFactor: 0,
         rotorSpinFactor: 1.05,
@@ -134,12 +246,13 @@ export function resolveDeliveryArrivalState(
         courierOffsetX: 0,
         courierOffsetY: 0,
         courierOffsetZ: 0,
-        courierYaw: 0,
+        courierYaw: pos.yaw,
         courierPoseMode: 'idle_browse',
         courierWalkSpeed: 0,
         carryCrateInHands: false,
         crateOnVehicle: false,
         droneDropOffset: (1 - t) * 0.4,
+        doorwayTransitActive: isNearCafeDoorway(pos.x, pos.z),
       };
     }
     const t = smoothstep((p - 0.86) / 0.14);
@@ -162,10 +275,11 @@ export function resolveDeliveryArrivalState(
       carryCrateInHands: false,
       crateOnVehicle: false,
       droneDropOffset: 0,
+      doorwayTransitActive: false,
     };
   }
 
-  // On-foot Mt. Everest Sherpa expedition runner hikes up to east curb, delivers to Side Bar Counter Hand-Off Shelf, returns & hikes out
+  // On-foot Mt. Everest Sherpa expedition runner hikes to curb, walks through front entrance doorway -> side shelf -> returns & hikes out
   if (courierStyle === 'expedition_runner') {
     if (p < 0.44) {
       const t = p / 0.44;
@@ -188,10 +302,15 @@ export function resolveDeliveryArrivalState(
         carryCrateInHands: false,
         crateOnVehicle: true,
         droneDropOffset: 0,
+        doorwayTransitActive: false,
       };
     }
     if (p < 0.74) {
-      const t = smoothstep((p - 0.44) / 0.30);
+      const raw = (p - 0.44) / 0.30;
+      const walkT = smoothstep(Math.min(1, raw / 0.88));
+      const pos = samplePolylineArcLength(DELIVERY_COURIER_WAYPOINTS, walkT, false);
+      const placeTurnT = smoothstep((raw - 0.88) / 0.12);
+      const yaw = pos.yaw * (1 - placeTurnT) + -Math.PI * 0.5 * placeTurnT;
       return {
         phase: 'dismount_carry',
         vehicleX: PARK_X,
@@ -201,19 +320,21 @@ export function resolveDeliveryArrivalState(
         rotorSpinFactor: 0,
         kickstandDown: false,
         courierDismounted: true,
-        courierOffsetX: SHELF_APPROACH_OFFSET_X * t,
+        courierOffsetX: pos.x - PARK_X,
         courierOffsetY: 0,
-        courierOffsetZ: SHELF_APPROACH_OFFSET_Z * t,
-        courierYaw: t > 0.88 ? -Math.PI * 0.5 : Math.atan2(SHELF_APPROACH_OFFSET_X, SHELF_APPROACH_OFFSET_Z),
+        courierOffsetZ: pos.z - CURB_Z,
+        courierYaw: yaw,
         courierPoseMode: 'walk',
-        courierWalkSpeed: t < 0.88 ? 1.15 : 0.15,
-        carryCrateInHands: t < 0.92,
+        courierWalkSpeed: raw < 0.88 ? 1.2 : 0.15,
+        carryCrateInHands: raw < 0.92,
         crateOnVehicle: false,
         droneDropOffset: 0,
+        doorwayTransitActive: isNearCafeDoorway(pos.x, pos.z),
       };
     }
     if (p < 0.88) {
       const t = smoothstep((p - 0.74) / 0.14);
+      const pos = samplePolylineArcLength(DELIVERY_COURIER_WAYPOINTS, t, true);
       return {
         phase: 'returning',
         vehicleX: PARK_X,
@@ -223,15 +344,16 @@ export function resolveDeliveryArrivalState(
         rotorSpinFactor: 0,
         kickstandDown: false,
         courierDismounted: true,
-        courierOffsetX: SHELF_APPROACH_OFFSET_X * (1 - t),
+        courierOffsetX: pos.x - PARK_X,
         courierOffsetY: 0,
-        courierOffsetZ: SHELF_APPROACH_OFFSET_Z * (1 - t),
-        courierYaw: Math.atan2(-SHELF_APPROACH_OFFSET_X, -SHELF_APPROACH_OFFSET_Z),
+        courierOffsetZ: pos.z - CURB_Z,
+        courierYaw: pos.yaw,
         courierPoseMode: 'walk',
-        courierWalkSpeed: 1.1,
+        courierWalkSpeed: 1.15,
         carryCrateInHands: false,
         crateOnVehicle: false,
         droneDropOffset: 0,
+        doorwayTransitActive: isNearCafeDoorway(pos.x, pos.z),
       };
     }
     const t = smoothstep((p - 0.88) / 0.12);
@@ -253,11 +375,12 @@ export function resolveDeliveryArrivalState(
       carryCrateInHands: false,
       crateOnVehicle: false,
       droneDropOffset: 0,
+      doorwayTransitActive: false,
     };
   }
 
   // All wheeled & tracked vehicles (scooter, trike, café-racer, kei canopy, street moto, Parisian bike, Alpine sled)
-  // Rider is ALWAYS properly seated ('seated_rider' or 'seated_cycling') whenever mounted!
+  // Vehicle stays strictly parked at the curb (z = -8.65 <= -7.65); courier dismounts and walks cleanly via doorway!
   const mountedPose: 'seated_cycling' | 'seated_rider' =
     courierStyle === 'parisian_bicycle' ? 'seated_cycling' : 'seated_rider';
 
@@ -283,20 +406,29 @@ export function resolveDeliveryArrivalState(
       carryCrateInHands: false,
       crateOnVehicle: true,
       droneDropOffset: 0,
+      doorwayTransitActive: false,
     };
   }
 
   if (p < 0.72) {
-    // Sub-phase 1 (0..0.18): step off bike to curb side; Sub-phase 2 (0.18..0.88): carry crate cleanly along east side-bar aisle to Side Bar Counter Hand-Off Shelf; Sub-phase 3 (0.88..1.0): turn left & place crate onto shelf
     const raw = (p - 0.42) / 0.30;
-    const stepOffT = smoothstep(raw / 0.18);
-    const walkT = smoothstep((raw - 0.18) / 0.72);
-    const sideZ = CURB_SIDE_Z * stepOffT;
-    const curX = 0.25 * stepOffT + (SHELF_APPROACH_OFFSET_X - 0.25) * walkT;
-    const curZ = sideZ + (SHELF_APPROACH_OFFSET_Z - CURB_SIDE_Z) * walkT;
-    const walkYaw = Math.atan2(SHELF_APPROACH_OFFSET_X - 0.25, SHELF_APPROACH_OFFSET_Z - CURB_SIDE_Z);
-    const placeTurnT = smoothstep((raw - 0.86) / 0.12);
-    const facingShelfYaw = walkYaw * (1 - placeTurnT) + (-Math.PI * 0.5) * placeTurnT;
+    const stepOffT = smoothstep(raw / 0.12);
+    const walkT = smoothstep((raw - 0.12) / 0.76);
+    const p0 = DELIVERY_COURIER_WAYPOINTS[0];
+    let worldX: number;
+    let worldZ: number;
+    let yaw: number;
+    if (raw < 0.12) {
+      worldX = PARK_X + (p0.x - PARK_X) * stepOffT;
+      worldZ = CURB_Z + (p0.z - CURB_Z) * stepOffT;
+      yaw = Math.PI;
+    } else {
+      const sample = samplePolylineArcLength(DELIVERY_COURIER_WAYPOINTS, walkT, false);
+      worldX = sample.x;
+      worldZ = sample.z;
+      const placeTurnT = smoothstep((raw - 0.88) / 0.12);
+      yaw = sample.yaw * (1 - placeTurnT) + -Math.PI * 0.5 * placeTurnT;
+    }
     return {
       phase: 'dismount_carry',
       vehicleX: PARK_X,
@@ -306,25 +438,25 @@ export function resolveDeliveryArrivalState(
       rotorSpinFactor: 0,
       kickstandDown: true,
       courierDismounted: true,
-      courierOffsetX: curX,
+      courierOffsetX: worldX - PARK_X,
       courierOffsetY: 0,
-      courierOffsetZ: curZ,
-      courierYaw: facingShelfYaw,
+      courierOffsetZ: worldZ - CURB_Z,
+      courierYaw: yaw,
       courierPoseMode: 'walk',
-      courierWalkSpeed: raw < 0.88 ? 1.2 : 0.12,
-      carryCrateInHands: raw >= 0.12 && raw < 0.94,
-      crateOnVehicle: raw < 0.12,
+      courierWalkSpeed: raw < 0.88 ? 1.25 : 0.12,
+      carryCrateInHands: raw >= 0.10 && raw < 0.94,
+      crateOnVehicle: raw < 0.10,
       droneDropOffset: 0,
+      doorwayTransitActive: isNearCafeDoorway(worldX, worldZ),
     };
   }
 
   if (p < 0.86) {
-    // Returning smoothly from the Side Bar Counter Hand-Off Shelf back to parked vehicle & remounting seated
     const t = smoothstep((p - 0.72) / 0.14);
-    const curX = SHELF_APPROACH_OFFSET_X * (1 - t);
-    const curZ = CURB_SIDE_Z + (SHELF_APPROACH_OFFSET_Z - CURB_SIDE_Z) * (1 - t);
-    const backYaw = Math.atan2(-SHELF_APPROACH_OFFSET_X, -(SHELF_APPROACH_OFFSET_Z - CURB_SIDE_Z));
-    const isWalkingBack = t < 0.86;
+    const isWalkingBack = t < 0.90;
+    const sample = samplePolylineArcLength(DELIVERY_COURIER_WAYPOINTS, t / 0.90, true);
+    const worldX = isWalkingBack ? sample.x : PARK_X;
+    const worldZ = isWalkingBack ? sample.z : CURB_Z;
     return {
       phase: 'returning',
       vehicleX: PARK_X,
@@ -334,21 +466,22 @@ export function resolveDeliveryArrivalState(
       rotorSpinFactor: 0,
       kickstandDown: isWalkingBack,
       courierDismounted: isWalkingBack,
-      courierOffsetX: isWalkingBack ? curX : 0,
+      courierOffsetX: isWalkingBack ? worldX - PARK_X : 0,
       courierOffsetY: 0,
-      courierOffsetZ: isWalkingBack ? curZ : 0,
-      courierYaw: isWalkingBack ? backYaw : Math.PI * 0.5,
+      courierOffsetZ: isWalkingBack ? worldZ - CURB_Z : 0,
+      courierYaw: isWalkingBack ? sample.yaw : Math.PI * 0.5,
       courierPoseMode: isWalkingBack ? 'walk' : mountedPose,
-      courierWalkSpeed: isWalkingBack ? 1.15 : 0,
+      courierWalkSpeed: isWalkingBack ? 1.2 : 0,
       carryCrateInHands: false,
       crateOnVehicle: false,
       droneDropOffset: 0,
+      doorwayTransitActive: isWalkingBack && isNearCafeDoorway(worldX, worldZ),
     };
   }
 
   // Smooth seated departure ride-away out of frame!
   const t = clamp01((p - 0.86) / 0.14);
-  const accel = t * t * (2 - t); // crisp smooth departure pull-out
+  const accel = t * t * (2 - t);
   const speedFactor = Math.min(1.15, 0.2 + t * 0.95);
   return {
     phase: 'departing',
@@ -368,6 +501,35 @@ export function resolveDeliveryArrivalState(
     carryCrateInHands: false,
     crateOnVehicle: false,
     droneDropOffset: 0,
+    doorwayTransitActive: false,
   };
 }
 
+/**
+ * Pure trajectory sampler for unit tests: returns world (x, z) points along the entire
+ * dismount & return phases, along with doorwayTransitActive flags.
+ */
+export function sampleCourierWorldTrajectory(
+  courierStyle: MarketCourierStyle,
+  samples = 80
+): Array<{ progress: number; x: number; z: number; vehicleZ: number; doorwayTransitActive: boolean }> {
+  const result: Array<{
+    progress: number;
+    x: number;
+    z: number;
+    vehicleZ: number;
+    doorwayTransitActive: boolean;
+  }> = [];
+  for (let i = 0; i <= samples; i++) {
+    const progress = i / samples;
+    const s = resolveDeliveryArrivalState(progress, courierStyle, 0);
+    result.push({
+      progress,
+      x: s.vehicleX + (s.courierDismounted ? s.courierOffsetX : 0),
+      z: s.vehicleZ + (s.courierDismounted ? s.courierOffsetZ : 0),
+      vehicleZ: s.vehicleZ,
+      doorwayTransitActive: s.doorwayTransitActive,
+    });
+  }
+  return result;
+}

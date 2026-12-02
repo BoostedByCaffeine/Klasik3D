@@ -11,6 +11,7 @@ import { LoadingScreen } from './components/LoadingScreen';
 import { OutdoorOverlookOverlay } from './components/OutdoorOverlookOverlay';
 import { PwaApkModal } from './components/PwaApkModal';
 import { RecipeMenuModal } from './components/RecipeMenuModal';
+import { ShiftQuotaPromptModal, ShiftSummaryModal } from './components/ShiftModals';
 import { StatusModal } from './components/StatusModal';
 import { SupplierAppModal } from './components/SupplierAppModal';
 import { TitleScreen } from './components/TitleScreen';
@@ -24,6 +25,7 @@ import {
   BaristaStepActionType,
   CafeCatId,
   CatCosmeticId,
+  CupVesselType,
   DecorCustomization,
   GameMode,
   GraphicsQuality,
@@ -40,6 +42,9 @@ import {
   advanceSimulationTick,
   applyWeatherPreferences,
   claimLoginReward,
+  claimWelcomeTrackReward,
+  consumeFreeRestockVoucher,
+  continueCurrentShiftAfterQuota,
   createActiveStepLock,
   createInitialGameState,
   equipCatCosmetic,
@@ -71,10 +76,14 @@ import {
   rollAutoRain,
   saveGameToStorage,
   saveGraphicsQuality,
+  selectCupVessel,
   serveCurrentCupToCustomer,
+  setLockCustomVibe,
   setPatronOutfitAutoMatch,
   setPatronOutfitMode,
   startNextDayShift,
+  startNextVirtualShift,
+  swapCupVessel,
   syncDailyQuotaForDate,
   toggleCustomPatronOutfit,
   unlockAllEverythingCheat,
@@ -122,6 +131,7 @@ import {
   loadBetaInventoryFromStorage,
   placeOnlineSupplierOrder,
   purchaseStorageUpgrade,
+  redeemFreeFullRestockVoucher,
   refillGrinderHopperFromStock,
   rollShiftMarketEvents,
   saveBetaInventoryToStorage,
@@ -1413,6 +1423,12 @@ export default function App() {
           curState.preparedPastry
         );
         targetStation = step.station;
+        if (step.toolKey === 'cup') {
+          soundEngine.playCeramicClink(0.92);
+          triggerBaristaHaptic('pin_ticket', pwaManager.getStatus().appVersion);
+          flashAnimBanner(step.instruction, 1750, false);
+          return;
+        }
         if (step.toolKey === 'pastry' && pinnedOrder.requestedPastry) {
           handleSelectStation(1);
           handleGrabPastry(pinnedOrder.requestedPastry);
@@ -1441,6 +1457,20 @@ export default function App() {
         } else {
           targetStation = 4;
         }
+      }
+
+      // Fix #4: Always require manual Step 0 Cup Selection before any brewing/pouring animation runs!
+      if (resolvedStep !== 'rinse_cup' && !curState.currentCup.selectedVessel) {
+        soundEngine.playErrorThud();
+        triggerBaristaHaptic('blocked_or_error', pwaManager.getStatus().appVersion);
+        const nextCheck = performCupAction(curState, action, syrupFlavor);
+        setGameState(nextCheck);
+        flashAnimBanner(
+          nextCheck.lastActionFeedback || 'Pick a cup first (Step 0)!',
+          1750,
+          false
+        );
+        return;
       }
 
       // Realistic Coffee Grinder Hopper Depletion: tapping an empty grinder pours beans from stock immediately!
@@ -1663,6 +1693,112 @@ export default function App() {
     ]
   );
 
+  // Fix #4: Manual Step 0 Cup Vessel Selection (clickable 3D cup stacks + HUD selector strip)
+  const handleSelectCupVessel = useCallback(
+    (vessel: CupVesselType) => {
+      soundEngine.init();
+      const prev = gameStateRef.current;
+      const next = selectCupVessel(prev, vessel);
+      if (next.currentCup.selectedVessel !== prev.currentCup.selectedVessel) {
+        soundEngine.playCeramicClink(1.18);
+        triggerBaristaHaptic('pin_ticket', pwaManager.getStatus().appVersion);
+      } else {
+        soundEngine.playErrorThud();
+        triggerBaristaHaptic('blocked_or_error', pwaManager.getStatus().appVersion);
+      }
+      setGameState(next);
+      sceneRef.current?.updateGameState(next);
+      flashAnimBanner(next.lastActionFeedback, 1700, false);
+    },
+    [flashAnimBanner]
+  );
+
+  const handleSwapCupVessel = useCallback(
+    (vessel: CupVesselType) => {
+      soundEngine.init();
+      const prev = gameStateRef.current;
+      const next = swapCupVessel(prev, vessel);
+      soundEngine.playCeramicClink(1.22);
+      triggerBaristaHaptic('pin_ticket', pwaManager.getStatus().appVersion);
+      setGameState(next);
+      sceneRef.current?.updateGameState(next);
+      flashAnimBanner(next.lastActionFeedback, 1600, false);
+    },
+    [flashAnimBanner]
+  );
+
+  const handleClaimWelcomeTrackReward = useCallback(() => {
+    soundEngine.init();
+    soundEngine.playCashRegister();
+    triggerBaristaHaptic('serve_success', pwaManager.getStatus().appVersion);
+    setGameState((prev) => {
+      const next = claimWelcomeTrackReward(prev, new Date(), betaInventoryRef.current.enabled);
+      sceneRef.current?.updateGameState(next);
+      flashAnimBanner(next.lastActionFeedback, 2800, false);
+      return next;
+    });
+  }, [flashAnimBanner]);
+
+  const handleRedeemFreeRestockVoucher = useCallback(() => {
+    soundEngine.init();
+    const curVouchers = gameStateRef.current.welcomeTrack?.freeRestockVouchers ?? 0;
+    if (curVouchers <= 0) return;
+    soundEngine.playCashRegister();
+    triggerBaristaHaptic('serve_success', pwaManager.getStatus().appVersion);
+    setGameState((prev) => {
+      const next = consumeFreeRestockVoucher(prev);
+      sceneRef.current?.updateGameState(next);
+      return next;
+    });
+    setBetaInventory((prev) => redeemFreeFullRestockVoucher(prev));
+    setEmptyStockCategory(null);
+    flashAnimBanner(
+      'Redeemed Free Full Restock Voucher ($0) — all pantry bins & grinder hopper full!',
+      2400,
+      false
+    );
+  }, [flashAnimBanner]);
+
+  const handleToggleLockCustomVibe = useCallback(
+    (locked: boolean) => {
+      soundEngine.init();
+      soundEngine.playCeramicClink(locked ? 1.12 : 0.96);
+      setGameState((prev) => {
+        const next = setLockCustomVibe(prev, locked);
+        sceneRef.current?.updateGameState(next);
+        flashAnimBanner(next.lastActionFeedback, 1900, false);
+        return next;
+      });
+    },
+    [flashAnimBanner]
+  );
+
+  const handleContinueCurrentShift = useCallback(() => {
+    soundEngine.init();
+    soundEngine.playCeramicClink(1.08);
+    setGameState((prev) => {
+      const next = continueCurrentShiftAfterQuota(prev);
+      sceneRef.current?.updateGameState(next);
+      flashAnimBanner(next.lastActionFeedback, 1800, false);
+      return next;
+    });
+  }, [flashAnimBanner]);
+
+  const handleStartNextVirtualShift = useCallback(() => {
+    soundEngine.init();
+    soundEngine.playDoorChime();
+    clearStepTimers();
+    stepLockUntilRef.current = 0;
+    setGameState((prev) => {
+      const next = startNextVirtualShift(prev);
+      sceneRef.current?.updateGameState(next);
+      soundEngine.setRainAmbience(true, next.weather);
+      flashAnimBanner(next.lastActionFeedback, 2200, false);
+      return next;
+    });
+    setBetaInventory((prev) => rollShiftMarketEvents(prev, Date.now()));
+  }, [clearStepTimers, flashAnimBanner]);
+
   const handleStartShift = useCallback((mode: GameMode) => {
     if (isEnteringCafeRef.current) return;
     soundEngine.init();
@@ -1866,6 +2002,10 @@ export default function App() {
             soundEngine.init();
             soundEngine.playDoorChime();
           },
+          onSelectCupVessel: (vessel) => {
+            if (gameStateRef.current.phase !== 'playing') return;
+            handleSelectCupVessel(vessel);
+          },
         }
       );
       sceneRef.current = scene;
@@ -1899,6 +2039,7 @@ export default function App() {
     handleEnterGoOutside,
     handleGrabPastry,
     handleReturnPreparedPastry,
+    handleSelectCupVessel,
     handleSelectStation,
     handleServeCustomer,
   ]);
@@ -2312,6 +2453,8 @@ export default function App() {
           }
           onAcceptOrder={handleAcceptOrder}
           onGrabPastry={handleGrabPastry}
+          onSelectCupVessel={handleSelectCupVessel}
+          onSwapCupVessel={handleSwapCupVessel}
           onCupAction={handleCupAction}
           onServeCustomer={handleServeCustomer}
           onToggleMute={handleToggleMute}
@@ -2381,6 +2524,8 @@ export default function App() {
           onAddWalkupPack={handleAddWalkupPack}
           onClearWalkupCart={() => setWalkupCart({})}
           onCheckoutWalkupCart={handleCheckoutWalkupCart}
+          freeRestockVouchers={gameState.welcomeTrack?.freeRestockVouchers ?? 0}
+          onRedeemFreeRestockVoucher={handleRedeemFreeRestockVoucher}
           onSelectVantage={handleSelectOutdoorVantage}
           onBackInside={handleExitGoOutside}
         />
@@ -2417,6 +2562,30 @@ export default function App() {
           onClose={handleCloseCatStation}
         />
       )}
+
+      {/* Virtual Shift Loop: Early 10-Order Quota Prompt & 5:00 PM Closing Shift Summary */}
+      {gameState.phase === 'playing' &&
+        !activeModal &&
+        gameState.virtualShift?.phase === 'quota_prompt' && (
+          <ShiftQuotaPromptModal
+            shift={gameState.virtualShift}
+            equippedMachineSkin={gameState.equippedMachineSkin}
+            onContinueCurrentShift={handleContinueCurrentShift}
+            onStartNextShift={handleStartNextVirtualShift}
+          />
+        )}
+
+      {gameState.phase === 'playing' &&
+        !activeModal &&
+        gameState.virtualShift?.phase === 'summary' && (
+          <ShiftSummaryModal
+            shift={gameState.virtualShift}
+            boosters={gameState.activeShiftBoosters}
+            satisfactionScore={gameState.satisfactionScore}
+            cash={gameState.cash}
+            onStartNextShift={handleStartNextVirtualShift}
+          />
+        )}
 
       {/* Outcome-Matched Pause / Victory / Shift Over Modal */}
       {(gameState.phase === 'paused' || gameState.phase === 'gameover') && !activeModal && (
@@ -2502,6 +2671,7 @@ export default function App() {
             soundEngine.playCashRegister();
             setGameState((prev) => claimLoginReward(prev, rewardDay));
           }}
+          onClaimWelcomeTrackReward={handleClaimWelcomeTrackReward}
           onClose={() => setActiveModal(null)}
         />
       )}
@@ -2526,6 +2696,8 @@ export default function App() {
           onSelectInteriorTheme={handleSelectInteriorTheme}
           onUpdateTimeOfDay={handleChangeTimeOfDay}
           onUpdateRainPreference={handleChangeRainPreference}
+          lockCustomVibe={Boolean(gameState.virtualShift?.lockCustomVibe)}
+          onToggleLockCustomVibe={handleToggleLockCustomVibe}
           onOpenCafeCats={() => {
             setUpgradesInitialTab('cafe_cats');
             setActiveModal('upgrades');
@@ -2593,6 +2765,8 @@ export default function App() {
           onPlaceOnlineOrder={handlePlaceOnlineOrder}
           onUnpackSupplyCrate={handleUnpackSupplyCrate}
           onClaimEmergencyCarePack={handleClaimEmergencyCarePack}
+          freeRestockVouchers={gameState.welcomeTrack?.freeRestockVouchers ?? 0}
+          onRedeemFreeRestockVoucher={handleRedeemFreeRestockVoucher}
           onGoOutsideToStall={() => {
             setActiveModal(null);
             handleEnterGoOutside();

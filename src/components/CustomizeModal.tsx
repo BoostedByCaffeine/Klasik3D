@@ -53,6 +53,8 @@ interface CustomizeModalProps {
   onSelectInteriorTheme?: (themeId: InteriorThemeId) => void;
   onUpdateTimeOfDay: (mode: TimeOfDayMode) => void;
   onUpdateRainPreference: (rain: RainPreference) => void;
+  lockCustomVibe?: boolean;
+  onToggleLockCustomVibe?: (locked: boolean) => void;
   onOpenCafeCats?: () => void;
   onOpenSceneries?: () => void;
   onClose: () => void;
@@ -75,6 +77,8 @@ export const CustomizeModal: React.FC<CustomizeModalProps> = ({
   onSelectInteriorTheme,
   onUpdateTimeOfDay,
   onUpdateRainPreference,
+  lockCustomVibe = false,
+  onToggleLockCustomVibe,
   onOpenCafeCats,
   onOpenSceneries,
   onClose,
@@ -508,6 +512,50 @@ export const CustomizeModal: React.FC<CustomizeModalProps> = ({
                       <span>{opt.label}</span>
                     </button>
                   ))}
+                </div>
+              )}
+
+              {/* Lock Custom Vibe Toggle (Overrides Dynamic Shift Lighting & Weather) */}
+              {onToggleLockCustomVibe && (
+                <div className="pt-1">
+                  <button
+                    type="button"
+                    data-testid="btn-toggle-lock-custom-vibe"
+                    onClick={() => onToggleLockCustomVibe(!lockCustomVibe)}
+                    className={`w-full p-2.5 rounded-xl border text-left flex items-center justify-between gap-2.5 cursor-pointer transition-colors ${
+                      lockCustomVibe
+                        ? 'bg-amber-500/15 border-amber-400/50 text-white'
+                        : 'bg-[#121319] border-white/12 hover:border-white/25 text-zinc-200'
+                    }`}
+                  >
+                    <div className="flex items-center gap-2 min-w-0">
+                      <Lock
+                        className={`w-4 h-4 shrink-0 ${
+                          lockCustomVibe ? 'text-amber-300' : 'text-zinc-400'
+                        }`}
+                        strokeWidth={2.2}
+                      />
+                      <div className="min-w-0">
+                        <div className="text-xs font-bold leading-tight">
+                          Lock Custom Vibe {lockCustomVibe ? '· Active' : '· Dynamic Shift Sky'}
+                        </div>
+                        <div className="text-[10px] text-[#A1A1AA] truncate">
+                          {lockCustomVibe
+                            ? 'Your manual sky & weather stay fixed across every shift.'
+                            : 'Sky & weather smoothly evolve across the 9:00 AM–5:00 PM virtual shift.'}
+                        </div>
+                      </div>
+                    </div>
+                    <span
+                      className={`px-2 py-0.5 rounded-md text-[10px] font-mono font-bold shrink-0 ${
+                        lockCustomVibe
+                          ? 'bg-amber-400 text-zinc-950'
+                          : 'bg-white/[0.08] text-zinc-300'
+                      }`}
+                    >
+                      {lockCustomVibe ? 'LOCKED' : 'AUTO'}
+                    </span>
+                  </button>
                 </div>
               )}
             </div>

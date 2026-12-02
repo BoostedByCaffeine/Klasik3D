@@ -28,13 +28,16 @@ export type CatCosmeticId =
   | 'dino_costume'
   | 'skeleton_warm_white'
   | 'skeleton_gray'
-  | 'skeleton_black';
+  | 'skeleton_black'
+  | 'welcome_bowtie'
+  | 'welcome_crown'
+  | 'welcome_barista_apron';
 
 export interface CatCosmeticSpec {
   id: CatCosmeticId;
   name: string;
   slot: CatCosmeticSlot;
-  unlockType: 'shop' | 'revenue' | 'golden_espresso' | 'meta_all_9';
+  unlockType: 'shop' | 'revenue' | 'golden_espresso' | 'meta_all_9' | 'welcome_track';
   cost: number; // Shop price ($) or revenue milestone ($) or 9 for meta
   swatchHex?: string;
   meshColorHex: number;
@@ -529,6 +532,39 @@ export const CAT_COSMETICS_CATALOG: readonly CatCosmeticSpec[] = [
     secretRequiresCosmetic: 'dino_costume',
     description:
       'Secret obsidian-black feline skeleton costume with high-contrast charcoal bones, skull hood & spine.',
+  },
+  {
+    id: 'welcome_bowtie',
+    name: 'Welcome Velvet Bowtie',
+    slot: 'neckwear',
+    unlockType: 'welcome_track',
+    cost: 0,
+    swatchHex: '#b91c1c',
+    meshColorHex: 0xb91c1c,
+    description:
+      'Exclusive crimson satin cafe bowtie with brushed gold clasp earned on Day 3 of the 7-Day Welcome Track.',
+  },
+  {
+    id: 'welcome_crown',
+    name: 'Welcome Cafe Crown',
+    slot: 'headwear',
+    unlockType: 'welcome_track',
+    cost: 0,
+    swatchHex: '#f59e0b',
+    meshColorHex: 0xf59e0b,
+    description:
+      'Exclusive 24K mini barista crown with amber espresso jewels — part of the Day 7 Welcome Cat Cosmetic Set.',
+  },
+  {
+    id: 'welcome_barista_apron',
+    name: 'Welcome Master Barista Apron',
+    slot: 'body',
+    unlockType: 'welcome_track',
+    cost: 0,
+    swatchHex: '#3b2416',
+    meshColorHex: 0x3b2416,
+    description:
+      'Exclusive tailored espresso-canvas barista apron with cream stitching & brass pocket pin — part of the Day 7 Welcome Cat Cosmetic Set.',
   },
 ] as const;
 

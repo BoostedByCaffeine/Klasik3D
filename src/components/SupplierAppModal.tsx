@@ -49,6 +49,8 @@ interface SupplierAppModalProps {
   onUnpackSupplyCrate: () => void;
   onClaimEmergencyCarePack: () => void;
   onGoOutsideToStall: () => void;
+  freeRestockVouchers?: number;
+  onRedeemFreeRestockVoucher?: () => void;
   onClose: () => void;
 }
 
@@ -78,6 +80,8 @@ export const SupplierAppModal: React.FC<SupplierAppModalProps> = ({
   onUnpackSupplyCrate,
   onClaimEmergencyCarePack,
   onGoOutsideToStall,
+  freeRestockVouchers = 0,
+  onRedeemFreeRestockVoucher,
   onClose,
 }) => {
   const [cart, setCart] = useState<MarketCart>(() => {
@@ -342,6 +346,34 @@ export const SupplierAppModal: React.FC<SupplierAppModalProps> = ({
                   className="px-3 py-1.5 rounded-xl bg-rose-400 hover:bg-rose-300 text-zinc-950 text-xs font-bold whitespace-nowrap shrink-0 cursor-pointer transition-colors"
                 >
                   Claim Free
+                </button>
+              </div>
+            )}
+
+            {/* 7-Day Welcome Track: Free Full Market Restock Voucher ($0) */}
+            {freeRestockVouchers > 0 && onRedeemFreeRestockVoucher && (
+              <div
+                data-testid="supplier-free-restock-voucher"
+                className="p-2.5 rounded-2xl bg-emerald-500/14 border border-emerald-400/45 flex items-center justify-between gap-2.5"
+              >
+                <div className="min-w-0">
+                  <div className="text-xs font-bold text-emerald-200">
+                    Free Full Restock Voucher ({freeRestockVouchers}x)
+                  </div>
+                  <div className="text-[11px] text-zinc-300">
+                    Instantly fills all 5 pantry bins &amp; grinder hopper for $0
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  data-testid="btn-supplier-redeem-voucher"
+                  onClick={() => {
+                    onRedeemFreeRestockVoucher();
+                    onClose();
+                  }}
+                  className="px-3 py-1.5 rounded-xl bg-emerald-400 hover:bg-emerald-300 text-zinc-950 text-xs font-bold whitespace-nowrap shrink-0 cursor-pointer transition-colors"
+                >
+                  Redeem $0
                 </button>
               </div>
             )}

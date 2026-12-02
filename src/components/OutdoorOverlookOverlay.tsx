@@ -44,6 +44,8 @@ interface OutdoorOverlookOverlayProps {
   onAddWalkupPack?: (category: InventoryCategoryId) => void;
   onClearWalkupCart?: () => void;
   onCheckoutWalkupCart?: () => void;
+  freeRestockVouchers?: number;
+  onRedeemFreeRestockVoucher?: () => void;
   onSelectVantage: (vantage: OutdoorVantageKey) => void;
   onBackInside: () => void;
 }
@@ -61,6 +63,8 @@ export const OutdoorOverlookOverlay: React.FC<OutdoorOverlookOverlayProps> = ({
   onAddWalkupPack,
   onClearWalkupCart,
   onCheckoutWalkupCart,
+  freeRestockVouchers = 0,
+  onRedeemFreeRestockVoucher,
   onSelectVantage,
   onBackInside,
 }) => {
@@ -225,6 +229,8 @@ export const OutdoorOverlookOverlay: React.FC<OutdoorOverlookOverlayProps> = ({
               onAddPack={onAddWalkupPack}
               onClearCart={onClearWalkupCart}
               onCheckout={onCheckoutWalkupCart}
+              freeRestockVouchers={freeRestockVouchers}
+              onRedeemFreeRestockVoucher={onRedeemFreeRestockVoucher}
             />
           )}
 

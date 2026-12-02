@@ -3,9 +3,11 @@
 
 import {
   BaristaStationId,
+  CUP_VESSEL_LABELS,
   KlasikGameState,
   getEffectiveRecipeForOrder,
   getNextRecommendedStep,
+  getOrderVesselType,
   getPastryById,
   getRecipeById,
 } from './rules';
@@ -21,6 +23,7 @@ export interface TutorialStepGuide {
   stepId:
     | 'wait_customer'
     | 'accept_order'
+    | 'select_cup'
     | 'grinder'
     | 'tamper'
     | 'espresso'
@@ -98,7 +101,7 @@ export function resolveFirstDrinkTutorialStep(
   state: KlasikGameState,
   baselineCupsServed: number
 ): TutorialStepGuide {
-  const totalSteps = 6;
+  const totalSteps = 7;
 
   // Player finished serving their first drink during this tutorial run!
   if (state.totalCupsServed > baselineCupsServed) {
@@ -163,9 +166,23 @@ export function resolveFirstDrinkTutorialStep(
     };
   }
 
-  if (next.toolKey === 'grinder') {
+  if (next.toolKey === 'cup') {
+    const expectedVessel = getOrderVesselType(targetOrder, baseRecipe);
+    const vesselLabel = CUP_VESSEL_LABELS[expectedVessel] || 'Matching Cup';
     return {
       stepNumber: 2,
+      totalSteps,
+      stepId: 'select_cup',
+      title: `Pick a ${vesselLabel}`,
+      instruction: `Every drink starts with choosing the right cup! Tap ${vesselLabel} in the Cup Selector strip or on the counter stack.`,
+      actionHint: `Pick ${vesselLabel}`,
+      targetStation: 3,
+    };
+  }
+
+  if (next.toolKey === 'grinder') {
+    return {
+      stepNumber: 3,
       totalSteps,
       stepId: 'grinder',
       title: `Grind Beans for ${effectiveRecipe.name}`,
@@ -177,7 +194,7 @@ export function resolveFirstDrinkTutorialStep(
 
   if (next.toolKey === 'tamper') {
     return {
-      stepNumber: 3,
+      stepNumber: 4,
       totalSteps,
       stepId: 'tamper',
       title: 'Tamp the Coffee Puck',
@@ -189,7 +206,7 @@ export function resolveFirstDrinkTutorialStep(
 
   if (next.toolKey === 'espresso') {
     return {
-      stepNumber: 4,
+      stepNumber: 5,
       totalSteps,
       stepId: 'espresso',
       title: 'Pull the Espresso Shot',
@@ -229,7 +246,7 @@ export function resolveFirstDrinkTutorialStep(
     } as const;
     const copy = finishActionMap[next.toolKey];
     return {
-      stepNumber: 5,
+      stepNumber: 6,
       totalSteps,
       stepId: 'finish_drink',
       title: copy.title,
@@ -242,7 +259,7 @@ export function resolveFirstDrinkTutorialStep(
   if (next.toolKey === 'pastry') {
     const pastry = targetOrder.requestedPastry ? getPastryById(targetOrder.requestedPastry) : null;
     return {
-      stepNumber: 5,
+      stepNumber: 6,
       totalSteps,
       stepId: 'pastry',
       title: `Grab ${pastry?.name || 'Pastry'}`,
@@ -253,7 +270,7 @@ export function resolveFirstDrinkTutorialStep(
   }
 
   return {
-    stepNumber: 6,
+    stepNumber: 7,
     totalSteps,
     stepId: 'serve',
     title: `Serve ${targetOrder.customerName}`,

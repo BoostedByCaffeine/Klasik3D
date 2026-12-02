@@ -98,10 +98,10 @@ test('Market Beta starts disabled (Classic infinite-stock mode) and initializes 
   assert.equal(toggledBackOn.stock.beans, 12);
 });
 
-test('Anti-hoarding 80% Stock Full cap and <20% calm low-stock thresholds enforce boundaries cleanly', () => {
+test('Anti-hoarding 80% Stock Full cap and calm low-stock thresholds enforce boundaries cleanly', () => {
   const state = enableBetaMarketMode(createInitialBetaInventoryState(false));
   assert.equal(STOCK_FULL_THRESHOLD_RATIO, 0.8);
-  assert.equal(LOW_STOCK_THRESHOLD_RATIO, 0.2);
+  assert.equal(LOW_STOCK_THRESHOLD_RATIO, 0.25);
 
   // At 100% capacity, all categories are Stock Full and none are low
   for (const cat of INVENTORY_CATEGORY_ORDER) {
@@ -110,9 +110,9 @@ test('Anti-hoarding 80% Stock Full cap and <20% calm low-stock thresholds enforc
   }
   assert.deepEqual(getLowStockCategories(state), []);
 
-  // Beans baseMax is 20: 16 = 80% (Stock Full), 15 = 75% (buyable), 4 = 20% (not low), 3 = 15% (low)
-  assert.equal(isStockFull({ ...state, stock: { ...state.stock, beans: 16 } }, 'beans'), true);
-  assert.equal(isStockFull({ ...state, stock: { ...state.stock, beans: 15 } }, 'beans'), false);
+  // Beans Lv.0 baseMax is 10: 8 = 80% (Stock Full), 7 = 70% (buyable), 4 = not low, 3 = low (<=3)
+  assert.equal(isStockFull({ ...state, stock: { ...state.stock, beans: 8 } }, 'beans'), true);
+  assert.equal(isStockFull({ ...state, stock: { ...state.stock, beans: 7 } }, 'beans'), false);
   assert.equal(isStockLow({ ...state, stock: { ...state.stock, beans: 4 } }, 'beans'), false);
   assert.equal(isStockLow({ ...state, stock: { ...state.stock, beans: 3 } }, 'beans'), true);
 
@@ -202,7 +202,7 @@ test('Regional market pricing, yields, Cyberpunk flash sales, and Everest +35% B
 
 test('Walk-up checkout charges 0% fee and restocks immediately; Online Supplier charges rush fee, dispatches courier, and unpacks crate', () => {
   const base = enableBetaMarketMode(createInitialBetaInventoryState(false));
-  const low = { ...base, stock: { ...base.stock, beans: 10, milk: 5 } };
+  const low = { ...base, stock: { ...base.stock, beans: 5, milk: 5 } };
 
   // Walk-up market has 0% delivery fee and immediately fills stock (clamped to max)
   const walkupQuote = quoteMarketCart({ beans: 1 }, 'walkup', 'busy_street', 'champy', 'beans');
@@ -212,7 +212,7 @@ test('Walk-up checkout charges 0% fee and restocks immediately; Online Supplier 
   const walkupRes = checkoutWalkupMarket(low, { beans: 1 }, 100, 'busy_street', 'champy');
   assert.equal(walkupRes.ok, true);
   assert.equal(walkupRes.costDeducted, walkupQuote.totalCost);
-  assert.equal(walkupRes.nextState.stock.beans, 10 + INVENTORY_CATEGORIES.beans.packUnits);
+  assert.equal(walkupRes.nextState.stock.beans, 5 + INVENTORY_CATEGORIES.beans.packUnits);
 
   // Online Supplier adds 20% rush fee by default, halved to 10% with Mikmik
   const stdOnlineQuote = quoteMarketCart({ milk: 1 }, 'online', 'busy_street', 'champy', 'beans');
@@ -268,35 +268,34 @@ test('Broke-safety Emergency Care Pack triggers only when a category is 0 and ca
   assert.equal(canClaimEmergencyCarePack(claimed.nextState, 5, 'busy_street', 'champy'), false);
 });
 
-test('Storage upgrades start at 14-20 and scale smoothly up to strict hard ceiling of 35 max', () => {
+test('Storage upgrades start at 10 (Lv.0) and scale across Lv.0-4 [10, 12, 15, 18, 20] up to MAX_STORAGE_CAP (20)', () => {
   assert.equal(STORAGE_UPGRADES.length, 4);
-  assert.equal(MAX_STORAGE_CAP, 35);
+  assert.equal(MAX_STORAGE_CAP, 20);
   const base = enableBetaMarketMode(createInitialBetaInventoryState(false));
-  const startMax = getMaxCapacity('beans', base.storageUpgrades);
-  assert.equal(startMax, 20);
-  assert.equal(getMaxCapacity('milk', base.storageUpgrades), 18);
-  assert.equal(getMaxCapacity('syrup', base.storageUpgrades), 18);
-  assert.equal(getMaxCapacity('cups', base.storageUpgrades), 20);
-  assert.equal(getMaxCapacity('pastries', base.storageUpgrades), 14);
+  for (const cat of INVENTORY_CATEGORY_ORDER) {
+    assert.equal(getMaxCapacity(cat, base.storageUpgrades), 10);
+  }
 
   const tier1 = purchaseStorageUpgrade(base, 'twin_bean_hopper', 2000);
   assert.equal(tier1.ok, true);
-  assert.equal(tier1.costDeducted, 120);
+  assert.equal(tier1.costDeducted, 90);
   const tier1Max = getMaxCapacity('beans', tier1.nextState.storageUpgrades);
-  assert.equal(tier1Max, 25);
+  assert.equal(tier1Max, 12);
   assert.equal(tier1.nextState.stock.beans, tier1Max);
 
   const tier2 = purchaseStorageUpgrade(tier1.nextState, 'twin_bean_hopper', 2000);
-  assert.equal(getMaxCapacity('beans', tier2.nextState.storageUpgrades), 30);
+  assert.equal(getMaxCapacity('beans', tier2.nextState.storageUpgrades), 15);
   const tier3 = purchaseStorageUpgrade(tier2.nextState, 'twin_bean_hopper', 2000);
-  assert.equal(getMaxCapacity('beans', tier3.nextState.storageUpgrades), 35);
+  assert.equal(getMaxCapacity('beans', tier3.nextState.storageUpgrades), 18);
+  const tier4 = purchaseStorageUpgrade(tier3.nextState, 'twin_bean_hopper', 2000);
+  assert.equal(getMaxCapacity('beans', tier4.nextState.storageUpgrades), 20);
 
-  // Even with all upgrades maxed to tier 3, NO category may ever exceed MAX_STORAGE_CAP (35)
+  // Even with all upgrades maxed to Lv.4, NO category may ever exceed MAX_STORAGE_CAP (20)
   const maxed = {
-    twin_bean_hopper: 3,
-    commercial_mini_fridge: 3,
-    artisan_syrup_cup_rack: 3,
-    expanded_pastry_case: 3,
+    twin_bean_hopper: 4,
+    commercial_mini_fridge: 4,
+    artisan_syrup_cup_rack: 4,
+    expanded_pastry_case: 4,
   };
   for (const cat of INVENTORY_CATEGORY_ORDER) {
     assert.equal(
@@ -309,8 +308,8 @@ test('Storage upgrades start at 14-20 and scale smoothly up to strict hard ceili
   // Artisan Syrup & Cup Rack upgrades both syrup and cups simultaneously
   const rack1 = purchaseStorageUpgrade(tier1.nextState, 'artisan_syrup_cup_rack', 500);
   assert.equal(rack1.ok, true);
-  assert.equal(getMaxCapacity('syrup', rack1.nextState.storageUpgrades), 24);
-  assert.equal(getMaxCapacity('cups', rack1.nextState.storageUpgrades), 25);
+  assert.equal(getMaxCapacity('syrup', rack1.nextState.storageUpgrades), 12);
+  assert.equal(getMaxCapacity('cups', rack1.nextState.storageUpgrades), 12);
 });
 
 test('Realistic coffee grinder hopper depletes down to 0, blocks grinding when empty, and pours from bean stock on tap refill', () => {
@@ -568,7 +567,8 @@ test('Delivery choreography keeps riders professionally seated, deploys kickstan
     assert.ok(dep.vehicleX > carry.vehicleX, `${style} vehicle must smoothly accelerate off-screen when departing`);
 
     if (style === 'hover_drone') {
-      assert.ok(carry.droneDropOffset > 0.1, 'Hover drone must lower magnetic drop pod');
+      const droneDrop = resolveDeliveryArrivalState(0.72, style, 3.5);
+      assert.ok(droneDrop.droneDropOffset > 0.1, 'Hover drone must lower magnetic drop pod at shelf');
       assert.ok(carry.rotorSpinFactor > 0.5);
     } else {
       // Mounted riders must NEVER stand upright on motorcycles/scooters/bikes/sleds (Sherpa runner walks on foot)

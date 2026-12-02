@@ -23,6 +23,8 @@ interface WalkupMarketBarProps {
   onAddPack: (category: InventoryCategoryId) => void;
   onClearCart: () => void;
   onCheckout: () => void;
+  freeRestockVouchers?: number;
+  onRedeemFreeRestockVoucher?: () => void;
 }
 
 /**
@@ -38,6 +40,8 @@ export const WalkupMarketBar: React.FC<WalkupMarketBarProps> = ({
   onAddPack,
   onClearCart,
   onCheckout,
+  freeRestockVouchers = 0,
+  onRedeemFreeRestockVoucher,
 }) => {
   const [collapsed, setCollapsed] = useState(false);
   const theme = getMarketTheme(activeScenery);
@@ -162,6 +166,17 @@ export const WalkupMarketBar: React.FC<WalkupMarketBarProps> = ({
             className="w-9 h-9 rounded-xl bg-white/[0.06] hover:bg-white/[0.14] border border-white/12 text-zinc-300 flex items-center justify-center shrink-0 cursor-pointer"
           >
             <Trash2 className="w-3.5 h-3.5" strokeWidth={2.2} />
+          </button>
+        )}
+
+        {freeRestockVouchers > 0 && onRedeemFreeRestockVoucher && (
+          <button
+            type="button"
+            data-testid="btn-walkup-redeem-voucher"
+            onClick={onRedeemFreeRestockVoucher}
+            className="px-3 py-2 rounded-xl bg-emerald-400 hover:bg-emerald-300 text-zinc-950 text-xs font-bold whitespace-nowrap shrink-0 cursor-pointer transition-colors"
+          >
+            Free Full Restock ({freeRestockVouchers}x · $0)
           </button>
         )}
 

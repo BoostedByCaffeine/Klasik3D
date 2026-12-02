@@ -35,7 +35,9 @@ import {
   PitcherSkinId,
   SCENERY_CATALOG,
   SceneryId,
+  WELCOME_TRACK_REWARDS,
   canClaimLoginReward,
+  canClaimWelcomeTrackToday,
   getCafeCatSpec,
   getCalendarDayDiff,
   getLocalDateKey,
@@ -88,6 +90,7 @@ interface BizUpgradesModalProps {
   betaInventory?: BetaInventoryState;
   onPurchaseStorageUpgrade?: (upgradeId: StorageUpgradeId) => void;
   onClaimLoginReward: (day: number) => void;
+  onClaimWelcomeTrackReward?: () => void;
   onClose: () => void;
 }
 
@@ -112,6 +115,7 @@ export const BizUpgradesModal: React.FC<BizUpgradesModalProps> = ({
   betaInventory,
   onPurchaseStorageUpgrade,
   onClaimLoginReward,
+  onClaimWelcomeTrackReward,
   onClose,
 }) => {
   const [activeTab, setActiveTab] = useState<UpgradesHubTab>(initialTab);
@@ -1233,8 +1237,146 @@ export const BizUpgradesModal: React.FC<BizUpgradesModalProps> = ({
           );
         })()}
 
-        {/* Tab 4: Real-Calendar 24-Hour Daily Login Rewards */}
+        {/* Tab 4: 7-Day Cumulative Welcome Track -> Repeating 24-Hour Daily Login Rewards */}
         {activeTab === 'login_rewards' && (() => {
+          const welcomeTrack = gameState.welcomeTrack;
+          const isWelcomeActive = Boolean(welcomeTrack && !welcomeTrack.completed && welcomeTrack.daysClaimed < 7);
+
+          if (isWelcomeActive && welcomeTrack) {
+            const canClaimWelcome = canClaimWelcomeTrackToday(gameState);
+            const nextWelcomeDay = Math.min(7, welcomeTrack.daysClaimed + 1);
+            const vouchers = welcomeTrack.freeRestockVouchers ?? 0;
+
+            return (
+              <div className="space-y-2.5 overflow-y-auto pr-1" data-testid="welcome-track-panel">
+                <div className="p-2.5 rounded-xl bg-[#18181B]/90 border border-amber-400/25 flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <Crown className="w-4 h-4 text-amber-300 shrink-0" strokeWidth={2.2} />
+                    <div className="text-[11px] text-white">
+                      <span className="font-bold">
+                        7-Day Welcome Check-In · Day {welcomeTrack.daysClaimed} / 7 Claimed
+                      </span>
+                      <span className="text-[#A1A1AA] ml-1.5">
+                        · Cumulative progress (never resets if you miss a day!)
+                      </span>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    {vouchers > 0 && (
+                      <span
+                        data-testid="welcome-voucher-badge"
+                        className="inline-flex items-center gap-1 text-[10px] font-mono tabular-nums font-bold px-2 py-0.5 rounded-md border bg-amber-950/60 border-amber-400/45 text-amber-200"
+                      >
+                        <Gift className="w-3 h-3 shrink-0" strokeWidth={2.2} />
+                        <span>{vouchers}x Free Restock</span>
+                      </span>
+                    )}
+                    <span
+                      data-testid="daily-login-countdown"
+                      className={`inline-flex items-center gap-1 text-[10px] font-mono font-bold px-2 py-0.5 rounded-md border ${
+                        canClaimWelcome
+                          ? 'bg-emerald-950/60 border-emerald-400/50 text-emerald-300'
+                          : 'bg-[#09090B]/70 border-white/16 text-[#D4D4D8]'
+                      }`}
+                    >
+                      <Clock className="w-3 h-3 shrink-0" strokeWidth={2.2} />
+                      <span>{canClaimWelcome ? `Day ${nextWelcomeDay} Ready!` : midnightCountdown}</span>
+                    </span>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  {WELCOME_TRACK_REWARDS.map((item) => {
+                    const isAlreadyClaimed =
+                      item.day <= welcomeTrack.daysClaimed ||
+                      (welcomeTrack.claimedDays || []).includes(item.day);
+                    const isTodayClaimable = canClaimWelcome && item.day === nextWelcomeDay;
+                    const isGrandPrize = item.day === 7;
+
+                    return (
+                      <div
+                        key={item.day}
+                        data-testid={`welcome-day-card-${item.day}`}
+                        className={`flex flex-col justify-between gap-2 p-3 rounded-xl border transition-all ${
+                          isGrandPrize ? 'sm:col-span-2' : ''
+                        } ${
+                          isTodayClaimable
+                            ? isGrandPrize
+                              ? 'bg-amber-500/14 border-amber-300/60'
+                              : 'bg-white/[0.09] border-white/45'
+                            : isGrandPrize
+                            ? 'bg-amber-950/25 border-amber-400/30'
+                            : 'bg-[#18181B]/75 border-white/10'
+                        }`}
+                      >
+                        <div className="space-y-1.5">
+                          <div className="flex items-center justify-between gap-1.5">
+                            <span className="inline-flex items-center gap-1.5 text-xs font-bold text-white glass-text-crisp">
+                              {isGrandPrize && (
+                                <Crown className="w-3.5 h-3.5 text-amber-300 shrink-0" strokeWidth={2.2} />
+                              )}
+                              <span>
+                                Day {item.day}: {item.title}
+                              </span>
+                            </span>
+                            <span
+                              className={`text-[10px] font-mono shrink-0 font-bold ${
+                                isGrandPrize ? 'text-amber-200' : 'text-emerald-300'
+                              }`}
+                            >
+                              {item.rewardLabel}
+                            </span>
+                          </div>
+                          <p className="text-[11px] text-[#A1A1AA] leading-snug">
+                            {item.description}
+                          </p>
+                        </div>
+
+                        <button
+                          type="button"
+                          data-testid={`btn-claim-welcome-day-${item.day}`}
+                          disabled={!isTodayClaimable}
+                          onClick={() => onClaimWelcomeTrackReward?.()}
+                          className={`w-full py-1.5 px-3 rounded-lg text-xs font-bold font-mono whitespace-nowrap transition-all flex items-center justify-center gap-1 ${
+                            isAlreadyClaimed
+                              ? 'bg-emerald-950/60 border border-emerald-400/40 text-emerald-300 cursor-default'
+                              : isTodayClaimable
+                              ? isGrandPrize
+                                ? 'bg-amber-400 hover:bg-amber-300 text-zinc-950 cursor-pointer'
+                                : 'hud-platinum-pill cursor-pointer'
+                              : 'bg-[#09090B]/60 border border-white/10 text-[#71717A] cursor-not-allowed'
+                          }`}
+                        >
+                          {isAlreadyClaimed ? (
+                            <>
+                              <Check className="w-3.5 h-3.5 shrink-0" strokeWidth={2.2} />
+                              <span>Claimed</span>
+                            </>
+                          ) : isTodayClaimable ? (
+                            <span>
+                              {isGrandPrize
+                                ? 'Claim Day 7 Grand Prize'
+                                : `Claim Welcome Day ${item.day}`}
+                            </span>
+                          ) : (
+                            <>
+                              <Lock className="w-3.5 h-3.5 shrink-0" strokeWidth={2.2} />
+                              <span>
+                                {!canClaimWelcome && item.day === nextWelcomeDay
+                                  ? midnightCountdown
+                                  : `Day ${item.day} · Unlocks After Day ${item.day - 1}`}
+                              </span>
+                            </>
+                          )}
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            );
+          }
+
           const canClaimToday = canClaimLoginReward(gameState);
           const curLogin = gameState.dailyLogin;
           const todayKey = getLocalDateKey();
@@ -1262,7 +1404,7 @@ export const BizUpgradesModal: React.FC<BizUpgradesModalProps> = ({
                       24h Daily Owner Login · Streak Day {curLogin?.streakDay ?? 1} / 7
                     </span>
                     <span className="text-[#A1A1AA] ml-1.5">
-                      · Strictly 1 claim per real calendar day
+                      · 7-Day Welcome Complete · Repeating 24h calendar rewards
                     </span>
                   </div>
                 </div>
