@@ -33,6 +33,7 @@ import {
   INVENTORY_CATEGORY_ORDER,
   MARKET_THEMES,
   MAX_STORAGE_CAP,
+  ONLINE_BASE_DELIVERY_SEC,
   STORAGE_TIER_CAPS,
   createInitialBetaInventoryState,
   enableBetaMarketMode,
@@ -52,8 +53,15 @@ import {
 import {
   CAFE_DOORWAY_POS,
   CAFE_WALL_AND_FURNITURE_OBSTACLES,
+  estimateCourierWalkSpeedMps,
+  resolveDeliveryArrivalState,
   sampleCourierWorldTrajectory,
 } from './marketDeliveryChoreography';
+import {
+  buildIndoorExteriorStreetDiorama,
+  buildPrecisionDeliveryRig,
+} from './marketDetailAssets3d';
+import { resolveFavelaBoomboxAudioMix } from './brazilianLRLRLRLRDance';
 import {
   DEFAULT_SECRET_NPC_HOOD_MESH_NAMES,
   partitionSecretNpcGroupToRig,
@@ -551,5 +559,122 @@ test('Fix #7: Courier & drone delivery trajectory routes cleanly through front d
       true,
       `${style} must pass through front doorway (${CAFE_DOORWAY_POS.x}, ${CAFE_DOORWAY_POS.z}) and trigger doorwayTransitActive`
     );
+  }
+});
+
+test('Optimization #1: Natural 12-14s delivery pacing with realistic walking speed, hand-off dip, and high-detail 3D courier rigs', () => {
+  assert.ok(
+    ONLINE_BASE_DELIVERY_SEC >= 12 && ONLINE_BASE_DELIVERY_SEC <= 14,
+    `Expected natural 12-14s delivery ETA, got ${ONLINE_BASE_DELIVERY_SEC}s`
+  );
+
+  // Verify walking speed during dismount_carry is natural human walking pace (well below old ~9-12 m/s sprint!)
+  const scooterSpeed = estimateCourierWalkSpeedMps('standard_scooter', ONLINE_BASE_DELIVERY_SEC);
+  assert.ok(
+    scooterSpeed.averageMps > 1.0 && scooterSpeed.averageMps < 3.6,
+    `Expected natural average courier walk speed, got ${scooterSpeed.averageMps.toFixed(2)} m/s`
+  );
+  assert.ok(
+    scooterSpeed.peakMps < 5.6,
+    `Expected bounded peak courier walk speed (<5.6 m/s), got ${scooterSpeed.peakMps.toFixed(2)} m/s`
+  );
+
+  // Verify brief deliberate counter set-down dip occurs near end of dismount_carry
+  const handOff = resolveDeliveryArrivalState(0.69, 'standard_scooter', 5.0);
+  assert.equal(handOff.phase, 'dismount_carry');
+  assert.ok(handOff.crateHandOffDip > 0.2, `Expected counter set-down dip > 0.2, got ${handOff.crateHandOffDip}`);
+
+  // Verify upgraded 3D courier character detail (uniform gear, utility belt, scanner, thermal pack, precision helmet, upgraded crate)
+  const countMeshes = (obj: THREE.Object3D): number => {
+    let n = 0;
+    obj.traverse((c) => {
+      if ((c as THREE.Mesh).isMesh) n++;
+    });
+    return n;
+  };
+  for (const style of ['standard_scooter', 'ridge_moto', 'parisian_bicycle', 'alpine_sled', 'expedition_runner'] as const) {
+    const rig = buildPrecisionDeliveryRig(style);
+    assert.ok(
+      rig.courierRoot.getObjectByName('courier_uniform_details'),
+      `${style} courier must include upgraded courier_uniform_details group`
+    );
+    const courierMeshCount = countMeshes(rig.courierRoot);
+    assert.ok(
+      courierMeshCount >= 45,
+      `${style} upgraded courier character + crate must have >= 45 meshes, got ${courierMeshCount}`
+    );
+  }
+});
+
+test('Optimization #2: Brazilian Favela dancing NPC boombox audio plays full volume outdoors and softly muffled indoors', () => {
+  const outdoorMix = resolveFavelaBoomboxAudioMix(true, false, 0.8);
+  const indoorMix = resolveFavelaBoomboxAudioMix(false, false, 0.8);
+  const mutedMix = resolveFavelaBoomboxAudioMix(true, true, 0.8);
+
+  assert.equal(outdoorMix.active, true);
+  assert.ok(outdoorMix.filterCutoffHz >= 12000, 'Outdoor boombox filter must stay wide open');
+  assert.ok(outdoorMix.targetGain >= 0.35, 'Outdoor boombox must play at full outdoor gain');
+
+  assert.equal(indoorMix.active, true);
+  assert.ok(indoorMix.filterCutoffHz <= 1000, 'Indoor boombox must apply low-pass muffling through cafe glass');
+  assert.ok(
+    indoorMix.targetGain > 0.08 && indoorMix.targetGain < outdoorMix.targetGain * 0.5,
+    'Indoor boombox must be softly muffled yet clearly audible'
+  );
+
+  assert.equal(mutedMix.active, false);
+  assert.equal(mutedMix.targetGain, 0);
+});
+
+test('Optimization #3: Indoor market reach-in fridge marquee sits flush facing +X with zero wall or aisle collision', () => {
+  const rig = new MarketProps3DRig();
+  for (const scenery of ['busy_street', 'cyberpunk_neon'] as const) {
+    const room = rig.buildSceneryForAudit(scenery);
+    room.updateMatrixWorld(true);
+    const marquee = room.getObjectByName('indoor_fridge_marquee');
+    assert.ok(marquee, `${scenery} must contain named indoor_fridge_marquee`);
+    const box = new THREE.Box3().setFromObject(marquee!);
+    const spanX = box.max.x - box.min.x;
+    const spanZ = box.max.z - box.min.z;
+    assert.ok(
+      spanX < 0.12,
+      `${scenery} fridge marquee must sit flush along fridge face (spanX=${spanX.toFixed(3)}m < 0.12m)`
+    );
+    assert.ok(
+      spanZ > 2.0,
+      `${scenery} fridge marquee must run lengthwise along Z (spanZ=${spanZ.toFixed(3)}m > 2.0m)`
+    );
+
+    const audit = auditIndoorMarketFixtureCollisions(room, 0.05);
+    assert.deepEqual(audit.violations, [], `${scenery} fridge & marquee must have zero collision violations`);
+  }
+  rig.dispose();
+});
+
+test('Optimization #4: All 3 indoor market back views feature accurate 3D Klasik Cafe facade synced live to time and weather', () => {
+  const track = (t: THREE.Texture) => t;
+  for (const kind of ['bodega', 'machiya', 'neomart'] as const) {
+    const handle = buildIndoorExteriorStreetDiorama(kind, track);
+    assert.ok(
+      handle.group.getObjectByName('klasik_3d_hero_facade'),
+      `${kind} diorama must include accurate klasik_3d_hero_facade`
+    );
+    assert.ok(
+      handle.group.getObjectByName('klasik_red_convertible'),
+      `${kind} diorama must include Klasik Cafe's iconic red convertible visible through the glass`
+    );
+    const rainMesh = handle.group.getObjectByName('exterior_rain_curtain');
+    assert.ok(rainMesh, `${kind} diorama must include exterior_rain_curtain`);
+
+    // Sync morning (clear), night (stars visible), and rainy-night (rain curtain visible)
+    handle.updateAtmosphere(1.0, 'morning', false, 0);
+    assert.equal(rainMesh!.visible, false, `${kind} rain curtain must stay hidden in morning weather`);
+
+    handle.updateAtmosphere(2.0, 'night', true, 0);
+    const stars = handle.group.getObjectByName('exterior_sky_stars') as THREE.Points | undefined;
+    assert.ok(stars && (stars.material as THREE.PointsMaterial).opacity > 0.5, `${kind} stars should glow at night`);
+
+    handle.updateAtmosphere(3.0, 'rainy-night', true, 1);
+    assert.equal(rainMesh!.visible, true, `${kind} rain curtain must activate during rainy-night weather`);
   }
 });

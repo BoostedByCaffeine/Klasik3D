@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import type { SceneryId } from './sceneryData';
+import type { WeatherMode } from './rules';
 import {
   INVENTORY_CATEGORY_ORDER,
   InventoryCategoryId,
@@ -11,8 +12,10 @@ import type { StaticObstacleCircle } from './npcPhysicsAndSteering';
 import {
   SIDE_SHELF_WORLD_POS,
   resolveDeliveryArrivalState,
+  shortestAngleDelta,
 } from './marketDeliveryChoreography';
 import {
+  IndoorExteriorDioramaHandle,
   PrecisionDeliveryRigResult,
   buildCheckoutCounterHardware,
   buildIndoorExteriorStreetDiorama,
@@ -36,6 +39,9 @@ export interface MarketPropsUpdateState {
   isOutdoorMode: boolean;
   isInMarketInterior: boolean;
   favelaVanPresent: boolean;
+  weatherMode?: WeatherMode;
+  isNight?: boolean;
+  rainIntensity?: number;
 }
 
 const INDOOR_ROOM_ORIGIN = new THREE.Vector3(0, -18, 0);
@@ -147,6 +153,35 @@ export function auditIndoorMarketFixtureCollisions(
     }
   }
 
+  // Also verify indoor_fridge_marquee sits flush against fridge (never rotated sideways into wall or aisle!)
+  const marqueeObj = namedObjects.get('indoor_fridge_marquee');
+  if (marqueeObj) {
+    boxA.setFromObject(marqueeObj);
+    const spanX = boxA.max.x - boxA.min.x;
+    if (spanX > 0.14) {
+      violations.push({
+        fixtureA: 'indoor_fridge_marquee',
+        fixtureB: 'indoor_reach_in_fridge_flush_envelope',
+        overlapX: spanX - 0.14,
+        overlapY: boxA.max.y - boxA.min.y,
+        overlapZ: boxA.max.z - boxA.min.z,
+      });
+    }
+    for (const wName of wallNames) {
+      const wObj = namedObjects.get(wName)!;
+      boxB.setFromObject(wObj);
+      boxB.expandByScalar(minWallClearance);
+      if (boxA.intersectsBox(boxB)) {
+        const overlapX = Math.min(boxA.max.x, boxB.max.x) - Math.max(boxA.min.x, boxB.min.x);
+        const overlapY = Math.min(boxA.max.y, boxB.max.y) - Math.max(boxA.min.y, boxB.min.y);
+        const overlapZ = Math.min(boxA.max.z, boxB.max.z) - Math.max(boxA.min.z, boxB.min.z);
+        if (overlapX > 0.001 && overlapY > 0.001 && overlapZ > 0.001) {
+          violations.push({ fixtureA: 'indoor_fridge_marquee', fixtureB: wName, overlapX, overlapY, overlapZ });
+        }
+      }
+    }
+  }
+
   return { violations, checkedFixtures: fixtureNames };
 }
 
@@ -177,9 +212,11 @@ export class MarketProps3DRig {
   private activeCourierStyle: MarketCourierStyle | null = null;
   private activeVendorRig: ArticulatedOutdoorNpcRig | null = null;
   private activeDeliveryRig: PrecisionDeliveryRigResult | null = null;
+  private indoorDioramaHandle: IndoorExteriorDioramaHandle | null = null;
   private indoorSpinningFans: THREE.Object3D[] = [];
   private indoorSwayingLanterns: THREE.Object3D[] = [];
   private favelaVanCurrentlyActive = false;
+  private courierYawInitialized = false;
 
   private phoneScreenCanvas: HTMLCanvasElement | null = null;
   private phoneScreenTexture: THREE.CanvasTexture | null = null;
@@ -900,9 +937,9 @@ export class MarketProps3DRig {
     rearWallGroup.name = 'indoor_store_rear_entrance_wall';
     rearWallGroup.position.set(0, 0, 4.32);
 
-    // Multi-layered True 3D Exterior Street Diorama outside the glass windows & doors (real parallax & depth!)
-    const streetDiorama = buildIndoorExteriorStreetDiorama(storeKind, this.trackTexture);
-    rearWallGroup.add(streetDiorama);
+    // Multi-layered True 3D Exterior Street Diorama outside the glass windows & doors (live-synced to time & weather!)
+    this.indoorDioramaHandle = buildIndoorExteriorStreetDiorama(storeKind, this.trackTexture);
+    rearWallGroup.add(this.indoorDioramaHandle.group);
 
     // Structural piers & kneewalls around the entrance doors + twin picture windows
     const transomWall = new THREE.Mesh(new THREE.BoxGeometry(6.6, 0.85, 0.16), wallMat);
@@ -959,16 +996,16 @@ export class MarketProps3DRig {
     );
     if (openTex) {
       const openSign = new THREE.Mesh(
-        new THREE.BoxGeometry(0.58, 0.26, 0.03),
+        new THREE.BoxGeometry(0.48, 0.21, 0.025),
         new THREE.MeshStandardMaterial({
           map: openTex,
           emissiveMap: openTex,
           emissive: 0xffffff,
-          emissiveIntensity: 0.75,
+          emissiveIntensity: 0.72,
         })
       );
       openSign.rotation.y = Math.PI;
-      openSign.position.set(0.43, 1.72, -0.06);
+      openSign.position.set(0.43, 2.22, -0.055);
       rearWallGroup.add(openSign);
     }
 
@@ -1074,20 +1111,35 @@ export class MarketProps3DRig {
       grille.position.set(0.27, 0.2, 0);
       fridgeGroup.add(cabinet, cavity, grille);
 
+      // Flush top header marquee bezel & illuminated front face aligned parallel to the fridge (+X facing aisle, ZERO aisle/wall protrusion!)
+      const marqueeGroup = new THREE.Group();
+      marqueeGroup.name = 'indoor_fridge_marquee';
+      const marqueeBacking = new THREE.Mesh(
+        new THREE.BoxGeometry(0.036, 0.31, 2.18),
+        new THREE.MeshStandardMaterial({
+          color: isCyber ? 0x0f172a : 0x1e293b,
+          roughness: 0.36,
+          metalness: 0.62,
+        })
+      );
+      marqueeBacking.position.set(0.268, 2.2, 0);
+      marqueeGroup.add(marqueeBacking);
       if (fridgeHeaderTex) {
-        const marquee = new THREE.Mesh(
-          new THREE.BoxGeometry(0.06, 0.3, 2.16),
+        const marqueeFace = new THREE.Mesh(
+          new THREE.PlaneGeometry(2.12, 0.26),
           new THREE.MeshStandardMaterial({
             map: fridgeHeaderTex,
             emissiveMap: fridgeHeaderTex,
             emissive: 0xffffff,
-            emissiveIntensity: 0.8,
+            emissiveIntensity: 0.78,
+            roughness: 0.32,
           })
         );
-        marquee.rotation.y = Math.PI / 2;
-        marquee.position.set(0.27, 2.2, 0);
-        fridgeGroup.add(marquee);
+        marqueeFace.rotation.y = Math.PI / 2;
+        marqueeFace.position.set(0.289, 2.2, 0);
+        marqueeGroup.add(marqueeFace);
       }
+      fridgeGroup.add(marqueeGroup);
 
       // 4 Wire Shelves stocked with 28 chilled bottles batched into 1 InstancedMesh (28 draw calls -> 1!)
       const drinkPalette = isCyber
@@ -1994,6 +2046,7 @@ export class MarketProps3DRig {
   private rebuildForScenery(sceneryId: SceneryId): void {
     this.activeBuiltScenery = sceneryId;
     this.activeVendorRig = null;
+    this.indoorDioramaHandle = null;
     this.stallClickableGroups.clear();
 
     this.disposeGroupResources(this.farDoorGroup);
@@ -2051,13 +2104,20 @@ export class MarketProps3DRig {
       state.deliveryProgress !== null || state.awaitingCrateUnpack
     );
 
-    // Animate indoor store ceiling fans & swaying Kyoto lanterns
+    // Animate indoor store ceiling fans, swaying Kyoto lanterns & live exterior street sky/lighting/rain!
     if (this.indoorRoomGroup.visible) {
       for (const fan of this.indoorSpinningFans) {
         fan.rotation.y += dt * 3.8;
       }
       for (let i = 0; i < this.indoorSwayingLanterns.length; i++) {
         this.indoorSwayingLanterns[i].rotation.z = Math.sin(elapsed * 1.4 + i * 1.1) * 0.04;
+      }
+      if (this.indoorDioramaHandle) {
+        const wMode: WeatherMode = state.weatherMode ?? 'morning';
+        const nightFlag = state.isNight ?? (wMode === 'night' || wMode === 'rainy-night');
+        const rainAmt =
+          state.rainIntensity ?? (wMode === 'rainy' || wMode === 'rainy-night' ? 1 : 0);
+        this.indoorDioramaHandle.updateAtmosphere(elapsed, wMode, nightFlag, rainAmt);
       }
     }
 
@@ -2122,6 +2182,9 @@ export class MarketProps3DRig {
 
     const delivering = smoothProgress !== null && !state.isInMarketInterior;
     this.courierGroup.visible = delivering;
+    if (!delivering) {
+      this.courierYawInitialized = false;
+    }
     this.doorwayTransitActive = false;
     if (delivering && smoothProgress !== null && this.activeDeliveryRig) {
       const choreo = resolveDeliveryArrivalState(smoothProgress, theme.courierStyle, elapsed);
@@ -2166,7 +2229,15 @@ export class MarketProps3DRig {
         } else {
           rig.courierRoot.position.copy(rig.courierMountedPos);
         }
-        rig.courierRoot.rotation.y = choreo.courierYaw;
+
+        // Smooth shortest-angle yaw damping so turns look natural and fluid
+        if (!this.courierYawInitialized) {
+          rig.courierRoot.rotation.y = choreo.courierYaw;
+          this.courierYawInitialized = true;
+        } else {
+          const deltaYaw = shortestAngleDelta(rig.courierRoot.rotation.y, choreo.courierYaw);
+          rig.courierRoot.rotation.y += deltaYaw * Math.min(1, dt * 9.5);
+        }
 
         updateArticulatedNpcPose(rig.courierNpcRig, dt, {
           mode: choreo.courierPoseMode,
@@ -2177,12 +2248,19 @@ export class MarketProps3DRig {
           holdingLeftProp: choreo.carryCrateInHands,
         });
 
+        // Subtle deliberate forward lean & crate lower while placing the crate onto the Side Bar Shelf
+        const dip = choreo.crateHandOffDip;
+        rig.carryCrateGroup.position.set(0, 0.96 - dip * 0.14, 0.42 + dip * 0.08);
+        if (dip > 0.001) {
+          rig.courierNpcRig.torsoGroup.rotation.x += dip * 0.22;
+        }
+
         // Raise both arms cleanly forward to cradle the carried supply crate!
         if (choreo.carryCrateInHands) {
-          rig.courierNpcRig.leftShoulderPivot.rotation.x = -0.82;
-          rig.courierNpcRig.rightShoulderPivot.rotation.x = -0.82;
-          rig.courierNpcRig.leftElbowPivot.rotation.x = -0.52;
-          rig.courierNpcRig.rightElbowPivot.rotation.x = -0.52;
+          rig.courierNpcRig.leftShoulderPivot.rotation.x = -0.82 - dip * 0.24;
+          rig.courierNpcRig.rightShoulderPivot.rotation.x = -0.82 - dip * 0.24;
+          rig.courierNpcRig.leftElbowPivot.rotation.x = -0.52 + dip * 0.16;
+          rig.courierNpcRig.rightElbowPivot.rotation.x = -0.52 + dip * 0.16;
         }
       }
     }

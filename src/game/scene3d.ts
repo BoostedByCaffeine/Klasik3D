@@ -12742,6 +12742,7 @@ export class KlasikCafeScene3D {
     }
     this.syncOutdoorBiomeAndLod(true);
     if (this.marketRig) {
+      const wMode = this.gameState.weather;
       this.marketRig.update(0, this.elapsed, {
         enabled: this.marketVisualState.enabled,
         sceneryId: sc,
@@ -12754,6 +12755,9 @@ export class KlasikCafeScene3D {
         isInMarketInterior:
           this.outdoorOverlook.active && this.outdoorOverlook.vantageKey === 'market',
         favelaVanPresent: this.marketVisualState.favelaVanPresent,
+        weatherMode: wMode,
+        isNight: isNightWeather(wMode),
+        rainIntensity: wMode === 'rainy' || wMode === 'rainy-night' ? 1 : 0,
       });
     }
     if (this.renderer && this.scene && this.camera) {
@@ -12764,6 +12768,7 @@ export class KlasikCafeScene3D {
   public setOutdoorVantage(vantage: OutdoorVantageKey) {
     this.outdoorOverlook.setVantage(vantage, false);
     if (this.marketRig) {
+      const wMode = this.gameState.weather;
       this.marketRig.update(0, this.elapsed, {
         enabled: this.marketVisualState.enabled,
         sceneryId: this.gameState.activeScenery || 'busy_street',
@@ -12776,6 +12781,9 @@ export class KlasikCafeScene3D {
         isInMarketInterior:
           this.outdoorOverlook.active && this.outdoorOverlook.vantageKey === 'market',
         favelaVanPresent: this.marketVisualState.favelaVanPresent,
+        weatherMode: wMode,
+        isNight: isNightWeather(wMode),
+        rainIntensity: wMode === 'rainy' || wMode === 'rainy-night' ? 1 : 0,
       });
     }
     if (vantage === 'market' && this.renderer && this.scene && this.camera) {
@@ -15622,6 +15630,7 @@ export class KlasikCafeScene3D {
 
     // Market & Inventory Beta: Sync 3D Barista Phone Dock, Side Counter Hand-Off Shelf, Scenery Markets & 60 FPS Couriers
     if (this.marketRig) {
+      const wMode = this.gameState.weather;
       this.marketRig.update(dt, this.elapsed, {
         enabled: this.marketVisualState.enabled,
         sceneryId: this.gameState.activeScenery || 'busy_street',
@@ -15635,6 +15644,9 @@ export class KlasikCafeScene3D {
         isOutdoorMode: this.outdoorOverlook.active,
         isInMarketInterior: isInMarketInteriorNow,
         favelaVanPresent: this.marketVisualState.favelaVanPresent,
+        weatherMode: wMode,
+        isNight: isNightWeather(wMode),
+        rainIntensity: wMode === 'rainy' || wMode === 'rainy-night' ? 1 : 0,
       });
     }
 

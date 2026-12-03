@@ -152,8 +152,10 @@ export class SceneryManager {
     if (!this.current?.update) return;
 
     // Hard Indoor Cull: when inside the cafe, bypass per-frame outdoor animation loops completely.
-    // Only invoke a single sync tick when night/climate/weather state changes so window-visible silhouettes stay tinted.
+    // Only invoke a single sync tick when night/climate/weather state changes so window-visible silhouettes stay tinted,
+    // while allowing lightweight scenery audio (e.g. softly muffled Favela boombox) to keep running.
     if (!this.isPlayerOutside) {
+      this.current.updateIndoorAudio?.(dt, elapsed, isNight);
       const envSig = `${isNight ? 1 : 0}|${climateState}|${weather}`;
       if (envSig === this.lastIndoorEnvSignature) return;
       this.lastIndoorEnvSignature = envSig;
@@ -167,6 +169,7 @@ export class SceneryManager {
 
   private unloadCurrent(): void {
     if (!this.current) return;
+    this.current.disposeAudio?.();
     this.container.remove(this.current.root);
     disposeObject3D(this.current.root);
     this.current = null;

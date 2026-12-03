@@ -4044,13 +4044,11 @@ export function buildBrazilianFavelaScenery(): SceneryRuntimeInstance {
         laundryFlaps[i].rotation.x = Math.sin(elapsed * 2.4 + i * 0.9) * 0.22;
       }
 
+      // Advance dedicated 20-bone Mixamo Brazilian L-R-L-RLR boombox NPC (full volume outdoors, softly muffled indoors!)
+      streetDancer.update(dt, elapsed, isNight, true, outside);
       if (!outside) {
-        streetDancer.update(dt, elapsed, isNight, false);
         return;
       }
-
-      // Advance dedicated 20-bone Mixamo Brazilian L-R-L-RLR special boombox NPC exclusively while outdoors
-      streetDancer.update(dt, elapsed, isNight, true);
 
       // Realistic Passerby -> Mosaic Stair Climb -> Curved Concealed Upper Building Lifecycle (ping-pong, zero popping!)
       for (let i = 0; i < favelaAlleyWalkers.length; i++) {
@@ -4115,6 +4113,12 @@ export function buildBrazilianFavelaScenery(): SceneryRuntimeInstance {
         w.leftElbow.rotation.x = gait.leftElbowX;
         w.rightElbow.rotation.x = gait.rightElbowX;
       }
+    },
+    updateIndoorAudio: (dt, elapsed, isNight) => {
+      streetDancer.update(dt, elapsed, isNight, true, false);
+    },
+    disposeAudio: () => {
+      streetDancer.stopAudio();
     },
   };
 }

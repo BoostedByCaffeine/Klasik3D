@@ -209,6 +209,11 @@ class SoundEngine {
     return this.ctx;
   }
 
+  /** Exposes the shared, user-gesture-unlocked Web AudioContext for scenery audio nodes (e.g. Favela boombox). */
+  public getSharedAudioContext(): AudioContext | null {
+    return this.ensureContext();
+  }
+
   // Generates realistic multi-layered PCM AudioBuffers & Hann-windowed Granular Synthesis buffers in memory
   private prepareOfflineSampleLibrary(ctx: AudioContext) {
     this.buffersPrepared = true;

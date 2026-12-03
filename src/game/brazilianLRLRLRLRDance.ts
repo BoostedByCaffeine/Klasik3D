@@ -44,6 +44,48 @@ export const FAVELA_DANCE_LOOP_DURATION_SEC = (8 * 60) / FAVELA_DANCE_GUIDE_BPM;
 export const FAVELA_DANCE_AUDIO_PLAYBACK_RATE =
   FAVELA_DANCE_GUIDE_BPM / (FAVELA_DANCE_VIDEO_BPM / 2);
 
+export interface FavelaBoomboxAudioMix {
+  active: boolean;
+  /** Target Web Audio gain (0..1) scaled by ambience volume. */
+  targetGain: number;
+  /** Low-pass filter cutoff frequency in Hz (18000 Hz open outdoors, 720 Hz softly muffled indoors). */
+  filterCutoffHz: number;
+  /** Filter resonance Q. */
+  filterQ: number;
+}
+
+/**
+ * Pure acoustic mix resolver for the Brazilian Favela dancing NPC's boombox:
+ * - Outdoors: crisp full-range volume (18 kHz open filter, full outdoor gain)
+ * - Indoors inside the cafe: softly muffled through the storefront glass (720 Hz low-pass, reduced gain)
+ * - Muted / zero ambience: completely silent
+ */
+export function resolveFavelaBoomboxAudioMix(
+  isOutside: boolean,
+  isMuted: boolean,
+  ambienceVolume: number
+): FavelaBoomboxAudioMix {
+  const clampedVol = Math.max(0, Math.min(1, Number.isFinite(ambienceVolume) ? ambienceVolume : 0.7));
+  if (isMuted || clampedVol <= 0.001) {
+    return { active: false, targetGain: 0, filterCutoffHz: 720, filterQ: 0.7 };
+  }
+  const volScale = 0.45 + clampedVol * 0.55;
+  if (isOutside) {
+    return {
+      active: true,
+      targetGain: Number((0.46 * volScale).toFixed(3)),
+      filterCutoffHz: 18000,
+      filterQ: 0.7,
+    };
+  }
+  return {
+    active: true,
+    targetGain: Number((0.17 * volScale).toFixed(3)),
+    filterCutoffHz: 720,
+    filterQ: 1.05,
+  };
+}
+
 export interface BrazilianGuideStepDef {
   /** +1 = Pose R (weight on right leg), -1 = Pose L (weight on left leg) */
   dir: 1 | -1;
@@ -589,7 +631,13 @@ export interface BrazilianStreetDancerHandle {
   boomboxLedMat: THREE.MeshStandardMaterial;
   getPhase: () => FavelaDancerPhase;
   stopAudio: () => void;
-  update: (dt: number, elapsed: number, isNight: boolean, isPlayerOutside: boolean) => void;
+  update: (
+    dt: number,
+    elapsed: number,
+    isNight: boolean,
+    isSceneryActive: boolean,
+    isPlayerOutside?: boolean
+  ) => void;
 }
 
 /**
@@ -1055,59 +1103,112 @@ export function createBrazilianStreetDancerRig(): BrazilianStreetDancerHandle {
   action.setLoop(THREE.LoopRepeat, Infinity);
   action.play();
 
-  // Outdoor Boombox HTML5 Audio synced to 88 BPM via playbackRate + 88 BPM WebAudio funk beat fallback for GitHub Pages
+  // Outdoor/Indoor Boombox HTML5 Audio synced to 88 BPM via playbackRate + shared Web Audio low-pass/gain bus
+  // + rich 88 BPM WebAudio Brazilian baile funk fallback (full volume outdoors, softly muffled indoors!)
   let boomboxAudio: HTMLAudioElement | null = null;
   let audioStartedForVisit = false;
   let mp4Unavailable = false;
-  let synthCtx: AudioContext | null = null;
+  let nextPlayRetryAtMs = 0;
   let lastSynthSubBeat = -1;
 
+  // Shared Web Audio filter/gain bus routed through soundEngine's unlocked AudioContext
+  let busCtx: AudioContext | null = null;
+  let boomboxFilter: BiquadFilterNode | null = null;
+  let boomboxGain: GainNode | null = null;
+  let mediaElementAttached = false;
+  let mediaElementSourceFailed = false;
+
+  const ensureAudioBus = (): {
+    ctx: AudioContext;
+    filter: BiquadFilterNode;
+    gain: GainNode;
+  } | null => {
+    const ctx = soundEngine.getSharedAudioContext();
+    if (!ctx) return null;
+    if (ctx !== busCtx || !boomboxFilter || !boomboxGain) {
+      busCtx = ctx;
+      boomboxFilter = ctx.createBiquadFilter();
+      boomboxFilter.type = 'lowpass';
+      boomboxFilter.frequency.value = 18000;
+      boomboxFilter.Q.value = 0.7;
+      boomboxGain = ctx.createGain();
+      boomboxGain.gain.value = 0;
+      boomboxFilter.connect(boomboxGain);
+      boomboxGain.connect(ctx.destination);
+      mediaElementAttached = false;
+    }
+    return { ctx, filter: boomboxFilter, gain: boomboxGain };
+  };
+
+  const applyBoomboxAudioMix = (mix: FavelaBoomboxAudioMix) => {
+    const bus = ensureAudioBus();
+    if (bus) {
+      const now = bus.ctx.currentTime;
+      bus.filter.frequency.setTargetAtTime(mix.filterCutoffHz, now, 0.08);
+      bus.filter.Q.setTargetAtTime(mix.filterQ, now, 0.08);
+      bus.gain.gain.setTargetAtTime(mix.active ? mix.targetGain : 0, now, 0.07);
+    }
+    if (boomboxAudio) {
+      // When routed through MediaElementAudioSourceNode, Web Audio GainNode + Lowpass control the exact level & muffling.
+      // When falling back to direct HTMLAudio output, scale element volume directly.
+      boomboxAudio.volume = mediaElementAttached
+        ? 1.0
+        : mix.active
+        ? Math.max(0, Math.min(1, mix.targetGain))
+        : 0;
+    }
+  };
+
   const triggerSynthFunkHit = (subBeatIdx: number) => {
-    if (typeof window === 'undefined') return;
-    const AudioCtx =
-      window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-    if (!AudioCtx) return;
-    if (!synthCtx) {
-      try {
-        synthCtx = new AudioCtx();
-      } catch {
-        return;
-      }
-    }
-    if (synthCtx.state === 'suspended') {
-      synthCtx.resume().catch(() => {});
-    }
-    const now = synthCtx.currentTime;
-    // 16 sixteenth-note subdivisions per 4-beat phrase @ 88 BPM (accents steps 1-2-3 slow + 4-5 fast double-time burst!)
+    const bus = ensureAudioBus();
+    if (!bus || bus.ctx.state !== 'running') return;
+    const { ctx, filter } = bus;
+    const now = ctx.currentTime;
+    // 16 sixteenth-note subdivisions per 4-beat phrase @ 88 BPM — classic Brazilian baile funk tamborzão groove!
     const step16 = ((subBeatIdx % 16) + 16) % 16;
-    const isKick = step16 === 0 || step16 === 4 || step16 === 8 || step16 === 12 || step16 === 14;
-    const isSnare = step16 === 2 || step16 === 6 || step16 === 10 || step16 === 13 || step16 === 15;
+    const isKick = step16 === 0 || step16 === 3 || step16 === 6 || step16 === 8 || step16 === 11 || step16 === 14;
+    const isSnare = step16 === 4 || step16 === 10 || step16 === 12 || step16 === 15;
+    const isRim = step16 === 2 || step16 === 7 || step16 === 13;
 
     if (isKick) {
-      const osc = synthCtx.createOscillator();
-      const gain = synthCtx.createGain();
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
       osc.type = 'sine';
-      osc.frequency.setValueAtTime(118, now);
-      osc.frequency.exponentialRampToValueAtTime(42, now + 0.11);
-      gain.gain.setValueAtTime(0.22, now);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.14);
+      osc.frequency.setValueAtTime(step16 === 0 || step16 === 8 ? 132 : 108, now);
+      osc.frequency.exponentialRampToValueAtTime(40, now + 0.12);
+      const peak = step16 === 0 || step16 === 8 ? 0.65 : 0.48;
+      gain.gain.setValueAtTime(peak, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.16);
       osc.connect(gain);
-      gain.connect(synthCtx.destination);
+      gain.connect(filter);
       osc.start(now);
-      osc.stop(now + 0.15);
+      osc.stop(now + 0.17);
     }
     if (isSnare) {
-      const osc = synthCtx.createOscillator();
-      const gain = synthCtx.createGain();
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
       osc.type = 'triangle';
-      osc.frequency.setValueAtTime(step16 >= 12 ? 340 : 255, now);
-      osc.frequency.exponentialRampToValueAtTime(125, now + 0.065);
-      gain.gain.setValueAtTime(0.11, now);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.075);
+      osc.frequency.setValueAtTime(step16 >= 12 ? 360 : 275, now);
+      osc.frequency.exponentialRampToValueAtTime(118, now + 0.07);
+      gain.gain.setValueAtTime(0.36, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.085);
       osc.connect(gain);
-      gain.connect(synthCtx.destination);
+      gain.connect(filter);
       osc.start(now);
-      osc.stop(now + 0.08);
+      osc.stop(now + 0.09);
+    }
+    if (isRim) {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'square';
+      osc.frequency.setValueAtTime(step16 === 13 ? 820 : 640, now);
+      osc.frequency.exponentialRampToValueAtTime(310, now + 0.035);
+      gain.gain.setValueAtTime(0.14, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.045);
+      osc.connect(gain);
+      gain.connect(filter);
+      osc.start(now);
+      osc.stop(now + 0.05);
     }
   };
 
@@ -1115,13 +1216,28 @@ export function createBrazilianStreetDancerRig(): BrazilianStreetDancerHandle {
     if (typeof window === 'undefined' || typeof Audio === 'undefined') return null;
     if (!boomboxAudio) {
       boomboxAudio = new Audio(resolveFavelaDanceAudioUrl());
-      boomboxAudio.preload = 'metadata';
-      boomboxAudio.volume = 0.42;
+      boomboxAudio.crossOrigin = 'anonymous';
+      boomboxAudio.preload = 'auto';
+      boomboxAudio.volume = 1.0;
       boomboxAudio.playbackRate = FAVELA_DANCE_AUDIO_PLAYBACK_RATE;
       boomboxAudio.loop = false;
       boomboxAudio.addEventListener('error', () => {
         mp4Unavailable = true;
       });
+    }
+    // Wire the HTMLAudioElement through our shared Web Audio lowpass/gain bus once for realistic indoor glass muffling
+    if (!mediaElementAttached && !mediaElementSourceFailed) {
+      const bus = ensureAudioBus();
+      if (bus) {
+        try {
+          const srcNode = bus.ctx.createMediaElementSource(boomboxAudio);
+          srcNode.connect(bus.filter);
+          mediaElementAttached = true;
+          boomboxAudio.volume = 1.0;
+        } catch {
+          mediaElementSourceFailed = true;
+        }
+      }
     }
     return boomboxAudio;
   };
@@ -1129,8 +1245,12 @@ export function createBrazilianStreetDancerRig(): BrazilianStreetDancerHandle {
   const stopAudio = () => {
     audioStartedForVisit = false;
     lastSynthSubBeat = -1;
+    nextPlayRetryAtMs = 0;
     if (boomboxAudio && !boomboxAudio.paused) {
       boomboxAudio.pause();
+    }
+    if (busCtx && boomboxGain) {
+      boomboxGain.gain.setTargetAtTime(0, busCtx.currentTime, 0.04);
     }
   };
 
@@ -1223,11 +1343,12 @@ export function createBrazilianStreetDancerRig(): BrazilianStreetDancerHandle {
     boomboxLedMat,
     getPhase: () => lifecycle.phase,
     stopAudio,
-    update: (dt, elapsed, isNight, isPlayerOutside) => {
-      if (!isPlayerOutside) {
+    update: (dt, elapsed, isNight, isSceneryActive, isPlayerOutside) => {
+      if (!isSceneryActive) {
         stopAudio();
         return;
       }
+      const isOutside = isPlayerOutside ?? true;
 
       const prevPhase = lifecycle.phase;
       lifecycle = advanceFavelaDancerLifecycle(lifecycle, dt);
@@ -1308,36 +1429,47 @@ export function createBrazilianStreetDancerRig(): BrazilianStreetDancerHandle {
         boombox.position.copy(GROUND_BOX_POS);
         boombox.rotation.set(0, -0.28, 0);
 
-        // Play video beat audio outdoors (if SFX/game audio not muted) + automatic synthesized funk beat fallback!
-        const audio = ensureBoomboxAudio();
+        // Play boombox beat audio (full volume outdoors, softly muffled inside the cafe via shared low-pass bus!)
         const isMuted = soundEngine.getMuted();
+        const ambienceVol = soundEngine.getAmbienceVolume();
+        const mix = resolveFavelaBoomboxAudioMix(isOutside, isMuted, ambienceVol);
+        const audio = ensureBoomboxAudio();
+        applyBoomboxAudioMix(mix);
+
+        const nowMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
         let mp4ActivelyPlaying = false;
         if (audio && !mp4Unavailable) {
-          audio.volume = isMuted ? 0 : 0.42;
-          if (!isMuted && !audioStartedForVisit) {
-            audioStartedForVisit = true;
+          if (!mix.active) {
+            if (!audio.paused) audio.pause();
+          } else if (
+            (!audioStartedForVisit || audio.paused) &&
+            lifecycle.phaseTime < phaseDur - 0.3 &&
+            nowMs >= nextPlayRetryAtMs
+          ) {
             try {
-              audio.currentTime = FAVELA_DANCE_LOOP_START_SEC;
+              if (!audioStartedForVisit) {
+                audio.currentTime = FAVELA_DANCE_LOOP_START_SEC;
+              }
               const p = audio.play();
-              if (p && typeof p.catch === 'function') {
-                p.catch(() => {
-                  mp4Unavailable = true;
+              if (p && typeof p.then === 'function') {
+                nextPlayRetryAtMs = nowMs + 750;
+                p.then(() => {
+                  audioStartedForVisit = true;
+                }).catch((err: unknown) => {
+                  // Do NOT permanently latch mp4Unavailable on browser autoplay NotAllowedError — retry after user gesture!
+                  const errName = (err as { name?: string } | null)?.name ?? '';
+                  if (errName === 'NotSupportedError') {
+                    mp4Unavailable = true;
+                  } else {
+                    nextPlayRetryAtMs = nowMs + 900;
+                  }
                 });
+              } else {
+                audioStartedForVisit = true;
               }
             } catch {
-              mp4Unavailable = true;
+              nextPlayRetryAtMs = nowMs + 900;
             }
-          } else if (isMuted && !audio.paused) {
-            audio.pause();
-          } else if (
-            !isMuted &&
-            audioStartedForVisit &&
-            audio.paused &&
-            lifecycle.phaseTime < phaseDur - 0.3
-          ) {
-            audio.play().catch(() => {
-              mp4Unavailable = true;
-            });
           }
           if (audio.currentTime >= FAVELA_DANCE_LOOP_END_SEC - 0.05) {
             try {
@@ -1361,8 +1493,9 @@ export function createBrazilianStreetDancerRig(): BrazilianStreetDancerHandle {
         );
         mixer.setTime(syncedClipTime);
 
-        // Synthesized 88 BPM Brazilian funk percussion fallback whenever MP4 cannot play (e.g. GitHub Pages / codec block)
-        if (!isMuted && !mp4ActivelyPlaying) {
+        // Synthesized 88 BPM Brazilian baile funk percussion fallback whenever MP4 is buffering/blocked/unavailable
+        // Routed through the exact same lowpass/gain bus so it sounds crisp outdoors and softly muffled indoors!
+        if (mix.active && !mp4ActivelyPlaying) {
           const curSubBeat = Math.floor((lifecycle.phaseTime / FAVELA_DANCE_BEAT_SEC) * 4);
           if (curSubBeat !== lastSynthSubBeat) {
             lastSynthSubBeat = curSubBeat;

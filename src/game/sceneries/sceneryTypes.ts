@@ -33,6 +33,10 @@ export interface SceneryRuntimeInstance {
     weather: WeatherMode,
     isPlayerOutside?: boolean
   ) => void;
+  /** Lightweight indoor-only audio tick (runs while indoors without waking culled outdoor 3D animation loops). */
+  updateIndoorAudio?: (dt: number, elapsed: number, isNight: boolean) => void;
+  /** Stops and releases any scenery-owned HTMLAudio / Web Audio nodes on scenery switch or dispose. */
+  disposeAudio?: () => void;
 }
 
 export type SceneryBuilderFn = () => SceneryRuntimeInstance;

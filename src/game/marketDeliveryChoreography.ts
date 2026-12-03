@@ -75,12 +75,14 @@ export interface DeliveryArrivalState {
   crateOnVehicle: boolean;
   /** Hover drone underside claw drop offset (0 = tucked, >0 = extended downward during drop-off). */
   droneDropOffset: number;
+  /** Subtle 0..1 forward torso & crate set-down dip during the deliberate counter hand-off pause. */
+  crateHandOffDip: number;
   /** Fix #7: True whenever the courier/drone is passing through the front entrance doorway so the glass door swings open! */
   doorwayTransitActive: boolean;
 }
 
 const START_X = -15.8;
-const PARK_X = 3.55;
+const PARK_X = 1.65;
 const EXIT_X = 16.5;
 const CURB_Z = -8.65;
 
@@ -109,6 +111,35 @@ function smoothstep(t: number): number {
   return x * x * (3 - 2 * x);
 }
 
+/**
+ * Natural human walking cruise profile: smooth 12% acceleration, steady constant walking pace
+ * (peak slope ~1.13x instead of smoothstep's 1.5x sprint spike), and smooth 12% deceleration.
+ */
+function easeWalkCruise(t: number, ramp = 0.12): number {
+  const x = clamp01(t);
+  const v = 1 / (1 - ramp);
+  if (x < ramp) {
+    return 0.5 * (v / ramp) * x * x;
+  }
+  if (x > 1 - ramp) {
+    const u = 1 - x;
+    return 1 - 0.5 * (v / ramp) * u * u;
+  }
+  return 0.5 * v * ramp + v * (x - ramp);
+}
+
+/** Shortest signed angular difference from a to b in [-PI, PI]. */
+export function shortestAngleDelta(from: number, to: number): number {
+  let d = (to - from) % (Math.PI * 2);
+  if (d > Math.PI) d -= Math.PI * 2;
+  if (d < -Math.PI) d += Math.PI * 2;
+  return d;
+}
+
+function lerpAngle(a: number, b: number, t: number): number {
+  return a + shortestAngleDelta(a, b) * clamp01(t);
+}
+
 interface PolylineSample {
   x: number;
   z: number;
@@ -125,38 +156,52 @@ function samplePolylineArcLength(
   if (pts.length === 1) return { x: pts[0].x, z: pts[0].z, yaw: 0 };
 
   const segLengths: number[] = [];
+  const segYaws: number[] = [];
   let totalLen = 0;
   for (let i = 0; i < pts.length - 1; i++) {
-    const len = Math.hypot(pts[i + 1].x - pts[i].x, pts[i + 1].z - pts[i].z);
+    const dx = pts[i + 1].x - pts[i].x;
+    const dz = pts[i + 1].z - pts[i].z;
+    const len = Math.hypot(dx, dz);
     segLengths.push(len);
+    segYaws.push(Math.atan2(dx, dz));
     totalLen += len;
   }
 
   const targetDist = clamp01(tNorm) * totalLen;
+  const cornerBlendRadius = 0.65; // meters before/after corner for smooth human turning
   let accum = 0;
   for (let i = 0; i < segLengths.length; i++) {
     const segLen = segLengths[i];
     if (accum + segLen >= targetDist || i === segLengths.length - 1) {
-      const localT = segLen > 1e-6 ? clamp01((targetDist - accum) / segLen) : 0;
+      const distInSeg = Math.max(0, targetDist - accum);
+      const localT = segLen > 1e-6 ? clamp01(distInSeg / segLen) : 0;
       const a = pts[i];
       const b = pts[i + 1];
-      const dx = b.x - a.x;
-      const dz = b.z - a.z;
-      return {
-        x: a.x + dx * localT,
-        z: a.z + dz * localT,
-        yaw: Math.atan2(dx, dz),
-      };
+      const x = a.x + (b.x - a.x) * localT;
+      const z = a.z + (b.z - a.z) * localT;
+
+      // Smoothly blend yaw across corners instead of snapping instantaneously at vertices
+      let yaw = segYaws[i];
+      const halfBlend = Math.min(cornerBlendRadius, segLen * 0.45);
+      if (i > 0 && distInSeg < halfBlend && halfBlend > 1e-4) {
+        const blendT = smoothstep(0.5 + (distInSeg / halfBlend) * 0.5);
+        yaw = lerpAngle(segYaws[i - 1], segYaws[i], blendT);
+      } else if (i < segLengths.length - 1 && segLen - distInSeg < halfBlend && halfBlend > 1e-4) {
+        const distToEnd = segLen - distInSeg;
+        const blendT = smoothstep(0.5 - (distToEnd / halfBlend) * 0.5);
+        yaw = lerpAngle(segYaws[i], segYaws[i + 1], blendT);
+      }
+
+      return { x, z, yaw };
     }
     accum += segLen;
   }
 
   const last = pts[pts.length - 1];
-  const prev = pts[pts.length - 2];
   return {
     x: last.x,
     z: last.z,
-    yaw: Math.atan2(last.x - prev.x, last.z - prev.z),
+    yaw: segYaws[segYaws.length - 1] ?? 0,
   };
 }
 
@@ -165,12 +210,13 @@ function isNearCafeDoorway(worldX: number, worldZ: number): boolean {
 }
 
 /**
- * Pure deterministic choreographer for online supply delivery arrivals.
- * Splits normalized deliveryProgress (0..1) into 4 crisp visible phases:
- *  - 0.00..0.42: Vehicle glides in along the curb (z = -8.65, rider properly seated!) and brakes outside the east-front showcase window.
- *  - 0.42..0.72: Kickstand deploys; courier dismounts carrying crate via sidewalk -> front cafe doorway (-1.15, -6.20) -> open interior aisle -> Side Bar Counter Hand-Off Shelf.
- *  - 0.72..0.86: Crate rests on the Side Bar Counter Hand-Off Shelf; courier walks back along exact doorway route and remounts seated.
- *  - 0.86..1.00: Kickstand retracts; courier rides smoothly away along the street out of frame.
+ * Pure deterministic choreographer for online supply delivery arrivals (paced for ~12–14s total ETA).
+ * Splits normalized deliveryProgress (0..1) into 4 natural, well-paced phases:
+ *  - 0.00..0.28: Vehicle glides in along the curb (z = -8.65, rider properly seated!) and brakes outside the showcase window.
+ *  - 0.28..0.72 (0.74 for hover_drone): Kickstand deploys; courier dismounts carrying crate at a natural walking pace via
+ *    sidewalk -> front cafe doorway (-1.15, -6.20) -> open interior aisle -> Side Bar Counter Hand-Off Shelf, pausing briefly to set the crate down.
+ *  - 0.72..0.90 (0.74..0.90 for hover_drone): Crate rests on the Side Bar Counter Hand-Off Shelf; courier walks back smoothly and remounts seated.
+ *  - 0.90..1.00: Kickstand retracts; courier rides smoothly away along the street out of frame.
  */
 export function resolveDeliveryArrivalState(
   deliveryProgress: number,
@@ -181,8 +227,8 @@ export function resolveDeliveryArrivalState(
 
   // Hover drone routes cleanly through the open front doorway corridor (NEVER piercing glass walls!)
   if (courierStyle === 'hover_drone') {
-    if (p < 0.44) {
-      const t = p / 0.44;
+    if (p < 0.28) {
+      const t = p / 0.28;
       const eased = 1 - Math.pow(1 - t, 3);
       return {
         phase: 'approaching',
@@ -202,12 +248,13 @@ export function resolveDeliveryArrivalState(
         carryCrateInHands: false,
         crateOnVehicle: true,
         droneDropOffset: 0,
+        crateHandOffDip: 0,
         doorwayTransitActive: false,
       };
     }
     if (p < 0.74) {
-      const raw = (p - 0.44) / 0.30;
-      const flyT = smoothstep(Math.min(1, raw / 0.85));
+      const raw = (p - 0.28) / 0.46;
+      const flyT = smoothstep(Math.min(1, raw / 0.82));
       const dropT = smoothstep((raw - 0.80) / 0.20);
       const pos = samplePolylineArcLength(DELIVERY_COURIER_WAYPOINTS, flyT, false);
       return {
@@ -216,7 +263,7 @@ export function resolveDeliveryArrivalState(
         vehicleZ: pos.z,
         vehicleBobY: Math.sin(elapsed * 5.2) * 0.06 - dropT * 0.55,
         wheelSpinFactor: 0,
-        rotorSpinFactor: 1.25,
+        rotorSpinFactor: 1.22,
         kickstandDown: false,
         courierDismounted: true,
         courierOffsetX: 0,
@@ -228,11 +275,12 @@ export function resolveDeliveryArrivalState(
         carryCrateInHands: false,
         crateOnVehicle: raw < 0.90,
         droneDropOffset: dropT * 0.58,
+        crateHandOffDip: 0,
         doorwayTransitActive: isNearCafeDoorway(pos.x, pos.z),
       };
     }
-    if (p < 0.86) {
-      const t = smoothstep((p - 0.74) / 0.12);
+    if (p < 0.90) {
+      const t = smoothstep((p - 0.74) / 0.16);
       const pos = samplePolylineArcLength(DELIVERY_COURIER_WAYPOINTS, t, true);
       return {
         phase: 'returning',
@@ -252,10 +300,11 @@ export function resolveDeliveryArrivalState(
         carryCrateInHands: false,
         crateOnVehicle: false,
         droneDropOffset: (1 - t) * 0.4,
+        crateHandOffDip: 0,
         doorwayTransitActive: isNearCafeDoorway(pos.x, pos.z),
       };
     }
-    const t = smoothstep((p - 0.86) / 0.14);
+    const t = smoothstep((p - 0.90) / 0.10);
     const accel = t * t;
     return {
       phase: 'departing',
@@ -263,7 +312,7 @@ export function resolveDeliveryArrivalState(
       vehicleZ: CURB_Z + 0.8 - accel * 0.6,
       vehicleBobY: Math.sin(elapsed * 5.0) * 0.12 + accel * 0.45,
       wheelSpinFactor: 0,
-      rotorSpinFactor: 1.35,
+      rotorSpinFactor: 1.32,
       kickstandDown: false,
       courierDismounted: false,
       courierOffsetX: 0,
@@ -275,14 +324,15 @@ export function resolveDeliveryArrivalState(
       carryCrateInHands: false,
       crateOnVehicle: false,
       droneDropOffset: 0,
+      crateHandOffDip: 0,
       doorwayTransitActive: false,
     };
   }
 
-  // On-foot Mt. Everest Sherpa expedition runner hikes to curb, walks through front entrance doorway -> side shelf -> returns & hikes out
+  // On-foot Mt. Everest Sherpa expedition runner hikes to curb, walks naturally through front entrance doorway -> side shelf -> returns & hikes out
   if (courierStyle === 'expedition_runner') {
-    if (p < 0.44) {
-      const t = p / 0.44;
+    if (p < 0.28) {
+      const t = p / 0.28;
       const eased = 1 - Math.pow(1 - t, 2.2);
       return {
         phase: 'approaching',
@@ -298,19 +348,25 @@ export function resolveDeliveryArrivalState(
         courierOffsetZ: 0,
         courierYaw: Math.PI * 0.5,
         courierPoseMode: 'walk',
-        courierWalkSpeed: 1.35 * (1 - t * 0.25),
+        courierWalkSpeed: 1.05 * (1 - t * 0.22),
         carryCrateInHands: false,
         crateOnVehicle: true,
         droneDropOffset: 0,
+        crateHandOffDip: 0,
         doorwayTransitActive: false,
       };
     }
-    if (p < 0.74) {
-      const raw = (p - 0.44) / 0.30;
-      const walkT = smoothstep(Math.min(1, raw / 0.88));
+    if (p < 0.72) {
+      const raw = (p - 0.28) / 0.44;
+      const walkT = easeWalkCruise(Math.min(1, raw / 0.85));
       const pos = samplePolylineArcLength(DELIVERY_COURIER_WAYPOINTS, walkT, false);
-      const placeTurnT = smoothstep((raw - 0.88) / 0.12);
-      const yaw = pos.yaw * (1 - placeTurnT) + -Math.PI * 0.5 * placeTurnT;
+      const placeTurnT = smoothstep((raw - 0.82) / 0.12);
+      const yaw = lerpAngle(pos.yaw, -Math.PI * 0.5, placeTurnT);
+      // Deliberate brief hand-off lean as crate sets onto the Side Bar Shelf (raw 0.84..1.00)
+      const dipIn = smoothstep((raw - 0.84) / 0.08);
+      const dipOut = smoothstep((raw - 0.93) / 0.07);
+      const crateHandOffDip = Math.max(0, dipIn * (1 - dipOut * 0.85));
+      const strideEase = raw < 0.81 ? 1 : 1 - smoothstep((raw - 0.81) / 0.06);
       return {
         phase: 'dismount_carry',
         vehicleX: PARK_X,
@@ -325,15 +381,16 @@ export function resolveDeliveryArrivalState(
         courierOffsetZ: pos.z - CURB_Z,
         courierYaw: yaw,
         courierPoseMode: 'walk',
-        courierWalkSpeed: raw < 0.88 ? 1.2 : 0.15,
-        carryCrateInHands: raw < 0.92,
+        courierWalkSpeed: 0.86 * strideEase,
+        carryCrateInHands: raw < 0.93,
         crateOnVehicle: false,
         droneDropOffset: 0,
+        crateHandOffDip,
         doorwayTransitActive: isNearCafeDoorway(pos.x, pos.z),
       };
     }
-    if (p < 0.88) {
-      const t = smoothstep((p - 0.74) / 0.14);
+    if (p < 0.90) {
+      const t = easeWalkCruise((p - 0.72) / 0.18);
       const pos = samplePolylineArcLength(DELIVERY_COURIER_WAYPOINTS, t, true);
       return {
         phase: 'returning',
@@ -349,14 +406,15 @@ export function resolveDeliveryArrivalState(
         courierOffsetZ: pos.z - CURB_Z,
         courierYaw: pos.yaw,
         courierPoseMode: 'walk',
-        courierWalkSpeed: 1.15,
+        courierWalkSpeed: 0.94,
         carryCrateInHands: false,
         crateOnVehicle: false,
         droneDropOffset: 0,
+        crateHandOffDip: 0,
         doorwayTransitActive: isNearCafeDoorway(pos.x, pos.z),
       };
     }
-    const t = smoothstep((p - 0.88) / 0.12);
+    const t = smoothstep((p - 0.90) / 0.10);
     return {
       phase: 'departing',
       vehicleX: PARK_X + (EXIT_X - PARK_X) * t,
@@ -371,10 +429,11 @@ export function resolveDeliveryArrivalState(
       courierOffsetZ: 0,
       courierYaw: Math.PI * 0.5,
       courierPoseMode: 'walk',
-      courierWalkSpeed: 1.25,
+      courierWalkSpeed: 1.0,
       carryCrateInHands: false,
       crateOnVehicle: false,
       droneDropOffset: 0,
+      crateHandOffDip: 0,
       doorwayTransitActive: false,
     };
   }
@@ -384,15 +443,15 @@ export function resolveDeliveryArrivalState(
   const mountedPose: 'seated_cycling' | 'seated_rider' =
     courierStyle === 'parisian_bicycle' ? 'seated_cycling' : 'seated_rider';
 
-  if (p < 0.42) {
-    const t = p / 0.42;
+  if (p < 0.28) {
+    const t = p / 0.28;
     const eased = 1 - Math.pow(1 - t, 3);
     const speedFactor = Math.max(0, 1 - t * 0.92);
     return {
       phase: 'approaching',
       vehicleX: START_X + (PARK_X - START_X) * eased,
       vehicleZ: CURB_Z,
-      vehicleBobY: Math.sin(elapsed * 9.5) * 0.018 * speedFactor,
+      vehicleBobY: Math.sin(elapsed * 9.0) * 0.016 * speedFactor,
       wheelSpinFactor: speedFactor,
       rotorSpinFactor: 0,
       kickstandDown: false,
@@ -406,29 +465,35 @@ export function resolveDeliveryArrivalState(
       carryCrateInHands: false,
       crateOnVehicle: true,
       droneDropOffset: 0,
+      crateHandOffDip: 0,
       doorwayTransitActive: false,
     };
   }
 
   if (p < 0.72) {
-    const raw = (p - 0.42) / 0.30;
-    const stepOffT = smoothstep(raw / 0.12);
-    const walkT = smoothstep((raw - 0.12) / 0.76);
+    const raw = (p - 0.28) / 0.44;
+    const stepOffT = smoothstep(raw / 0.07);
+    const walkT = easeWalkCruise((raw - 0.07) / 0.79);
     const p0 = DELIVERY_COURIER_WAYPOINTS[0];
     let worldX: number;
     let worldZ: number;
     let yaw: number;
-    if (raw < 0.12) {
+    if (raw < 0.07) {
       worldX = PARK_X + (p0.x - PARK_X) * stepOffT;
       worldZ = CURB_Z + (p0.z - CURB_Z) * stepOffT;
-      yaw = Math.PI;
+      yaw = lerpAngle(Math.PI * 0.5, -Math.PI * 0.5, stepOffT);
     } else {
       const sample = samplePolylineArcLength(DELIVERY_COURIER_WAYPOINTS, walkT, false);
       worldX = sample.x;
       worldZ = sample.z;
-      const placeTurnT = smoothstep((raw - 0.88) / 0.12);
-      yaw = sample.yaw * (1 - placeTurnT) + -Math.PI * 0.5 * placeTurnT;
+      const placeTurnT = smoothstep((raw - 0.84) / 0.10);
+      yaw = lerpAngle(sample.yaw, -Math.PI * 0.5, placeTurnT);
     }
+    // Brief deliberate hand-off lean as crate rests onto the Side Bar Shelf (raw 0.86..1.00)
+    const dipIn = smoothstep((raw - 0.86) / 0.07);
+    const dipOut = smoothstep((raw - 0.94) / 0.06);
+    const crateHandOffDip = Math.max(0, dipIn * (1 - dipOut * 0.85));
+    const strideEase = raw < 0.82 ? 1 : 1 - smoothstep((raw - 0.82) / 0.06);
     return {
       phase: 'dismount_carry',
       vehicleX: PARK_X,
@@ -443,16 +508,17 @@ export function resolveDeliveryArrivalState(
       courierOffsetZ: worldZ - CURB_Z,
       courierYaw: yaw,
       courierPoseMode: 'walk',
-      courierWalkSpeed: raw < 0.88 ? 1.25 : 0.12,
-      carryCrateInHands: raw >= 0.10 && raw < 0.94,
-      crateOnVehicle: raw < 0.10,
+      courierWalkSpeed: 0.86 * strideEase,
+      carryCrateInHands: raw >= 0.06 && raw < 0.94,
+      crateOnVehicle: raw < 0.06,
       droneDropOffset: 0,
+      crateHandOffDip,
       doorwayTransitActive: isNearCafeDoorway(worldX, worldZ),
     };
   }
 
-  if (p < 0.86) {
-    const t = smoothstep((p - 0.72) / 0.14);
+  if (p < 0.90) {
+    const t = easeWalkCruise((p - 0.72) / 0.18);
     const isWalkingBack = t < 0.90;
     const sample = samplePolylineArcLength(DELIVERY_COURIER_WAYPOINTS, t / 0.90, true);
     const worldX = isWalkingBack ? sample.x : PARK_X;
@@ -471,23 +537,24 @@ export function resolveDeliveryArrivalState(
       courierOffsetZ: isWalkingBack ? worldZ - CURB_Z : 0,
       courierYaw: isWalkingBack ? sample.yaw : Math.PI * 0.5,
       courierPoseMode: isWalkingBack ? 'walk' : mountedPose,
-      courierWalkSpeed: isWalkingBack ? 1.2 : 0,
+      courierWalkSpeed: isWalkingBack ? 0.94 : 0,
       carryCrateInHands: false,
       crateOnVehicle: false,
       droneDropOffset: 0,
+      crateHandOffDip: 0,
       doorwayTransitActive: isWalkingBack && isNearCafeDoorway(worldX, worldZ),
     };
   }
 
   // Smooth seated departure ride-away out of frame!
-  const t = clamp01((p - 0.86) / 0.14);
+  const t = clamp01((p - 0.90) / 0.10);
   const accel = t * t * (2 - t);
   const speedFactor = Math.min(1.15, 0.2 + t * 0.95);
   return {
     phase: 'departing',
     vehicleX: PARK_X + (EXIT_X - PARK_X) * accel,
     vehicleZ: CURB_Z,
-    vehicleBobY: Math.sin(elapsed * 10.5) * 0.018 * speedFactor,
+    vehicleBobY: Math.sin(elapsed * 10.0) * 0.016 * speedFactor,
     wheelSpinFactor: speedFactor,
     rotorSpinFactor: 0,
     kickstandDown: false,
@@ -501,7 +568,49 @@ export function resolveDeliveryArrivalState(
     carryCrateInHands: false,
     crateOnVehicle: false,
     droneDropOffset: 0,
+    crateHandOffDip: 0,
     doorwayTransitActive: false,
+  };
+}
+
+/**
+ * Pure velocity probe for unit tests: computes the average and peak walking speed (m/s)
+ * of the courier during the `dismount_carry` phase given a total delivery ETA in seconds.
+ */
+export function estimateCourierWalkSpeedMps(
+  courierStyle: MarketCourierStyle,
+  totalEtaSec: number,
+  samples = 160
+): { averageMps: number; peakMps: number } {
+  let prevX: number | null = null;
+  let prevZ: number | null = null;
+  let totalDist = 0;
+  let activeTime = 0;
+  let peakMps = 0;
+  const dt = totalEtaSec / samples;
+  for (let i = 0; i <= samples; i++) {
+    const p = i / samples;
+    const s = resolveDeliveryArrivalState(p, courierStyle, i * dt);
+    if (s.phase !== 'dismount_carry') {
+      prevX = null;
+      prevZ = null;
+      continue;
+    }
+    const wx = s.vehicleX + (s.courierDismounted ? s.courierOffsetX : 0);
+    const wz = s.vehicleZ + (s.courierDismounted ? s.courierOffsetZ : 0);
+    if (prevX !== null && prevZ !== null && dt > 0) {
+      const dist = Math.hypot(wx - prevX, wz - prevZ);
+      const speed = dist / dt;
+      if (speed > peakMps) peakMps = speed;
+      totalDist += dist;
+      activeTime += dt;
+    }
+    prevX = wx;
+    prevZ = wz;
+  }
+  return {
+    averageMps: activeTime > 0 ? totalDist / activeTime : 0,
+    peakMps,
   };
 }
 

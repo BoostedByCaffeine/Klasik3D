@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import type { SceneryId } from './sceneryData';
+import type { WeatherMode } from './rules';
 import type { InventoryCategoryId, MarketCourierStyle } from './marketInventory';
 import { ArticulatedOutdoorNpcRig, createArticulatedOutdoorNpc } from './outdoorNpcRig';
 
@@ -1233,22 +1234,286 @@ export interface PrecisionDeliveryRigResult {
 
 function buildMiniDeliveryCrate(): THREE.Group {
   const g = new THREE.Group();
+  g.name = 'precision_delivery_crate';
   const wood = new THREE.MeshStandardMaterial({ color: 0xb6844b, roughness: 0.78 });
-  const slat = new THREE.MeshStandardMaterial({ color: 0x8d6233, roughness: 0.85 });
-  const tape = new THREE.MeshStandardMaterial({ color: 0xf59e0b, roughness: 0.42 });
+  const slat = new THREE.MeshStandardMaterial({ color: 0x8d6233, roughness: 0.84 });
+  const cornerSteel = new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.34, metalness: 0.76 });
+  const tape = new THREE.MeshStandardMaterial({ color: 0xf59e0b, roughness: 0.38 });
+  const invoiceMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.6 });
+  const inkMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.5 });
 
   const box = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.32, 0.36), wood);
   g.add(box);
+  // Horizontal reinforcement slats on all 4 sides
   [-0.1, 0.1].forEach((sy) => {
-    const fSlat = new THREE.Mesh(new THREE.BoxGeometry(0.435, 0.055, 0.02), slat);
+    const fSlat = new THREE.Mesh(new THREE.BoxGeometry(0.436, 0.052, 0.02), slat);
     fSlat.position.set(0, sy, 0.18);
     const bSlat = fSlat.clone();
     bSlat.position.z = -0.18;
-    g.add(fSlat, bSlat);
+    const lSlat = new THREE.Mesh(new THREE.BoxGeometry(0.02, 0.052, 0.376), slat);
+    lSlat.position.set(-0.21, sy, 0);
+    const rSlat = lSlat.clone();
+    rSlat.position.x = 0.21;
+    g.add(fSlat, bSlat, lSlat, rSlat);
   });
-  const strap = new THREE.Mesh(new THREE.BoxGeometry(0.44, 0.335, 0.065), tape);
-  g.add(strap);
+  // Brushed metal corner brackets (4 vertical edge guards + recessed side carry handles)
+  [
+    [-0.212, -0.182],
+    [0.212, -0.182],
+    [-0.212, 0.182],
+    [0.212, 0.182],
+  ].forEach(([cx, cz]) => {
+    const guard = new THREE.Mesh(new THREE.BoxGeometry(0.028, 0.33, 0.028), cornerSteel);
+    guard.position.set(cx, 0, cz);
+    g.add(guard);
+  });
+  [-0.218, 0.218].forEach((hx) => {
+    const handle = new THREE.Mesh(new THREE.BoxGeometry(0.018, 0.036, 0.14), cornerSteel);
+    handle.position.set(hx, 0.05, 0);
+    g.add(handle);
+  });
+  // Dual amber security straps + top packing invoice slip with barcode stripe
+  const strap = new THREE.Mesh(new THREE.BoxGeometry(0.44, 0.336, 0.058), tape);
+  const crossStrap = new THREE.Mesh(new THREE.BoxGeometry(0.058, 0.338, 0.38), tape);
+  const invoice = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.008, 0.11), invoiceMat);
+  invoice.position.set(0.09, 0.165, 0.07);
+  invoice.rotation.y = 0.12;
+  const barcode = new THREE.Mesh(new THREE.BoxGeometry(0.095, 0.01, 0.024), inkMat);
+  barcode.position.set(0.09, 0.167, 0.09);
+  barcode.rotation.y = 0.12;
+  g.add(strap, crossStrap, invoice, barcode);
   return g;
+}
+
+interface CourierDetailOptions {
+  accentHex: number;
+  vestHex: number;
+  includeThermalPack?: boolean;
+  includeFullHelmet?: boolean;
+  helmetShellHex?: number;
+  visorGlowHex?: number;
+  darkMetal: THREE.Material;
+  chromeMat: THREE.Material;
+  rubberMat: THREE.Material;
+}
+
+/**
+ * Adds rich multi-part delivery courier uniform & gear detail to any articulated courier rig:
+ * layered collared jacket, epaulets, dual high-vis reflective straps, utility belt with handheld
+ * barcode scanner & glowing status LED, shoulder radio + headset, armored cuffs/gloves, kneepads,
+ * chunky two-tone treaded boots, optional insulated courier pack, and sculpted dual-shell helmet.
+ */
+function applyUpgradedCourierDetails(
+  rider: ArticulatedOutdoorNpcRig,
+  opts: CourierDetailOptions
+): void {
+  const { darkMetal, chromeMat, rubberMat } = opts;
+  const accentMat = new THREE.MeshStandardMaterial({
+    color: opts.accentHex,
+    roughness: 0.42,
+    metalness: 0.18,
+  });
+  const vestMat = new THREE.MeshStandardMaterial({
+    color: opts.vestHex,
+    roughness: 0.52,
+  });
+  const reflectMat = new THREE.MeshStandardMaterial({
+    color: 0xfef08a,
+    emissive: 0xfde047,
+    emissiveIntensity: 0.36,
+    roughness: 0.22,
+  });
+  const leatherBeltMat = new THREE.MeshStandardMaterial({ color: 0x292524, roughness: 0.72 });
+  const scannerLedMat = new THREE.MeshStandardMaterial({
+    color: 0x4ade80,
+    emissive: 0x22c55e,
+    emissiveIntensity: 1.4,
+  });
+
+  // 1. Layered collared jacket / high-vis courier vest, lapels, shoulder epaulets, chest ID badge & reflective stripes
+  const gearGroup = new THREE.Group();
+  gearGroup.name = 'courier_uniform_details';
+
+  const vestBody = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.35, 0.255), vestMat);
+  vestBody.position.set(0, 0.23, 0);
+  const collar = new THREE.Mesh(new THREE.CylinderGeometry(0.115, 0.132, 0.068, 12), darkMetal);
+  collar.position.set(0, 0.435, 0);
+  const centerZip = new THREE.Mesh(new THREE.BoxGeometry(0.022, 0.36, 0.02), chromeMat);
+  centerZip.position.set(0, 0.23, 0.128);
+  // Dual horizontal reflective safety strips (front & back wrap)
+  const reflectLower = new THREE.Mesh(new THREE.BoxGeometry(0.372, 0.036, 0.266), reflectMat);
+  reflectLower.position.set(0, 0.13, 0);
+  const reflectUpper = new THREE.Mesh(new THREE.BoxGeometry(0.372, 0.028, 0.266), reflectMat);
+  reflectUpper.position.set(0, 0.22, 0);
+  // Vertical reflective shoulder braces + shoulder epaulets
+  [-0.12, 0.12].forEach((sx) => {
+    const strap = new THREE.Mesh(new THREE.BoxGeometry(0.044, 0.24, 0.268), reflectMat);
+    strap.position.set(sx, 0.31, 0);
+    const epaulet = new THREE.Mesh(new THREE.BoxGeometry(0.082, 0.024, 0.135), accentMat);
+    epaulet.position.set(sx * 1.35, 0.415, 0);
+    gearGroup.add(strap, epaulet);
+  });
+  // Chest name-tag badge + laminated lanyard + clip-on radio with coiled mic wire
+  const idBadge = new THREE.Mesh(
+    new THREE.BoxGeometry(0.072, 0.046, 0.014),
+    new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.4 })
+  );
+  idBadge.position.set(0.095, 0.325, 0.135);
+  const idStripe = new THREE.Mesh(new THREE.BoxGeometry(0.074, 0.014, 0.016), accentMat);
+  idStripe.position.set(0.095, 0.34, 0.136);
+  const chestBuckle = new THREE.Mesh(new THREE.BoxGeometry(0.058, 0.042, 0.028), darkMetal);
+  chestBuckle.position.set(0, 0.27, 0.136);
+  const radioClip = new THREE.Mesh(new THREE.BoxGeometry(0.044, 0.082, 0.034), darkMetal);
+  radioClip.position.set(-0.125, 0.355, 0.126);
+  const radioAnt = new THREE.Mesh(new THREE.CylinderGeometry(0.005, 0.005, 0.12, 5), darkMetal);
+  radioAnt.position.set(-0.125, 0.445, 0.126);
+
+  // 2. Utility Belt + Metallic Buckle + Hip Pouch + Handheld Parcel Barcode Scanner with glowing LED!
+  const utilityBelt = new THREE.Mesh(new THREE.BoxGeometry(0.37, 0.056, 0.27), leatherBeltMat);
+  utilityBelt.position.set(0, 0.055, 0);
+  const beltBuckle = new THREE.Mesh(new THREE.BoxGeometry(0.072, 0.064, 0.024), chromeMat);
+  beltBuckle.position.set(0, 0.055, 0.138);
+  const hipPouch = new THREE.Mesh(new THREE.BoxGeometry(0.056, 0.11, 0.09), leatherBeltMat);
+  hipPouch.position.set(-0.205, 0.035, 0.02);
+  const scannerHolster = new THREE.Mesh(new THREE.BoxGeometry(0.052, 0.12, 0.068), darkMetal);
+  scannerHolster.position.set(0.205, 0.035, 0.04);
+  scannerHolster.rotation.x = 0.22;
+  const scannerLed = new THREE.Mesh(new THREE.BoxGeometry(0.032, 0.024, 0.018), scannerLedMat);
+  scannerLed.position.set(0.205, 0.088, 0.068);
+
+  gearGroup.add(
+    vestBody,
+    collar,
+    centerZip,
+    reflectLower,
+    reflectUpper,
+    idBadge,
+    idStripe,
+    chestBuckle,
+    radioClip,
+    radioAnt,
+    utilityBelt,
+    beltBuckle,
+    hipPouch,
+    scannerHolster,
+    scannerLed
+  );
+  rider.torsoGroup.add(gearGroup);
+
+  // 3. Branded Insulated Delivery Satchel / Thermal Courier Backpack (when not already carrying a Sherpa frame pack)
+  if (opts.includeThermalPack) {
+    const packGroup = new THREE.Group();
+    packGroup.name = 'courier_thermal_pack';
+    const packBody = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.34, 0.145), accentMat);
+    packBody.position.set(0, 0.24, -0.195);
+    const packLid = new THREE.Mesh(new THREE.BoxGeometry(0.312, 0.062, 0.155), darkMetal);
+    packLid.position.set(0, 0.405, -0.195);
+    const packReflect = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.042, 0.016), reflectMat);
+    packReflect.position.set(0, 0.22, -0.27);
+    const packPocket = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.11, 0.03), darkMetal);
+    packPocket.position.set(0, 0.12, -0.272);
+    const packHandle = new THREE.Mesh(new THREE.TorusGeometry(0.045, 0.01, 6, 12, Math.PI), darkMetal);
+    packHandle.position.set(0, 0.44, -0.195);
+    packGroup.add(packBody, packLid, packReflect, packPocket, packHandle);
+    rider.slots.backProp.add(packGroup);
+  }
+
+  // 4. Armored Courier Gloves + Wrist Cuffs + Sculpted Knee Guards + Two-Tone Treaded Work Boots
+  const gloveGeo = new THREE.SphereGeometry(0.054, 10, 8);
+  const cuffGeo = new THREE.CylinderGeometry(0.046, 0.048, 0.055, 8);
+  const lGlove = new THREE.Mesh(gloveGeo, darkMetal);
+  const lCuff = new THREE.Mesh(cuffGeo, accentMat);
+  lCuff.position.set(0, 0.048, 0);
+  const rGlove = new THREE.Mesh(gloveGeo, darkMetal);
+  const rCuff = new THREE.Mesh(cuffGeo, accentMat);
+  rCuff.position.set(0, 0.048, 0);
+  rider.slots.leftHandProp.add(lGlove, lCuff);
+  rider.slots.rightHandProp.add(rGlove, rCuff);
+
+  const kneePadGeo = new THREE.BoxGeometry(0.096, 0.11, 0.052);
+  const kneeCapGeo = new THREE.BoxGeometry(0.072, 0.065, 0.022);
+  const bootUpperGeo = new THREE.BoxGeometry(0.112, 0.125, 0.205);
+  const bootSoleGeo = new THREE.BoxGeometry(0.118, 0.036, 0.218);
+  const bootCollarGeo = new THREE.CylinderGeometry(0.058, 0.062, 0.045, 8);
+  [rider.leftKneePivot, rider.rightKneePivot].forEach((knee) => {
+    const pad = new THREE.Mesh(kneePadGeo, darkMetal);
+    pad.position.set(0, -0.02, 0.065);
+    const cap = new THREE.Mesh(kneeCapGeo, chromeMat);
+    cap.position.set(0, -0.02, 0.088);
+    const bootUpper = new THREE.Mesh(bootUpperGeo, rubberMat);
+    bootUpper.position.set(0, -0.315, 0.034);
+    const bootSole = new THREE.Mesh(bootSoleGeo, leatherBeltMat);
+    bootSole.position.set(0, -0.375, 0.036);
+    const bootCollar = new THREE.Mesh(bootCollarGeo, accentMat);
+    bootCollar.position.set(0, -0.245, 0.01);
+    knee.add(pad, cap, bootUpper, bootSole, bootCollar);
+  });
+
+  // 5. Sculpted Dual-Shell Aerodynamic Courier Helmet (curved smoked visor, chin vent, ear pods & boom mic!)
+  if (opts.includeFullHelmet) {
+    const helmetGroup = new THREE.Group();
+    helmetGroup.name = 'courier_precision_helmet';
+
+    const shellMat = new THREE.MeshStandardMaterial({
+      color: opts.helmetShellHex ?? 0xf8fafc,
+      roughness: 0.16,
+      metalness: 0.48,
+    });
+    const shell = new THREE.Mesh(new THREE.SphereGeometry(0.178, 18, 14), shellMat);
+    shell.position.set(0, -0.108, -0.004);
+    const topVent = new THREE.Mesh(new THREE.BoxGeometry(0.062, 0.032, 0.145), darkMetal);
+    topVent.position.set(0, 0.066, -0.01);
+    const rearSpoiler = new THREE.Mesh(new THREE.BoxGeometry(0.19, 0.042, 0.075), accentMat);
+    rearSpoiler.position.set(0, -0.065, -0.168);
+    rearSpoiler.rotation.x = 0.28;
+    const helmetStripe = new THREE.Mesh(new THREE.BoxGeometry(0.044, 0.23, 0.35), accentMat);
+    helmetStripe.position.set(0, -0.045, -0.005);
+    const chinGuard = new THREE.Mesh(new THREE.BoxGeometry(0.215, 0.074, 0.135), darkMetal);
+    chinGuard.position.set(0, -0.186, 0.106);
+    const chinVent = new THREE.Mesh(new THREE.BoxGeometry(0.088, 0.028, 0.022), chromeMat);
+    chinVent.position.set(0, -0.188, 0.174);
+    // Curved wrap-around smoked visor (cylinder arc)
+    const visor = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.184, 0.186, 0.095, 16, 1, true, -Math.PI * 0.36, Math.PI * 0.72),
+      new THREE.MeshStandardMaterial({
+        color: opts.visorGlowHex ?? 0x0f172a,
+        emissive: opts.visorGlowHex ?? 0x000000,
+        emissiveIntensity: opts.visorGlowHex ? 0.55 : 0,
+        roughness: 0.08,
+        metalness: 0.9,
+        side: THREE.DoubleSide,
+      })
+    );
+    visor.position.set(0, -0.105, 0.01);
+    // Side intercom ear pods + curved boom microphone
+    [-0.175, 0.175].forEach((ex) => {
+      const earPod = new THREE.Mesh(new THREE.CylinderGeometry(0.038, 0.038, 0.028, 10), darkMetal);
+      earPod.rotation.z = Math.PI / 2;
+      earPod.position.set(ex, -0.125, -0.01);
+      const earRing = new THREE.Mesh(new THREE.TorusGeometry(0.032, 0.006, 6, 12), accentMat);
+      earRing.rotation.y = Math.PI / 2;
+      earRing.position.set(ex + (ex > 0 ? 0.014 : -0.014), -0.125, -0.01);
+      helmetGroup.add(earPod, earRing);
+    });
+    const boomMicArm = new THREE.Mesh(new THREE.BoxGeometry(0.014, 0.014, 0.145), darkMetal);
+    boomMicArm.position.set(-0.145, -0.17, 0.075);
+    boomMicArm.rotation.y = 0.42;
+    const micTip = new THREE.Mesh(new THREE.SphereGeometry(0.016, 8, 6), rubberMat);
+    micTip.position.set(-0.085, -0.175, 0.158);
+
+    helmetGroup.add(
+      shell,
+      topVent,
+      rearSpoiler,
+      helmetStripe,
+      chinGuard,
+      chinVent,
+      visor,
+      boomMicArm,
+      micTip
+    );
+    rider.slots.headwear.add(helmetGroup);
+  }
 }
 
 function buildSpokedWheel(
@@ -1486,6 +1751,16 @@ export function buildPrecisionDeliveryRig(style: MarketCourierStyle): PrecisionD
     poleBasket.position.set(0, -0.74, 0.06);
     sherpa.slots.rightHandProp.add(pole, poleBasket);
 
+    applyUpgradedCourierDetails(sherpa, {
+      accentHex: 0xea580c,
+      vestHex: 0x1e293b,
+      includeThermalPack: false,
+      includeFullHelmet: false,
+      darkMetal,
+      chromeMat,
+      rubberMat,
+    });
+
     courierNpcRig = sherpa;
     courierMountedPos.set(0, 0, 0);
     courierRoot.add(sherpa.root);
@@ -1585,6 +1860,16 @@ export function buildPrecisionDeliveryRig(style: MarketCourierStyle): PrecisionD
     );
     pom.position.set(0, 0.072, 0);
     rider.slots.headwear.add(beanie, pom);
+
+    applyUpgradedCourierDetails(rider, {
+      accentHex: 0xdc2626,
+      vestHex: 0x7f1d1d,
+      includeThermalPack: true,
+      includeFullHelmet: false,
+      darkMetal,
+      chromeMat,
+      rubberMat,
+    });
 
     courierNpcRig = rider;
     // Seated cleanly on the Alpine sled seat (seat top = 0.93, seated_rider pelvis = 0.50 -> y = 0.42)
@@ -1705,6 +1990,16 @@ export function buildPrecisionDeliveryRig(style: MarketCourierStyle): PrecisionD
     scarf.rotation.x = Math.PI / 2;
     scarf.position.set(0, 0.5, 0);
     cyclist.torsoGroup.add(scarf);
+
+    applyUpgradedCourierDetails(cyclist, {
+      accentHex: 0x1d4ed8,
+      vestHex: 0x0f172a,
+      includeThermalPack: true,
+      includeFullHelmet: false,
+      darkMetal,
+      chromeMat,
+      rubberMat,
+    });
 
     courierNpcRig = cyclist;
     // Seated cleanly on Parisian bicycle leather saddle (saddle top = 1.01, seated_cycling pelvis = 0.55 -> y = 0.46)
@@ -2022,77 +2317,17 @@ export function buildPrecisionDeliveryRig(style: MarketCourierStyle): PrecisionD
     seed: 63,
   });
 
-  // High-vis delivery vest + reflective chest stripes + shoulder radio clip on torsoGroup
-  const vestMat = new THREE.MeshStandardMaterial({
-    color: isCafeRacer ? 0x0f172a : isStreetMoto ? 0xfacc15 : 0xf97316,
-    roughness: 0.55,
+  applyUpgradedCourierDetails(rider, {
+    accentHex: paintMap[style] ?? 0xdc2626,
+    vestHex: isCafeRacer ? 0x0f172a : isStreetMoto ? 0x14532d : 0xf97316,
+    includeThermalPack: true,
+    includeFullHelmet: true,
+    helmetShellHex: isCafeRacer ? 0x0f172a : 0xf8fafc,
+    visorGlowHex: isCafeRacer ? 0x38bdf8 : undefined,
+    darkMetal,
+    chromeMat,
+    rubberMat,
   });
-  const reflectMat = new THREE.MeshStandardMaterial({
-    color: 0xfef08a,
-    emissive: 0xfde047,
-    emissiveIntensity: 0.32,
-    roughness: 0.25,
-  });
-  const vestBody = new THREE.Mesh(new THREE.BoxGeometry(0.35, 0.34, 0.245), vestMat);
-  vestBody.position.set(0, 0.24, 0);
-  const reflectStripF = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.045, 0.256), reflectMat);
-  reflectStripF.position.set(0, 0.16, 0);
-  const chestBuckle = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.045, 0.03), darkMetal);
-  chestBuckle.position.set(0, 0.28, 0.13);
-  const radioClip = new THREE.Mesh(new THREE.BoxGeometry(0.045, 0.08, 0.035), darkMetal);
-  radioClip.position.set(-0.12, 0.36, 0.12);
-  const radioAnt = new THREE.Mesh(new THREE.CylinderGeometry(0.005, 0.005, 0.11, 5), darkMetal);
-  radioAnt.position.set(-0.12, 0.44, 0.12);
-  rider.torsoGroup.add(vestBody, reflectStripF, chestBuckle, radioClip, radioAnt);
-
-  // Armored riding gloves & knee guards & rugged riding boots
-  const gloveGeo = new THREE.SphereGeometry(0.052, 8, 6);
-  const lGlove = new THREE.Mesh(gloveGeo, darkMetal);
-  const rGlove = new THREE.Mesh(gloveGeo, darkMetal);
-  rider.slots.leftHandProp.add(lGlove);
-  rider.slots.rightHandProp.add(rGlove);
-  const kneePadGeo = new THREE.BoxGeometry(0.09, 0.1, 0.05);
-  const bootGeo = new THREE.BoxGeometry(0.11, 0.12, 0.2);
-  [rider.leftKneePivot, rider.rightKneePivot].forEach((knee) => {
-    const pad = new THREE.Mesh(kneePadGeo, darkMetal);
-    pad.position.set(0, -0.02, 0.065);
-    const boot = new THREE.Mesh(bootGeo, rubberMat);
-    boot.position.set(0, -0.32, 0.035);
-    knee.add(pad, boot);
-  });
-
-  // Full-face aerodynamic delivery helmet + chin bar + dark smoked visor + racing stripe
-  const helmet = new THREE.Mesh(
-    new THREE.SphereGeometry(0.175, 16, 12),
-    new THREE.MeshStandardMaterial({
-      color: isCafeRacer ? 0x0f172a : 0xf8fafc,
-      roughness: 0.18,
-      metalness: 0.48,
-    })
-  );
-  helmet.position.set(0, -0.11, 0);
-  const chinGuard = new THREE.Mesh(
-    new THREE.BoxGeometry(0.21, 0.072, 0.13),
-    new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.32, metalness: 0.55 })
-  );
-  chinGuard.position.set(0, -0.185, 0.105);
-  const helmetStripe = new THREE.Mesh(
-    new THREE.BoxGeometry(0.045, 0.24, 0.34),
-    new THREE.MeshStandardMaterial({ color: paintMap[style] ?? 0xdc2626, roughness: 0.3 })
-  );
-  helmetStripe.position.set(0, -0.05, 0);
-  const visor = new THREE.Mesh(
-    new THREE.BoxGeometry(0.225, 0.088, 0.125),
-    new THREE.MeshStandardMaterial({
-      color: isCafeRacer ? 0x38bdf8 : 0x0f172a,
-      emissive: isCafeRacer ? 0x0284c7 : 0x000000,
-      emissiveIntensity: isCafeRacer ? 0.6 : 0,
-      roughness: 0.1,
-      metalness: 0.88,
-    })
-  );
-  visor.position.set(0, -0.105, 0.124);
-  rider.slots.headwear.add(helmet, chinGuard, helmetStripe, visor);
 
   courierNpcRig = rider;
   // Exact seated saddle anchor: seat top = 0.84, seated_rider pelvis = 0.50 -> y = 0.34, x = -0.08!
@@ -2116,100 +2351,129 @@ export function buildPrecisionDeliveryRig(style: MarketCourierStyle): PrecisionD
 }
 
 // ============================================================================
-// 5. TRUE 3D MULTI-LAYERED EXTERIOR STREET DIORAMAS BEHIND INDOOR GLASS DOORS
-//    (Replaces flat 2D box/plane backdrop with real 3D street depth & parallax!)
+// 5. TRUE 3D HIGH-ACCURACY EXTERIOR STREET DIORAMAS BEHIND INDOOR GLASS DOORS
+//    Mirrors the actual Klasik 3D Garage Garden Cafe storefront & streetscape,
+//    and synchronizes live with time-of-day (morning/golden/night) & rain!
 // ============================================================================
+
+export interface IndoorExteriorDioramaHandle {
+  group: THREE.Group;
+  updateAtmosphere: (
+    elapsed: number,
+    weatherMode: WeatherMode,
+    isNight: boolean,
+    rainIntensity: number
+  ) => void;
+}
+
+function createKlasikNeonSignTexture(isCyber: boolean, track: TrackTextureFn): THREE.CanvasTexture | null {
+  const c = makeCanvas(256, 96);
+  if (!c) return null;
+  const ctx = c.getContext('2d');
+  if (!ctx) return null;
+  ctx.fillStyle = isCyber ? '#050816' : '#0b1623';
+  ctx.fillRect(0, 0, 256, 96);
+  ctx.strokeStyle = isCyber ? '#22d3ee' : '#38bdf8';
+  ctx.lineWidth = 6;
+  ctx.strokeRect(8, 8, 240, 80);
+  // Emblem circle on left matching Klasik 3D hanging cafe sign
+  ctx.beginPath();
+  ctx.arc(46, 48, 20, 0, Math.PI * 2);
+  ctx.strokeStyle = '#7dd3fc';
+  ctx.lineWidth = 3;
+  ctx.stroke();
+  ctx.fillStyle = '#e0f2fe';
+  ctx.font = 'bold 26px sans-serif';
+  ctx.textAlign = 'left';
+  ctx.fillText('KLASIK', 78, 50);
+  ctx.fillStyle = isCyber ? '#e879f9' : '#38bdf8';
+  ctx.font = 'bold 16px sans-serif';
+  ctx.fillText('3D CAFE', 78, 72);
+  return finalizeTexture(c, track);
+}
 
 export function buildIndoorExteriorStreetDiorama(
   kind: 'bodega' | 'machiya' | 'neomart',
   track: TrackTextureFn
-): THREE.Group {
+): IndoorExteriorDioramaHandle {
   const diorama = new THREE.Group();
   diorama.name = `indoor_exterior_street_diorama_${kind}`;
 
   const isCyber = kind === 'neomart';
   const isJapan = kind === 'machiya';
 
-  // 1. Sky Dome Backplate far behind the 3D street buildings (at z = +16.5 so real 3D buildings sit cleanly in front!)
-  const skyCanvas = makeCanvas(512, 256);
-  let skyTex: THREE.CanvasTexture | null = null;
-  if (skyCanvas) {
-    const ctx = skyCanvas.getContext('2d');
-    if (ctx) {
-      const grad = ctx.createLinearGradient(0, 0, 0, 256);
-      if (isCyber) {
-        grad.addColorStop(0, '#040712');
-        grad.addColorStop(0.55, '#121238');
-        grad.addColorStop(1, '#2d1145');
-      } else if (isJapan) {
-        grad.addColorStop(0, '#7dd3fc');
-        grad.addColorStop(0.6, '#fde68a');
-        grad.addColorStop(1, '#fbcfe8');
-      } else {
-        grad.addColorStop(0, '#60a5fa');
-        grad.addColorStop(0.62, '#bae6fd');
-        grad.addColorStop(1, '#fef3c7');
-      }
-      ctx.fillStyle = grad;
-      ctx.fillRect(0, 0, 512, 256);
-      if (!isCyber) {
-        // Soft sunlit distant clouds
-        ctx.fillStyle = 'rgba(255,255,255,0.55)';
-        [
-          [95, 58, 48, 16],
-          [260, 42, 62, 18],
-          [410, 68, 52, 15],
-        ].forEach(([cx, cy, rx, ry]) => {
-          ctx.beginPath();
-          ctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2);
-          ctx.fill();
-        });
-      }
-      skyTex = finalizeTexture(skyCanvas, track);
-    }
-  }
-  const skyPlane = new THREE.Mesh(
-    new THREE.PlaneGeometry(36, 16),
-    new THREE.MeshBasicMaterial({ map: skyTex ?? undefined, color: skyTex ? 0xffffff : 0x93c5fd })
-  );
-  skyPlane.rotation.y = Math.PI;
-  skyPlane.position.set(0, 6.2, 16.5);
-  diorama.add(skyPlane);
+  // NOTE ON ORIENTATION: Inside the indoor market facing the rear glass doors (+Z),
+  // screen-LEFT is +X and screen-RIGHT is -X. Every building/sign/tree is placed to
+  // match the real street view looking back across the road at Klasik 3D Cafe!
 
-  // 2. Foreground Sidewalk Apron, Granite Curb, Crosswalk Asphalt Road & Far Sidewalk (z = 0.1..11.2)
+  // 1. Live-Synced Sky Backplate (Upper Sky + Horizon Band + Night Starfield) at z = +18.2
+  const skyUpperMat = new THREE.MeshBasicMaterial({ color: isCyber ? 0x050816 : 0x60a5fa });
+  const skyHorizonMat = new THREE.MeshBasicMaterial({ color: isCyber ? 0x1e1b4b : 0xbae6fd });
+  const skyUpperPlane = new THREE.Mesh(new THREE.PlaneGeometry(46, 13), skyUpperMat);
+  skyUpperPlane.rotation.y = Math.PI;
+  skyUpperPlane.position.set(0, 10.6, 18.2);
+  const skyHorizonPlane = new THREE.Mesh(new THREE.PlaneGeometry(46, 8.5), skyHorizonMat);
+  skyHorizonPlane.rotation.y = Math.PI;
+  skyHorizonPlane.position.set(0, 3.6, 18.15);
+  diorama.add(skyUpperPlane, skyHorizonPlane);
+
+  // Subtle night starfield points visible at night / rainy-night / cyberpunk
+  const starCount = 54;
+  const starPositions = new Float32Array(starCount * 3);
+  for (let i = 0; i < starCount; i++) {
+    const h1 = ((i * 0.6180339887) % 1) * 2 - 1;
+    const h2 = ((i * 0.3819660113 + 0.17) % 1);
+    starPositions[i * 3] = h1 * 18.5;
+    starPositions[i * 3 + 1] = 4.6 + h2 * 7.8;
+    starPositions[i * 3 + 2] = 17.7;
+  }
+  const starGeo = new THREE.BufferGeometry();
+  starGeo.setAttribute('position', new THREE.BufferAttribute(starPositions, 3));
+  const starMat = new THREE.PointsMaterial({
+    color: 0xe2e8f0,
+    size: 0.14,
+    transparent: true,
+    opacity: isCyber ? 0.85 : 0.0,
+    depthWrite: false,
+  });
+  const starfield = new THREE.Points(starGeo, starMat);
+  starfield.name = 'exterior_sky_stars';
+  diorama.add(starfield);
+
+  // 2. Foreground Sidewalk, Granite Curbs, Asphalt Road, Yellow Dashed Lines & Zebra Crosswalk (z = 0.1..11.2)
   const sidewalkMat = new THREE.MeshStandardMaterial({
-    color: isCyber ? 0x1e293b : isJapan ? 0xa8a29e : 0xd6d3d1,
+    color: isCyber ? 0x1e293b : isJapan ? 0x9c958c : 0x9ca3af,
     roughness: 0.88,
   });
   const roadMat = new THREE.MeshStandardMaterial({
-    color: isCyber ? 0x090d16 : isJapan ? 0x44403c : 0x27272a,
-    roughness: isCyber ? 0.35 : 0.9,
-    metalness: isCyber ? 0.4 : 0.05,
+    color: isCyber ? 0x090d16 : isJapan ? 0x3b3834 : 0x262930,
+    roughness: isCyber ? 0.32 : 0.88,
+    metalness: isCyber ? 0.42 : 0.08,
   });
   const curbMat = new THREE.MeshStandardMaterial({
-    color: isCyber ? 0x334155 : 0x9ca3af,
+    color: isCyber ? 0x334155 : 0x6b7280,
     roughness: 0.82,
   });
 
-  const nearSidewalk = new THREE.Mesh(new THREE.BoxGeometry(20, 0.16, 2.5), sidewalkMat);
+  const nearSidewalk = new THREE.Mesh(new THREE.BoxGeometry(24, 0.16, 2.5), sidewalkMat);
   nearSidewalk.position.set(0, -0.06, 1.35);
-  const nearCurb = new THREE.Mesh(new THREE.BoxGeometry(20, 0.2, 0.24), curbMat);
+  const nearCurb = new THREE.Mesh(new THREE.BoxGeometry(24, 0.2, 0.24), curbMat);
   nearCurb.position.set(0, -0.04, 2.65);
-  const roadSlab = new THREE.Mesh(new THREE.BoxGeometry(24, 0.1, 6.2), roadMat);
+  const roadSlab = new THREE.Mesh(new THREE.BoxGeometry(28, 0.1, 6.2), roadMat);
   roadSlab.position.set(0, -0.14, 5.85);
-  const farCurb = new THREE.Mesh(new THREE.BoxGeometry(24, 0.2, 0.24), curbMat);
+  const farCurb = new THREE.Mesh(new THREE.BoxGeometry(28, 0.2, 0.24), curbMat);
   farCurb.position.set(0, -0.04, 9.0);
-  const farSidewalk = new THREE.Mesh(new THREE.BoxGeometry(24, 0.16, 3.4), sidewalkMat);
-  farSidewalk.position.set(0, -0.06, 10.75);
+  const farSidewalk = new THREE.Mesh(new THREE.BoxGeometry(28, 0.16, 3.6), sidewalkMat);
+  farSidewalk.position.set(0, -0.06, 10.85);
   diorama.add(nearSidewalk, nearCurb, roadSlab, farCurb, farSidewalk);
 
-  // Instanced Crosswalk Stripes + Center Dashed Road Markings (2 draw calls total!)
-  const stripeGeo = new THREE.BoxGeometry(0.46, 0.015, 2.2);
-  const stripeMat = new THREE.MeshBasicMaterial({ color: isCyber ? 0x38bdf8 : 0xf8fafc });
-  const crosswalkMesh = new THREE.InstancedMesh(stripeGeo, stripeMat, 6);
+  // Instanced White Zebra Crosswalk Stripes (offset slightly right at x = -3.6..-0.6 matching actual street layout!)
   const dummy = new THREE.Object3D();
+  const crosswalkStripeGeo = new THREE.BoxGeometry(0.52, 0.014, 2.15);
+  const crosswalkStripeMat = new THREE.MeshBasicMaterial({ color: isCyber ? 0x38bdf8 : 0xe5e7eb });
+  const crosswalkMesh = new THREE.InstancedMesh(crosswalkStripeGeo, crosswalkStripeMat, 6);
   for (let i = 0; i < 6; i++) {
-    dummy.position.set(-2.5 + i * 1.0, -0.082, 5.85);
+    dummy.position.set(-3.9 + i * 0.72, -0.082, 6.05);
     dummy.rotation.set(0, 0, 0);
     dummy.scale.set(1, 1, 1);
     dummy.updateMatrix();
@@ -2218,216 +2482,565 @@ export function buildIndoorExteriorStreetDiorama(
   crosswalkMesh.instanceMatrix.needsUpdate = true;
   diorama.add(crosswalkMesh);
 
-  // 3. Near Curb Street Furniture: Cast-Iron Streetlamp / Stone Toro Lantern / Cyber Neon Bollard + Planter/Bike
-  const poleMat = new THREE.MeshStandardMaterial({
-    color: isCyber ? 0x0f172a : isJapan ? 0x57534e : 0x292524,
-    roughness: 0.45,
-    metalness: isCyber ? 0.78 : 0.42,
+  // Instanced Amber-Yellow Dashed Road Center Lines
+  const dashGeo = new THREE.BoxGeometry(1.75, 0.014, 0.16);
+  const dashMat = new THREE.MeshBasicMaterial({ color: isCyber ? 0xe879f9 : 0xf59e0b });
+  const roadDashMesh = new THREE.InstancedMesh(dashGeo, dashMat, 6);
+  [-7.5, -4.4, -0.2, 3.2, 6.6, 10.0].forEach((dx, idx) => {
+    dummy.position.set(dx, -0.082, 5.75);
+    dummy.rotation.set(0, 0, 0);
+    dummy.scale.set(1, 1, 1);
+    dummy.updateMatrix();
+    roadDashMesh.setMatrixAt(idx, dummy.matrix);
   });
+  roadDashMesh.instanceMatrix.needsUpdate = true;
+  diorama.add(roadDashMesh);
+
+  // Shared live-atmosphere materials updated per frame by updateAtmosphere()
   const lampGlowMat = new THREE.MeshStandardMaterial({
     color: isCyber ? 0x67e8f9 : 0xfffbeb,
-    emissive: isCyber ? 0x06b6d4 : 0xfbbf24,
-    emissiveIntensity: 1.6,
+    emissive: isCyber ? 0x06b6d4 : 0xfef08a,
+    emissiveIntensity: 1.5,
   });
-  [-2.65, 2.75].forEach((lx) => {
-    const post = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.075, 3.4, 8), poleMat);
-    post.position.set(lx, 1.7, 2.35);
-    const arm = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.06, 0.06), poleMat);
-    arm.position.set(lx + (lx < 0 ? 0.25 : -0.25), 3.32, 2.35);
-    const globe = new THREE.Mesh(
-      isJapan ? new THREE.BoxGeometry(0.28, 0.36, 0.28) : new THREE.SphereGeometry(0.15, 10, 8),
-      lampGlowMat
-    );
-    globe.position.set(lx + (lx < 0 ? 0.46 : -0.46), 3.16, 2.35);
-    diorama.add(post, arm, globe);
+  const warmWindowMat = new THREE.MeshStandardMaterial({
+    color: isCyber ? 0x38bdf8 : 0xfde68a,
+    emissive: isCyber ? 0x0284c7 : 0xf59e0b,
+    emissiveIntensity: isCyber ? 1.15 : 0.85,
+    roughness: 0.22,
+  });
+  const cafeInteriorWallMat = new THREE.MeshStandardMaterial({
+    color: isJapan ? 0x9a6b44 : 0x8c3327,
+    emissive: isCyber ? 0x0c4a6e : 0x451a03,
+    emissiveIntensity: 0.35,
+    roughness: 0.84,
+  });
+  const pendantGlowMat = new THREE.MeshStandardMaterial({
+    color: 0xfef3c7,
+    emissive: 0xfbbf24,
+    emissiveIntensity: 1.8,
+  });
+  const lightPoolMat = new THREE.MeshBasicMaterial({
+    color: isCyber ? 0x22d3ee : 0xfef3c7,
+    transparent: true,
+    opacity: isCyber ? 0.24 : 0.18,
+    depthWrite: false,
+  });
+  const poleMat = new THREE.MeshStandardMaterial({
+    color: isCyber ? 0x0f172a : isJapan ? 0x3b2a1e : 0x18181b,
+    roughness: 0.42,
+    metalness: isCyber ? 0.78 : 0.46,
   });
 
-  // Foreground curbside detail: wooden planter with foliage (Bodega), bamboo fence & stone lantern (Machiya), or glowing cyber holo-kiosk (Neo-Mart)
+  // 3. Accurate Across-the-Street KLASIK 3D GARAGE GARDEN CAFE + Flanking Storefronts + Skyline Apartments
+  const heroGroup = new THREE.Group();
+  heroGroup.name = 'klasik_3d_hero_facade';
+  heroGroup.position.set(0, 0, 11.4);
+
+  const darkSteelMat = new THREE.MeshStandardMaterial({
+    color: isCyber ? 0x0b1120 : 0x181412,
+    roughness: 0.42,
+    metalness: 0.52,
+  });
+  const soffitMat = new THREE.MeshStandardMaterial({
+    color: isCyber ? 0x1e293b : isJapan ? 0xd9c2a3 : 0xd6cbb8,
+    roughness: 0.72,
+  });
+  const woodSlatMat = new THREE.MeshStandardMaterial({ color: 0x8a562d, roughness: 0.78 });
+  const storefrontGlassMat = new THREE.MeshStandardMaterial({
+    color: isCyber ? 0x67e8f9 : 0xbae6fd,
+    transparent: true,
+    opacity: 0.16,
+    roughness: 0.1,
+    metalness: 0.3,
+    depthWrite: false,
+  });
+
+  // A. Iconic Wide Flat Black-Steel Roof Fascia + Overhanging Cream Soffit + Dark Structural Piers
+  const fasciaBeam = new THREE.Mesh(new THREE.BoxGeometry(10.8, 0.44, 3.45), darkSteelMat);
+  fasciaBeam.position.set(0, 3.84, 0.05);
+  const soffitSlab = new THREE.Mesh(new THREE.BoxGeometry(10.3, 0.14, 3.25), soffitMat);
+  soffitSlab.position.set(0, 3.55, 0.05);
+  [-5.12, 5.12].forEach((px) => {
+    const pier = new THREE.Mesh(new THREE.BoxGeometry(0.38, 3.68, 3.1), darkSteelMat);
+    pier.position.set(px, 1.84, 0.15);
+    heroGroup.add(pier);
+  });
+  heroGroup.add(fasciaBeam, soffitSlab);
+
+  // Cyber/Kyoto fascia accents along Klasik's roofline
   if (isCyber) {
+    const cyberTrim = new THREE.Mesh(
+      new THREE.BoxGeometry(10.82, 0.08, 0.08),
+      new THREE.MeshBasicMaterial({ color: 0x22d3ee })
+    );
+    cyberTrim.position.set(0, 3.66, -1.68);
+    heroGroup.add(cyberTrim);
+  } else if (isJapan) {
+    // Traditional dark indigo Kyoto noren banner valance along upper left/right glass bays
+    const norenMat = new THREE.MeshStandardMaterial({ color: 0x1e3a5f, roughness: 0.85 });
+    [-3.6, -1.6, 1.6, 3.6].forEach((nx) => {
+      const cloth = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.46, 0.04), norenMat);
+      cloth.position.set(nx, 3.25, -1.52);
+      heroGroup.add(cloth);
+    });
+  }
+
+  // B. Real 3D Recessed Warm Brick Cafe Interior (visible right through the full-height glass!)
+  const interiorBackWall = new THREE.Mesh(new THREE.BoxGeometry(9.9, 3.52, 0.18), cafeInteriorWallMat);
+  interiorBackWall.position.set(0, 1.76, 1.55);
+  const interiorLeftWall = new THREE.Mesh(new THREE.BoxGeometry(0.18, 3.52, 3.0), cafeInteriorWallMat);
+  interiorLeftWall.position.set(4.92, 1.76, 0.12);
+  const interiorRightWall = new THREE.Mesh(new THREE.BoxGeometry(0.18, 3.52, 3.0), cafeInteriorWallMat);
+  interiorRightWall.position.set(-4.92, 1.76, 0.12);
+  const interiorFloor = new THREE.Mesh(
+    new THREE.BoxGeometry(9.9, 0.1, 3.0),
+    new THREE.MeshStandardMaterial({ color: 0x57534e, roughness: 0.78 })
+  );
+  interiorFloor.position.set(0, 0.04, 0.12);
+  heroGroup.add(interiorBackWall, interiorLeftWall, interiorRightWall, interiorFloor);
+
+  // Vertical wooden wall slats across rear brick wall (distinctive Klasik 3D interior backdrop)
+  const slatGeo = new THREE.BoxGeometry(0.11, 3.38, 0.06);
+  const slatInst = new THREE.InstancedMesh(slatGeo, woodSlatMat, 14);
+  for (let i = 0; i < 14; i++) {
+    dummy.position.set(-4.1 + i * 0.63, 1.72, 1.44);
+    dummy.rotation.set(0, 0, 0);
+    dummy.scale.set(1, 1, 1);
+    dummy.updateMatrix();
+    slatInst.setMatrixAt(i, dummy.matrix);
+  }
+  slatInst.instanceMatrix.needsUpdate = true;
+  heroGroup.add(slatInst);
+
+  // Interior Espresso Bar Counter + Chrome Espresso Machine + Hanging Industrial Pendant Lamps
+  const barCounter = new THREE.Mesh(new THREE.BoxGeometry(5.1, 0.96, 0.75), woodSlatMat);
+  barCounter.position.set(0.65, 0.52, 0.62);
+  const barTop = new THREE.Mesh(
+    new THREE.BoxGeometry(5.2, 0.08, 0.84),
+    new THREE.MeshStandardMaterial({ color: 0xe7e5e4, roughness: 0.45 })
+  );
+  barTop.position.set(0.65, 1.02, 0.62);
+  const espressoMachine = new THREE.Mesh(
+    new THREE.BoxGeometry(0.76, 0.44, 0.42),
+    new THREE.MeshStandardMaterial({ color: 0xd4d4d8, roughness: 0.2, metalness: 0.85 })
+  );
+  espressoMachine.position.set(0.9, 1.28, 0.62);
+  heroGroup.add(barCounter, barTop, espressoMachine);
+
+  // 4 warm hanging pendant lamps inside the cafe ceiling
+  [-2.6, -0.7, 1.1, 2.9].forEach((px) => {
+    const cord = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 0.85, 5), darkSteelMat);
+    cord.position.set(px, 3.06, 0.15);
+    const shade = new THREE.Mesh(new THREE.ConeGeometry(0.18, 0.16, 10), darkSteelMat);
+    shade.position.set(px, 2.66, 0.15);
+    const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.075, 8, 6), pendantGlowMat);
+    bulb.position.set(px, 2.57, 0.15);
+    heroGroup.add(cord, shade, bulb);
+  });
+
+  // Indoor lounge tables on screen-left bay (+X) + potted indoor greenery
+  const indoorLeafMat = new THREE.MeshStandardMaterial({ color: 0x166534, roughness: 0.75 });
+  [2.1, 3.4].forEach((tx) => {
+    const tbl = new THREE.Mesh(new THREE.CylinderGeometry(0.36, 0.36, 0.05, 10), woodSlatMat);
+    tbl.position.set(tx, 0.72, -0.45);
+    const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.06, 0.7, 8), darkSteelMat);
+    leg.position.set(tx, 0.36, -0.45);
+    heroGroup.add(tbl, leg);
+  });
+  [-4.2, 4.1].forEach((px) => {
+    const pot = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.16, 0.38, 8), woodSlatMat);
+    pot.position.set(px, 0.22, -0.65);
+    const plant = new THREE.Mesh(new THREE.DodecahedronGeometry(0.36, 1), indoorLeafMat);
+    plant.scale.set(0.9, 1.5, 0.9);
+    plant.position.set(px, 0.78, -0.65);
+    heroGroup.add(pot, plant);
+  });
+
+  // C. Iconic Crimson Red Convertible (Miata) parked inside screen-right showcase bay (-X)!
+  const miataGroup = new THREE.Group();
+  miataGroup.name = 'klasik_red_convertible';
+  miataGroup.position.set(-2.35, 0.08, -0.35);
+  miataGroup.rotation.y = 0.08;
+  const miataRedMat = new THREE.MeshStandardMaterial({
+    color: 0xb91c1c,
+    roughness: 0.24,
+    metalness: 0.42,
+  });
+  const miataChromeMat = new THREE.MeshStandardMaterial({
+    color: 0xe2e8f0,
+    roughness: 0.18,
+    metalness: 0.88,
+  });
+  const miataSeatMat = new THREE.MeshStandardMaterial({ color: 0xd6b588, roughness: 0.76 });
+  const miataBody = new THREE.Mesh(new THREE.BoxGeometry(1.78, 0.46, 0.92), miataRedMat);
+  miataBody.position.set(0, 0.34, 0);
+  const miataHood = new THREE.Mesh(new THREE.BoxGeometry(1.66, 0.14, 0.86), miataRedMat);
+  miataHood.position.set(0, 0.58, -0.02);
+  const miataBumper = new THREE.Mesh(new THREE.BoxGeometry(1.82, 0.12, 0.12), miataChromeMat);
+  miataBumper.position.set(0, 0.24, -0.45);
+  const miataWindshield = new THREE.Mesh(new THREE.BoxGeometry(1.24, 0.32, 0.05), miataChromeMat);
+  miataWindshield.position.set(0, 0.74, -0.08);
+  miataWindshield.rotation.x = 0.35;
+  [-0.36, 0.36].forEach((sx) => {
+    const seat = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.36, 0.24), miataSeatMat);
+    seat.position.set(sx, 0.72, 0.18);
+    const hl = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, 0.06, 10), pendantGlowMat);
+    hl.rotation.x = Math.PI / 2;
+    hl.position.set(sx * 1.65, 0.42, -0.46);
+    miataGroup.add(seat, hl);
+  });
+  [
+    [-0.64, -0.46],
+    [0.64, -0.46],
+    [-0.64, 0.46],
+    [0.64, 0.46],
+  ].forEach(([wx, wz]) => {
+    const wheel = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.2, 0.2, 0.14, 10),
+      new THREE.MeshStandardMaterial({ color: 0x18181b, roughness: 0.9 })
+    );
+    wheel.rotation.x = Math.PI / 2;
+    wheel.position.set(wx, 0.2, wz);
+    miataGroup.add(wheel);
+  });
+  heroGroup.add(miataGroup);
+
+  // D. Iconic Glowing Cyan-Bordered "KLASIK 3D" Hanging Sign inside right-center bay (-X)
+  const klasikSignTex = createKlasikNeonSignTexture(isCyber, track);
+  const klasikSign = new THREE.Mesh(
+    new THREE.BoxGeometry(1.56, 0.56, 0.09),
+    new THREE.MeshStandardMaterial({
+      map: klasikSignTex ?? undefined,
+      emissiveMap: klasikSignTex ?? undefined,
+      emissive: 0xffffff,
+      emissiveIntensity: 0.95,
+      roughness: 0.25,
+    })
+  );
+  klasikSign.rotation.y = Math.PI;
+  klasikSign.position.set(-1.35, 2.52, -0.98);
+  heroGroup.add(klasikSign);
+
+  // E. Full-Height Industrial Black Steel Window Mullion Grid + Entrance Doorway
+  const glassFacade = new THREE.Mesh(new THREE.PlaneGeometry(9.9, 3.45), storefrontGlassMat);
+  glassFacade.rotation.y = Math.PI;
+  glassFacade.position.set(0, 1.74, -1.36);
+  heroGroup.add(glassFacade);
+
+  // Vertical black steel mullions across full storefront width
+  [-4.9, -3.72, -2.55, -0.58, 0.58, 1.95, 3.42, 4.9].forEach((mx) => {
+    const isMajor = Math.abs(mx) < 0.7 || Math.abs(mx) > 4.5 || Math.abs(mx - -2.55) < 0.1;
+    const mullV = new THREE.Mesh(
+      new THREE.BoxGeometry(isMajor ? 0.11 : 0.055, 3.48, 0.09),
+      darkSteelMat
+    );
+    mullV.position.set(mx, 1.74, -1.38);
+    heroGroup.add(mullV);
+  });
+  // Horizontal black steel transoms
+  [0.06, 1.04, 2.04, 3.04, 3.46].forEach((my) => {
+    const mullH = new THREE.Mesh(new THREE.BoxGeometry(9.95, 0.055, 0.09), darkSteelMat);
+    mullH.position.set(0, my, -1.38);
+    heroGroup.add(mullH);
+  });
+
+  // F. Twin Low Wooden Planter Boxes with Manicured Green Hedges flanking the glass entrance!
+  const planterWoodMat = new THREE.MeshStandardMaterial({ color: 0x6c4223, roughness: 0.82 });
+  const hedgeMat = new THREE.MeshStandardMaterial({
+    color: isJapan ? 0x15803d : 0x1e6b3a,
+    roughness: 0.78,
+  });
+  [2.75, -2.55].forEach((px) => {
+    const pWidth = px > 0 ? 3.55 : 3.2;
+    const pBox = new THREE.Mesh(new THREE.BoxGeometry(pWidth, 0.44, 0.52), planterWoodMat);
+    pBox.position.set(px, 0.22, -1.72);
+    const hedge = new THREE.Mesh(new THREE.BoxGeometry(pWidth - 0.14, 0.34, 0.42), hedgeMat);
+    hedge.position.set(px, 0.56, -1.72);
+    heroGroup.add(pBox, hedge);
+  });
+
+  // G. Rising Background Multi-Story Apartments behind Klasik Cafe roofline (matching screenshot skyline!)
+  const bgBuildings = isCyber
+    ? [
+        { x: 3.1, w: 4.4, h: 9.2, col: 0x0b1224 },
+        { x: -2.6, w: 4.6, h: 10.4, col: 0x111827 },
+      ]
+    : isJapan
+    ? [
+        { x: 3.0, w: 4.4, h: 6.4, col: 0x4b382a },
+        { x: -2.8, w: 4.4, h: 6.8, col: 0x3f2e22 },
+      ]
+    : [
+        { x: 2.8, w: 4.4, h: 6.9, col: 0x6d6253 },
+        { x: -2.7, w: 4.6, h: 7.4, col: 0x575d66 },
+      ];
+  bgBuildings.forEach((b) => {
+    const mass = new THREE.Mesh(
+      new THREE.BoxGeometry(b.w, b.h, 2.4),
+      new THREE.MeshStandardMaterial({ color: b.col, roughness: 0.82 })
+    );
+    mass.position.set(b.x, b.h * 0.5, 3.1);
+    heroGroup.add(mass);
+    for (let row = 0; row < 2; row++) {
+      for (let col = -1; col <= 1; col++) {
+        const wPane = new THREE.Mesh(new THREE.BoxGeometry(0.76, 1.05, 0.1), warmWindowMat);
+        wPane.position.set(b.x + col * 1.15, 4.75 + row * 1.55, 1.88);
+        heroGroup.add(wPane);
+      }
+    }
+  });
+
+  // H. Flanking Ground-Floor Neighboring Storefronts & Upper Apartments (Left +X red awning, Right -X green awning!)
+  const neighborSpecs = isCyber
+    ? [
+        { x: 7.65, w: 4.8, h: 8.8, upperCol: 0x0f172a, awningA: 0xe879f9, awningB: 0x0f172a },
+        { x: -7.75, w: 4.9, h: 9.4, upperCol: 0x111827, awningA: 0x22d3ee, awningB: 0x0f172a },
+      ]
+    : isJapan
+    ? [
+        { x: 7.55, w: 4.7, h: 6.2, upperCol: 0x543c2a, awningA: 0x7f1d1d, awningB: 0xfef3c7 },
+        { x: -7.65, w: 4.8, h: 6.6, upperCol: 0x453022, awningA: 0x1e3a5f, awningB: 0xfef3c7 },
+      ]
+    : [
+        { x: 7.55, w: 4.7, h: 6.8, upperCol: 0x4a4d42, awningA: 0x991b1b, awningB: 0xf8fafc },
+        { x: -7.65, w: 4.9, h: 7.6, upperCol: 0x6b2e26, awningA: 0x14532d, awningB: 0xf8fafc },
+      ];
+
+  neighborSpecs.forEach((n) => {
+    const groundShop = new THREE.Mesh(new THREE.BoxGeometry(n.w, 2.7, 2.9), darkSteelMat);
+    groundShop.position.set(n.x, 1.35, 0.15);
+    const upperMass = new THREE.Mesh(
+      new THREE.BoxGeometry(n.w, n.h - 2.7, 2.8),
+      new THREE.MeshStandardMaterial({ color: n.upperCol, roughness: 0.8 })
+    );
+    upperMass.position.set(n.x, 2.7 + (n.h - 2.7) * 0.5, 0.25);
+    heroGroup.add(groundShop, upperMass);
+
+    // Striped awning projecting over neighbor storefront window
+    const stripeCount = 6;
+    const stripeW = (n.w * 0.92) / stripeCount;
+    for (let s = 0; s < stripeCount; s++) {
+      const st = new THREE.Mesh(
+        new THREE.BoxGeometry(stripeW, 0.18, 0.88),
+        new THREE.MeshStandardMaterial({
+          color: s % 2 === 0 ? n.awningA : n.awningB,
+          emissive: isCyber && s % 2 === 0 ? n.awningA : 0x000000,
+          emissiveIntensity: isCyber ? 0.9 : 0,
+          roughness: 0.65,
+        })
+      );
+      st.position.set(
+        n.x - n.w * 0.46 + stripeW * (s + 0.5),
+        2.62,
+        -1.56
+      );
+      st.rotation.x = 0.24;
+      heroGroup.add(st);
+    }
+
+    // Ground-floor warm glowing shop window + timber door with glass pane
+    const shopWin = new THREE.Mesh(new THREE.BoxGeometry(n.w * 0.54, 1.62, 0.12), warmWindowMat);
+    shopWin.position.set(n.x + (n.x > 0 ? -0.65 : 0.65), 1.32, -1.32);
+    const shopDoor = new THREE.Mesh(new THREE.BoxGeometry(1.05, 2.15, 0.12), planterWoodMat);
+    shopDoor.position.set(n.x + (n.x > 0 ? 1.35 : -1.35), 1.08, -1.32);
+    const doorLite = new THREE.Mesh(new THREE.BoxGeometry(0.66, 0.95, 0.14), soffitMat);
+    doorLite.position.set(n.x + (n.x > 0 ? 1.35 : -1.35), 1.48, -1.33);
+    heroGroup.add(shopWin, shopDoor, doorLite);
+
+    // Upper-story glowing apartment windows with horizontal sills
+    for (let r = 0; r < 2; r++) {
+      for (let c = -1; c <= 1; c++) {
+        const uw = new THREE.Mesh(new THREE.BoxGeometry(0.88, 1.24, 0.1), warmWindowMat);
+        uw.position.set(n.x + c * 1.35, 3.85 + r * 1.9, -1.16);
+        const sill = new THREE.Mesh(new THREE.BoxGeometry(1.04, 0.1, 0.22), darkSteelMat);
+        sill.position.set(n.x + c * 1.35, 3.22 + r * 1.9, -1.2);
+        heroGroup.add(uw, sill);
+      }
+    }
+  });
+
+  // I. Modern Dark-Charcoal Streetlamps with Rectangular Warm LED Heads + Nighttime Sidewalk Glow Pools
+  [6.35, -5.55].forEach((lx) => {
+    const post = new THREE.Mesh(new THREE.CylinderGeometry(0.065, 0.095, 4.35, 8), poleMat);
+    post.position.set(lx, 2.17, -2.15);
+    const armDir = lx > 0 ? 1 : -1;
+    const arm = new THREE.Mesh(new THREE.BoxGeometry(1.25, 0.08, 0.08), poleMat);
+    arm.position.set(lx + armDir * 0.56, 4.26, -2.15);
+    arm.rotation.z = armDir * 0.18;
+    const ledHousing = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.08, 0.26), poleMat);
+    ledHousing.position.set(lx + armDir * 1.1, 4.38, -2.15);
+    const ledFace = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.05, 0.2), lampGlowMat);
+    ledFace.position.set(lx + armDir * 1.1, 4.33, -2.15);
+    const pool = new THREE.Mesh(new THREE.CircleGeometry(1.55, 16), lightPoolMat);
+    pool.rotation.x = -Math.PI / 2;
+    pool.position.set(lx + armDir * 0.35, 0.035, -2.15);
+    heroGroup.add(post, arm, ledHousing, ledFace, pool);
+  });
+
+  // Subtle threshold warm glow disc outside Klasik Cafe entrance door
+  const doorPool = new THREE.Mesh(new THREE.CircleGeometry(1.85, 18), lightPoolMat);
+  doorPool.rotation.x = -Math.PI / 2;
+  doorPool.position.set(0, 0.035, -2.1);
+  heroGroup.add(doorPool);
+
+  // J. Scenery-Authentic Flanking Street Trees / Kyoto Sakura & Chochin Lanterns / Cyber Maglev & Holo Spires
+  if (!isCyber) {
+    const trunkMat = new THREE.MeshStandardMaterial({ color: 0x4f301e, roughness: 0.92 });
+    const canopyMat = new THREE.MeshStandardMaterial({
+      color: isJapan ? 0xf9a8d4 : 0x1f6e33,
+      roughness: 0.78,
+    });
+    const canopyHiMat = new THREE.MeshStandardMaterial({
+      color: isJapan ? 0xfbcfe8 : 0x2c8a44,
+      roughness: 0.74,
+    });
+    [5.65, -5.05].forEach((tx) => {
+      const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.2, 2.4, 8), trunkMat);
+      trunk.position.set(tx, 1.2, -1.95);
+      const lobe1 = new THREE.Mesh(new THREE.SphereGeometry(0.92, 12, 10), canopyMat);
+      lobe1.scale.set(1.25, 0.86, 1.05);
+      lobe1.position.set(tx, 2.82, -1.95);
+      const lobe2 = new THREE.Mesh(new THREE.SphereGeometry(0.68, 10, 8), canopyHiMat);
+      lobe2.position.set(tx + (tx > 0 ? -0.52 : 0.52), 2.75, -1.85);
+      heroGroup.add(trunk, lobe1, lobe2);
+    });
+
+    if (isJapan) {
+      // Glowing Kyoto red/cream chochin paper lanterns & roadside stone toro lamps
+      const lanternRedMat = new THREE.MeshStandardMaterial({
+        color: 0xfca5a5,
+        emissive: 0xdc2626,
+        emissiveIntensity: 1.2,
+      });
+      const stoneMat = new THREE.MeshStandardMaterial({ color: 0x78716c, roughness: 0.9 });
+      [-4.6, -2.4, 2.4, 4.6].forEach((lx) => {
+        const chochin = new THREE.Mesh(new THREE.SphereGeometry(0.22, 10, 8), lanternRedMat);
+        chochin.scale.set(0.85, 1.35, 0.85);
+        chochin.position.set(lx, 3.18, -1.65);
+        heroGroup.add(chochin);
+      });
+      [-2.1, 2.2].forEach((sx) => {
+        const toroBase = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.95, 0.36), stoneMat);
+        toroBase.position.set(sx, 0.48, 2.15);
+        const toroLight = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.28, 0.24), lampGlowMat);
+        toroLight.position.set(sx, 1.08, 2.15);
+        const toroCap = new THREE.Mesh(new THREE.ConeGeometry(0.34, 0.2, 4), stoneMat);
+        toroCap.rotation.y = Math.PI / 4;
+        toroCap.position.set(sx, 1.3, 2.15);
+        diorama.add(toroBase, toroLight, toroCap);
+      });
+    }
+  } else {
+    // Cyberpunk Neo-Mart: elevated cyan maglev rail beam + near-curb holographic kiosk + neon vertical spires
+    const railBeam = new THREE.Mesh(new THREE.BoxGeometry(26, 0.44, 0.85), poleMat);
+    railBeam.position.set(0, 6.45, -2.35);
+    const railGlow = new THREE.Mesh(
+      new THREE.BoxGeometry(26, 0.08, 0.9),
+      new THREE.MeshBasicMaterial({ color: 0x22d3ee })
+    );
+    railGlow.position.set(0, 6.24, -2.35);
+    heroGroup.add(railBeam, railGlow);
+
     const kioskBody = new THREE.Mesh(new THREE.BoxGeometry(0.62, 1.78, 0.34), poleMat);
-    kioskBody.position.set(-1.7, 0.9, 1.95);
+    kioskBody.position.set(-2.3, 0.9, 1.95);
     const holoScreen = new THREE.Mesh(
       new THREE.PlaneGeometry(0.48, 0.92),
       new THREE.MeshBasicMaterial({ color: 0xe879f9, side: THREE.DoubleSide })
     );
-    holoScreen.position.set(-1.7, 1.18, 1.76);
+    holoScreen.position.set(-2.3, 1.18, 1.76);
     holoScreen.rotation.y = Math.PI;
     diorama.add(kioskBody, holoScreen);
-  } else {
-    const planterMat = new THREE.MeshStandardMaterial({
-      color: isJapan ? 0x785032 : 0x9a3412,
-      roughness: 0.8,
-    });
-    const leafMat = new THREE.MeshStandardMaterial({
-      color: isJapan ? 0xf9a8d4 : 0x15803d,
-      roughness: 0.72,
-    });
-    [-1.85, 1.95].forEach((px, idx) => {
-      const box = new THREE.Mesh(new THREE.BoxGeometry(0.75, 0.48, 0.45), planterMat);
-      box.position.set(px, 0.24, 1.85);
-      const bush = new THREE.Mesh(new THREE.DodecahedronGeometry(0.36, 1), leafMat);
-      bush.position.set(px, 0.66 + (idx % 2) * 0.08, 1.85);
-      diorama.add(box, bush);
-    });
   }
 
-  // 4. Across-the-Street True 3D Multi-Story Buildings (Klasik Cafe + Neighboring Facades with Real 3D Awnings, Windows & Depth!)
-  const buildHeroFacade = () => {
-    const heroGroup = new THREE.Group();
-    heroGroup.position.set(0, 0, 11.4);
+  diorama.add(heroGroup);
 
-    const wallColor = isCyber ? 0x0f172a : isJapan ? 0xe7d6bf : 0xd9c2a3;
-    const trimColor = isCyber ? 0x1e293b : isJapan ? 0x432918 : 0x5c3a22;
-    const roofColor = isCyber ? 0x020617 : isJapan ? 0x334155 : 0x7f1d1d;
+  // 4. Lightweight Animated Exterior Rain Curtain outside the glass doors/windows (visible only when raining!)
+  const rainCount = 54;
+  const rainGeo = new THREE.BoxGeometry(0.018, 0.46, 0.018);
+  const rainMat = new THREE.MeshBasicMaterial({
+    color: isCyber ? 0x67e8f9 : 0xcbd5e1,
+    transparent: true,
+    opacity: 0.46,
+    depthWrite: false,
+  });
+  const rainMesh = new THREE.InstancedMesh(rainGeo, rainMat, rainCount);
+  rainMesh.name = 'exterior_rain_curtain';
+  rainMesh.visible = false;
+  const rainSeeds = Array.from({ length: rainCount }, (_, i) => ({
+    x: (((i * 0.6180339887) % 1) * 2 - 1) * 7.5,
+    z: 1.4 + ((i * 0.3819660113) % 1) * 7.8,
+    phase: (i * 0.291) % 1,
+    speed: 1.55 + (i % 5) * 0.18,
+  }));
+  diorama.add(rainMesh);
 
-    const mainWallMat = new THREE.MeshStandardMaterial({ color: wallColor, roughness: 0.76 });
-    const facadeTrimMat = new THREE.MeshStandardMaterial({ color: trimColor, roughness: 0.65 });
-    const roofMat = new THREE.MeshStandardMaterial({ color: roofColor, roughness: 0.6 });
-    const warmWindowMat = new THREE.MeshStandardMaterial({
-      color: isCyber ? 0x38bdf8 : 0xfef3c7,
-      emissive: isCyber ? 0x0284c7 : 0xf59e0b,
-      emissiveIntensity: isCyber ? 1.1 : 0.65,
-      roughness: 0.18,
-    });
+  // Pre-allocated scratch objects for zero-GC per-frame atmosphere sync
+  const _rainDummy = new THREE.Object3D();
+  const _skyTopCol = new THREE.Color();
+  const _skyHorCol = new THREE.Color();
+  let lastAppliedSig = '';
 
-    // Centerpiece: True 3D Two-Story KLASIK CAFE across the road!
-    const cafeMass = new THREE.Mesh(new THREE.BoxGeometry(5.8, 5.4, 2.8), mainWallMat);
-    cafeMass.position.set(0, 2.7, 0);
-    const cornice = new THREE.Mesh(new THREE.BoxGeometry(6.1, 0.24, 3.1), facadeTrimMat);
-    cornice.position.set(0, 5.48, 0);
-    const roofCrown = new THREE.Mesh(new THREE.BoxGeometry(5.9, 0.42, 2.9), roofMat);
-    roofCrown.position.set(0, 5.76, 0);
-    heroGroup.add(cafeMass, cornice, roofCrown);
-
-    // 3D Projecting Striped Cafe Awning + Warm Glowing Front Windows + Recessed Timber Door!
-    const awning = new THREE.Mesh(
-      new THREE.BoxGeometry(5.2, 0.14, 1.15),
-      new THREE.MeshStandardMaterial({
-        color: isCyber ? 0x06b6d4 : isJapan ? 0x1e3a5f : 0xb91c1c,
-        roughness: 0.65,
-      })
-    );
-    awning.position.set(0, 2.72, -1.78);
-    awning.rotation.x = 0.24;
-    heroGroup.add(awning);
-
-    // 3D Illuminated Klasik Cafe Fascia Signboard mounted above awning
-    const signTex = createLabelTexture(
-      'KLASIK CAFE',
-      isCyber ? 'NEO-TOKYO ESPRESSO BAR' : isJapan ? 'KYOTO COFFEE HOUSE' : 'GARAGE GARDEN ROASTERY',
-      isCyber ? '#070a14' : '#1c1917',
-      isCyber ? '#22d3ee' : '#f59e0b',
-      isCyber ? '#67e8f9' : '#fef3c7',
-      track
-    );
-    const cafeSign = new THREE.Mesh(
-      new THREE.BoxGeometry(3.4, 0.72, 0.16),
-      new THREE.MeshStandardMaterial({
-        map: signTex ?? undefined,
-        emissiveMap: signTex ?? undefined,
-        emissive: 0xffffff,
-        emissiveIntensity: 0.72,
-      })
-    );
-    cafeSign.rotation.y = Math.PI;
-    cafeSign.position.set(0, 3.36, -1.46);
-    heroGroup.add(cafeSign);
-
-    // Ground-floor wide café display windows + central doorway
-    [-1.65, 1.65].forEach((wx) => {
-      const win = new THREE.Mesh(new THREE.BoxGeometry(1.75, 1.55, 0.12), warmWindowMat);
-      win.position.set(wx, 1.52, -1.42);
-      const sill = new THREE.Mesh(new THREE.BoxGeometry(1.88, 0.1, 0.24), facadeTrimMat);
-      sill.position.set(wx, 0.72, -1.46);
-      heroGroup.add(win, sill);
-    });
-    const door = new THREE.Mesh(new THREE.BoxGeometry(1.05, 2.15, 0.12), facadeTrimMat);
-    door.position.set(0, 1.08, -1.41);
-    const doorPane = new THREE.Mesh(new THREE.BoxGeometry(0.76, 1.45, 0.14), warmWindowMat);
-    doorPane.position.set(0, 1.38, -1.42);
-    heroGroup.add(door, doorPane);
-
-    // Upper-story arched/framed apartment windows with Juliet balconies
-    [-1.7, 0, 1.7].forEach((ux) => {
-      const uWin = new THREE.Mesh(new THREE.BoxGeometry(1.02, 1.28, 0.1), warmWindowMat);
-      uWin.position.set(ux, 4.46, -1.42);
-      const uFrame = new THREE.Mesh(new THREE.BoxGeometry(1.18, 0.12, 0.24), facadeTrimMat);
-      uFrame.position.set(ux, 3.8, -1.46);
-      heroGroup.add(uWin, uFrame);
-    });
-
-    // Flanking Neighboring 3D Townhouses / Shops / Cyber Megablocks (left x = -5.8, right x = +5.8)
-    const neighborSpecs = isCyber
-      ? [
-          { x: -6.0, w: 5.2, h: 8.2, col: 0x0b1120, accent: 0xe879f9 },
-          { x: 6.0, w: 5.2, h: 7.4, col: 0x111827, accent: 0x22d3ee },
-        ]
-      : isJapan
-      ? [
-          { x: -5.8, w: 5.0, h: 5.8, col: 0x5c4330, accent: 0xfb7185 },
-          { x: 5.8, w: 5.0, h: 6.2, col: 0x4a3525, accent: 0xfbbf24 },
-        ]
-      : [
-          { x: -5.8, w: 5.0, h: 6.6, col: 0x9a4c3b, accent: 0x16a34a },
-          { x: 5.8, w: 5.0, h: 6.1, col: 0x475569, accent: 0x2563eb },
-        ];
-
-    neighborSpecs.forEach((n) => {
-      const nWall = new THREE.Mesh(
-        new THREE.BoxGeometry(n.w, n.h, 2.6),
-        new THREE.MeshStandardMaterial({ color: n.col, roughness: 0.78 })
-      );
-      nWall.position.set(n.x, n.h * 0.5, 0.2);
-      const nAccent = new THREE.Mesh(
-        new THREE.BoxGeometry(n.w * 0.78, isCyber ? 0.34 : 0.22, 0.25),
-        new THREE.MeshStandardMaterial({
-          color: n.accent,
-          emissive: isCyber ? n.accent : 0x000000,
-          emissiveIntensity: isCyber ? 1.4 : 0,
-        })
-      );
-      nAccent.position.set(n.x, 2.85, -1.16);
-      heroGroup.add(nWall, nAccent);
-
-      for (let r = 0; r < 2; r++) {
-        for (let c = -1; c <= 1; c += 2) {
-          const nw = new THREE.Mesh(new THREE.BoxGeometry(0.95, 1.15, 0.1), warmWindowMat);
-          nw.position.set(n.x + c * 1.1, 1.7 + r * 2.4, -1.12);
-          heroGroup.add(nw);
-        }
+  const updateAtmosphere = (
+    elapsed: number,
+    weatherMode: WeatherMode,
+    isNight: boolean,
+    rainIntensity: number
+  ): void => {
+    const isRaining = rainIntensity > 0.05 || weatherMode === 'rainy' || weatherMode === 'rainy-night';
+    const sig = `${weatherMode}|${isNight ? 1 : 0}|${isRaining ? 1 : 0}`;
+    if (sig !== lastAppliedSig) {
+      lastAppliedSig = sig;
+      if (isCyber) {
+        _skyTopCol.setHex(isNight ? 0x030612 : 0x0e1630);
+        _skyHorCol.setHex(isNight ? 0x1b1140 : 0x272052);
+      } else if (weatherMode === 'night') {
+        _skyTopCol.setHex(0x050811);
+        _skyHorCol.setHex(0x11192b);
+      } else if (weatherMode === 'rainy-night') {
+        _skyTopCol.setHex(0x060914);
+        _skyHorCol.setHex(0x162033);
+      } else if (weatherMode === 'rainy') {
+        _skyTopCol.setHex(0x475569);
+        _skyHorCol.setHex(0x94a3b8);
+      } else if (weatherMode === 'golden') {
+        _skyTopCol.setHex(isJapan ? 0xf97316 : 0xea580c);
+        _skyHorCol.setHex(isJapan ? 0xfde68a : 0xfdba74);
+      } else {
+        // crisp morning daytime
+        _skyTopCol.setHex(isJapan ? 0x38bdf8 : 0x3b82f6);
+        _skyHorCol.setHex(isJapan ? 0xfce7f3 : 0xbae6fd);
       }
-    });
+      skyUpperMat.color.copy(_skyTopCol);
+      skyHorizonMat.color.copy(_skyHorCol);
+      starMat.opacity = isNight || isCyber ? (isRaining ? 0.25 : 0.82) : 0.0;
 
-    // Far Sidewalk Street Trees / Sakura Blossoms / Cyber Hologram Totem!
-    if (!isCyber) {
-      const trunkMat = new THREE.MeshStandardMaterial({ color: 0x5c3d28, roughness: 0.9 });
-      const canopyMat = new THREE.MeshStandardMaterial({
-        color: isJapan ? 0xf9a8d4 : 0x166534,
-        roughness: 0.76,
-      });
-      [-3.5, 3.6].forEach((tx) => {
-        const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.16, 2.2, 7), trunkMat);
-        trunk.position.set(tx, 1.1, -1.75);
-        const crown = new THREE.Mesh(new THREE.DodecahedronGeometry(1.15, 1), canopyMat);
-        crown.position.set(tx, 2.65, -1.75);
-        heroGroup.add(trunk, crown);
-      });
-    } else {
-      // Cyber neon vertical spire signs + distant elevated maglev rail beam!
-      const railBeam = new THREE.Mesh(new THREE.BoxGeometry(24, 0.42, 0.8), poleMat);
-      railBeam.position.set(0, 6.2, -2.5);
-      const railGlow = new THREE.Mesh(
-        new THREE.BoxGeometry(24, 0.08, 0.86),
-        new THREE.MeshBasicMaterial({ color: 0x22d3ee })
-      );
-      railGlow.position.set(0, 6.0, -2.5);
-      heroGroup.add(railBeam, railGlow);
+      // Sync warm window glow, streetlamp LEDs, cafe interior warmth & wet road specular reflection!
+      const nightBoost = isNight || isCyber ? 1.0 : weatherMode === 'golden' ? 0.55 : isRaining ? 0.45 : 0.16;
+      warmWindowMat.emissiveIntensity = isCyber ? 1.25 : 0.18 + nightBoost * 1.15;
+      lampGlowMat.emissiveIntensity = isCyber ? 1.8 : 0.25 + nightBoost * 1.65;
+      pendantGlowMat.emissiveIntensity = 0.75 + nightBoost * 1.35;
+      cafeInteriorWallMat.emissiveIntensity = 0.14 + nightBoost * 0.42;
+      lightPoolMat.opacity = isNight || isCyber ? 0.24 : weatherMode === 'golden' ? 0.1 : 0.0;
+      roadMat.roughness = isRaining ? 0.26 : isCyber ? 0.34 : 0.88;
+      roadMat.metalness = isRaining ? 0.38 : isCyber ? 0.42 : 0.08;
     }
 
-    return heroGroup;
+    // Animate falling rain curtain when raining
+    rainMesh.visible = isRaining;
+    if (isRaining) {
+      for (let i = 0; i < rainCount; i++) {
+        const s = rainSeeds[i];
+        const fallT = (s.phase + elapsed * s.speed) % 1;
+        _rainDummy.position.set(s.x - fallT * 0.45, 5.4 - fallT * 5.6, s.z);
+        _rainDummy.rotation.set(0, 0, -0.1);
+        _rainDummy.scale.set(1, 1, 1);
+        _rainDummy.updateMatrix();
+        rainMesh.setMatrixAt(i, _rainDummy.matrix);
+      }
+      rainMesh.instanceMatrix.needsUpdate = true;
+    }
   };
 
-  diorama.add(buildHeroFacade());
-  return diorama;
+  return { group: diorama, updateAtmosphere };
 }
 

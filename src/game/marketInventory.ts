@@ -1127,7 +1127,7 @@ export function placeOnlineSupplierOrder(
   const theme = getMarketTheme(sceneryId);
   const catPerk = getCatMarketPerk(equippedCatId);
   const eta = Math.max(
-    5,
+    8,
     Math.round(ONLINE_BASE_DELIVERY_SEC * (catPerk.courierSpeedMultiplier ?? 1))
   );
 
