@@ -2,18 +2,13 @@ import React, { useEffect, useState } from 'react';
 import {
   AlertTriangle,
   BatteryFull,
-  Coffee,
-  Croissant,
-  CupSoda,
   LifeBuoy,
   MapPin,
-  Milk,
   Minus,
   PackageCheck,
   Plus,
   ShoppingBag,
   Signal,
-  Sparkles,
   Store,
   Truck,
   Wifi,
@@ -37,6 +32,7 @@ import {
   quoteMarketCart,
 } from '../game/marketInventory';
 import { CafeCatId, SceneryId, getCafeCatSpec } from '../game/rules';
+import { MarketProductIcon } from './MarketProductIcon';
 
 interface SupplierAppModalProps {
   betaInventory: BetaInventoryState;
@@ -53,21 +49,6 @@ interface SupplierAppModalProps {
   onRedeemFreeRestockVoucher?: () => void;
   onClose: () => void;
 }
-
-const renderCategoryIcon = (cat: InventoryCategoryId) => {
-  switch (cat) {
-    case 'beans':
-      return <Coffee className="w-4 h-4 text-amber-400 shrink-0" strokeWidth={2.1} />;
-    case 'milk':
-      return <Milk className="w-4 h-4 text-sky-200 shrink-0" strokeWidth={2.1} />;
-    case 'syrup':
-      return <Sparkles className="w-4 h-4 text-emerald-400 shrink-0" strokeWidth={2.1} />;
-    case 'cups':
-      return <CupSoda className="w-4 h-4 text-amber-300 shrink-0" strokeWidth={2.1} />;
-    case 'pastries':
-      return <Croissant className="w-4 h-4 text-orange-300 shrink-0" strokeWidth={2.1} />;
-  }
-};
 
 export const SupplierAppModal: React.FC<SupplierAppModalProps> = ({
   betaInventory,
@@ -408,18 +389,19 @@ export const SupplierAppModal: React.FC<SupplierAppModalProps> = ({
                         : 'bg-[#141720] border-white/8'
                     }`}
                   >
-                    <div className="min-w-0 flex-1 space-y-1">
-                      <div className="flex items-center gap-1.5">
-                        {renderCategoryIcon(cat)}
-                        <span className="text-xs font-bold text-white truncate">
-                          {spec.shortLabel}
-                        </span>
-                        {low && (
-                          <span className="inline-flex items-center gap-0.5 text-[10px] font-semibold text-rose-300 shrink-0">
-                            <AlertTriangle className="w-3 h-3" strokeWidth={2.2} />
-                            <span>{cur === 0 ? 'Empty' : 'Low'}</span>
+                    <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                      <MarketProductIcon category={cat} size="md" dimmed={lockedFull} />
+                      <div className="min-w-0 flex-1 space-y-1">
+                        <div className="flex items-center gap-1.5">
+                          <span className="text-xs font-bold text-white truncate">
+                            {spec.shortLabel}
                           </span>
-                        )}
+                          {low && (
+                            <span className="inline-flex items-center gap-0.5 text-[10px] font-semibold text-rose-300 shrink-0">
+                              <AlertTriangle className="w-3 h-3" strokeWidth={2.2} />
+                              <span>{cur === 0 ? 'Empty' : 'Low'}</span>
+                            </span>
+                          )}
                         {priceInfo.isFlashSale ? (
                           <span className="text-[10px] font-mono font-bold text-cyan-300 shrink-0">
                             -{priceInfo.discountPct}%
@@ -453,6 +435,7 @@ export const SupplierAppModal: React.FC<SupplierAppModalProps> = ({
 
                       <div className="text-[10px] text-zinc-400 font-mono tabular-nums">
                         +{priceInfo.packUnits} {spec.unitLabel} · ${priceInfo.unitCost}
+                      </div>
                       </div>
                     </div>
 

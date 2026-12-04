@@ -83,10 +83,11 @@ export function writeTutorialStatus(status: TutorialStatus): void {
 const STATION_NAMES: Record<BaristaStationId, string> = {
   1: 'Pastry Case',
   2: 'Orders',
-  3: 'Espresso Bar',
-  4: 'Milk & Tea',
-  5: 'Serve Counter',
-  6: 'Audio Deck',
+  3: 'Cup Station',
+  4: 'Espresso Bar',
+  5: 'Milk & Tea',
+  6: 'Serve Counter',
+  7: 'Audio Deck',
 };
 
 export function getStationShortLabel(station: BaristaStationId): string {
@@ -113,7 +114,7 @@ export function resolveFirstDrinkTutorialStep(
       instruction:
         'Great job! Explore Menu -> Decor & Weather, pet your cafe cat, or step Outside anytime.',
       actionHint: 'Done',
-      targetStation: 5,
+      targetStation: 6,
       isCompleted: true,
     };
   }
@@ -161,7 +162,7 @@ export function resolveFirstDrinkTutorialStep(
       title: 'Rinse & Reset Cup',
       instruction: 'A wrong ingredient slipped in—tap Rinse [R] on the Brew bar for a fresh cup.',
       actionHint: 'Tap Rinse [R]',
-      targetStation: 3,
+      targetStation: 4,
       isError: true,
     };
   }
@@ -174,7 +175,7 @@ export function resolveFirstDrinkTutorialStep(
       totalSteps,
       stepId: 'select_cup',
       title: `Pick a ${vesselLabel}`,
-      instruction: `Every drink starts with choosing the right cup! Tap ${vesselLabel} in the Cup Selector strip or on the counter stack.`,
+      instruction: `Every drink starts at the Cup Station! Tap ${vesselLabel} on the 3D Cup Organizer or bottom bar — it will auto-advance to brewing.`,
       actionHint: `Pick ${vesselLabel}`,
       targetStation: 3,
     };
@@ -186,9 +187,9 @@ export function resolveFirstDrinkTutorialStep(
       totalSteps,
       stepId: 'grinder',
       title: `Grind Beans for ${effectiveRecipe.name}`,
-      instruction: 'Switch to Brew and tap Grind [G] to dose fresh espresso grounds.',
+      instruction: 'Tap Grind [G] on the Espresso Bar to dose fresh espresso grounds.',
       actionHint: 'Tap Grind [G]',
-      targetStation: 3,
+      targetStation: 4,
     };
   }
 
@@ -198,9 +199,9 @@ export function resolveFirstDrinkTutorialStep(
       totalSteps,
       stepId: 'tamper',
       title: 'Tamp the Coffee Puck',
-      instruction: 'Tap Tamp [T] on the Brew bar to pack the grounds evenly before pulling.',
+      instruction: 'Tap Tamp [T] on the Espresso Bar to pack the grounds evenly before pulling.',
       actionHint: 'Tap Tamp [T]',
-      targetStation: 3,
+      targetStation: 4,
     };
   }
 
@@ -212,7 +213,7 @@ export function resolveFirstDrinkTutorialStep(
       title: 'Pull the Espresso Shot',
       instruction: 'Tap Shot [E] to extract a rich double espresso into the mug.',
       actionHint: 'Tap Shot [E]',
-      targetStation: 3,
+      targetStation: 4,
     };
   }
 
@@ -252,7 +253,7 @@ export function resolveFirstDrinkTutorialStep(
       title: copy.title,
       instruction: copy.instruction,
       actionHint: copy.actionHint,
-      targetStation: 4,
+      targetStation: 5,
     };
   }
 
@@ -276,6 +277,6 @@ export function resolveFirstDrinkTutorialStep(
     title: `Serve ${targetOrder.customerName}`,
     instruction: `Your ${effectiveRecipe.name} is ready! Open Serve and tap Serve [Enter] to hand it over.`,
     actionHint: 'Tap Serve',
-    targetStation: 5,
+    targetStation: 6,
   };
 }

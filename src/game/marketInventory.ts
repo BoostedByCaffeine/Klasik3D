@@ -144,8 +144,8 @@ export const STOCK_FULL_THRESHOLD_RATIO = 0.8;
 export const LOW_STOCK_THRESHOLD_RATIO = 0.25;
 /** Default online emergency delivery rush fee (20%), modifiable by Cat Passive perks. */
 export const ONLINE_RUSH_FEE_RATE = 0.2;
-/** Base online courier arrival time in seconds (12s, shortened by Luna/Lilo). */
-export const ONLINE_BASE_DELIVERY_SEC = 12;
+/** Base online courier arrival time in seconds (~40% slower realistic vehicle & foot walk pace, shortened by Luna/Lilo). */
+export const ONLINE_BASE_DELIVERY_SEC = 22;
 /** Free broke-safety mini-pack amount restored to zeroed categories when player cannot afford restock. */
 export const EMERGENCY_CARE_PACK_UNITS = 5;
 
@@ -1127,7 +1127,7 @@ export function placeOnlineSupplierOrder(
   const theme = getMarketTheme(sceneryId);
   const catPerk = getCatMarketPerk(equippedCatId);
   const eta = Math.max(
-    8,
+    12,
     Math.round(ONLINE_BASE_DELIVERY_SEC * (catPerk.courierSpeedMultiplier ?? 1))
   );
 

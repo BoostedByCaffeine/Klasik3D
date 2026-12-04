@@ -562,25 +562,25 @@ test('Fix #7: Courier & drone delivery trajectory routes cleanly through front d
   }
 });
 
-test('Optimization #1: Natural 12-14s delivery pacing with realistic walking speed, hand-off dip, and high-detail 3D courier rigs', () => {
+test('Optimization #1: Slower ~22s delivery pacing (~40% slower) with calm walking speed, hand-off dip, and high-detail 3D courier rigs', () => {
   assert.ok(
-    ONLINE_BASE_DELIVERY_SEC >= 12 && ONLINE_BASE_DELIVERY_SEC <= 14,
-    `Expected natural 12-14s delivery ETA, got ${ONLINE_BASE_DELIVERY_SEC}s`
+    ONLINE_BASE_DELIVERY_SEC >= 20 && ONLINE_BASE_DELIVERY_SEC <= 24,
+    `Expected relaxed ~22s delivery ETA (~40% slower), got ${ONLINE_BASE_DELIVERY_SEC}s`
   );
 
-  // Verify walking speed during dismount_carry is natural human walking pace (well below old ~9-12 m/s sprint!)
+  // Verify walking speed during dismount_carry is a calm realistic walking pace
   const scooterSpeed = estimateCourierWalkSpeedMps('standard_scooter', ONLINE_BASE_DELIVERY_SEC);
   assert.ok(
-    scooterSpeed.averageMps > 1.0 && scooterSpeed.averageMps < 3.6,
-    `Expected natural average courier walk speed, got ${scooterSpeed.averageMps.toFixed(2)} m/s`
+    scooterSpeed.averageMps > 0.8 && scooterSpeed.averageMps < 2.4,
+    `Expected calm average courier walk speed (<2.4 m/s), got ${scooterSpeed.averageMps.toFixed(2)} m/s`
   );
   assert.ok(
-    scooterSpeed.peakMps < 5.6,
-    `Expected bounded peak courier walk speed (<5.6 m/s), got ${scooterSpeed.peakMps.toFixed(2)} m/s`
+    scooterSpeed.peakMps < 3.4,
+    `Expected bounded peak courier walk speed (<3.4 m/s), got ${scooterSpeed.peakMps.toFixed(2)} m/s`
   );
 
-  // Verify brief deliberate counter set-down dip occurs near end of dismount_carry
-  const handOff = resolveDeliveryArrivalState(0.69, 'standard_scooter', 5.0);
+  // Verify brief deliberate counter set-down dip occurs near end of dismount_carry (p = 0.61 -> raw ~0.93)
+  const handOff = resolveDeliveryArrivalState(0.61, 'standard_scooter', 5.0);
   assert.equal(handOff.phase, 'dismount_carry');
   assert.ok(handOff.crateHandOffDip > 0.2, `Expected counter set-down dip > 0.2, got ${handOff.crateHandOffDip}`);
 
@@ -626,27 +626,18 @@ test('Optimization #2: Brazilian Favela dancing NPC boombox audio plays full vol
   assert.equal(mutedMix.targetGain, 0);
 });
 
-test('Optimization #3: Indoor market reach-in fridge marquee sits flush facing +X with zero wall or aisle collision', () => {
+test('Optimization #3: Indoor market reach-in fridge has unsightly marquee banner removed and zero fixture collisions', () => {
   const rig = new MarketProps3DRig();
   for (const scenery of ['busy_street', 'cyberpunk_neon'] as const) {
     const room = rig.buildSceneryForAudit(scenery);
     room.updateMatrixWorld(true);
+    const fridge = room.getObjectByName('indoor_reach_in_fridge');
+    assert.ok(fridge, `${scenery} must still render indoor_reach_in_fridge`);
     const marquee = room.getObjectByName('indoor_fridge_marquee');
-    assert.ok(marquee, `${scenery} must contain named indoor_fridge_marquee`);
-    const box = new THREE.Box3().setFromObject(marquee!);
-    const spanX = box.max.x - box.min.x;
-    const spanZ = box.max.z - box.min.z;
-    assert.ok(
-      spanX < 0.12,
-      `${scenery} fridge marquee must sit flush along fridge face (spanX=${spanX.toFixed(3)}m < 0.12m)`
-    );
-    assert.ok(
-      spanZ > 2.0,
-      `${scenery} fridge marquee must run lengthwise along Z (spanZ=${spanZ.toFixed(3)}m > 2.0m)`
-    );
+    assert.equal(marquee, undefined, `${scenery} indoor fridge must NOT render the removed indoor_fridge_marquee label`);
 
     const audit = auditIndoorMarketFixtureCollisions(room, 0.05);
-    assert.deepEqual(audit.violations, [], `${scenery} fridge & marquee must have zero collision violations`);
+    assert.deepEqual(audit.violations, [], `${scenery} indoor fridge & fixtures must have zero collision violations`);
   }
   rig.dispose();
 });

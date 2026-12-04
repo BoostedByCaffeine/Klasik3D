@@ -3,16 +3,20 @@ import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import {
   ACTIVE_CUP_STATION4_POS,
+  BARISTA_COUNTER_EQUIPMENT_FOOTPRINTS,
+  CUP_ORGANIZER_POS,
   ICE_COMPARTMENT_POS,
   MILK_PITCHER_REST_POS,
   POST_PULL_HANDOFF_DURATION_SEC,
   TEA_POT_REST_POS,
+  auditBaristaCounterEquipmentCollisions,
   checkIceCompartmentClearance,
   checkTeaPotClickClearance,
   evaluateMilkPourPose,
   evaluateTeaSteepPose,
   resolveBaristaCameraTarget,
 } from './baristaChoreography';
+import { buildMatteBlackCupOrganizer3D } from './cupOrganizer3d';
 import {
   FAVELA_DANCER_PHASE_DURATIONS,
   FAVELA_DANCE_LOOP_START_SEC,
@@ -97,12 +101,12 @@ test('evaluateTeaSteepPose lifts smoothly from front-right coaster, tilts left t
   assert.equal(end.streamActive, false);
 });
 
-test('resolveBaristaCameraTarget moves monotonically from Espresso Pull to Station 4 with zero snap-back jerk', () => {
-  const st3Preset = {
+test('resolveBaristaCameraTarget moves monotonically from Espresso Pull (Station 4) to Station 5 with zero snap-back jerk', () => {
+  const st4Preset = {
     pos: { x: -0.08, y: 1.56, z: 1.72 },
     look: { x: -0.22, y: 1.15, z: 0.25 },
   };
-  const st4Preset = {
+  const st5Preset = {
     pos: { x: 1.44, y: 1.58, z: 1.84 },
     look: { x: 1.38, y: 1.12, z: 0.28 },
   };
@@ -111,9 +115,9 @@ test('resolveBaristaCameraTarget moves monotonically from Espresso Pull to Stati
   // Phase A: pull_espresso handoff window 0.84 .. 1.00
   for (let p = 0.84; p <= 1.0; p += 0.02) {
     const cam = resolveBaristaCameraTarget({
-      activeStation: 3,
-      stationPreset: st3Preset,
-      station4Preset: st4Preset,
+      activeStation: 4,
+      stationPreset: st4Preset,
+      station4Preset: st5Preset,
       stepAnimType: 'pull_espresso',
       stepAnimProgress: p,
       cupPos: ACTIVE_CUP_STATION4_POS,
@@ -123,30 +127,30 @@ test('resolveBaristaCameraTarget moves monotonically from Espresso Pull to Stati
     lastX = cam.pos.x;
   }
 
-  // Phase B: Critical 1-3 frame gap where stepAnim === null while activeStation is briefly still 3
+  // Phase B: Critical 1-3 frame gap where stepAnim === null while activeStation is briefly still 4
   const bridgeCam = resolveBaristaCameraTarget({
-    activeStation: 3,
-    stationPreset: st3Preset,
-    station4Preset: st4Preset,
+    activeStation: 4,
+    stationPreset: st4Preset,
+    station4Preset: st5Preset,
     stepAnimType: null,
     stepAnimProgress: 0,
     cupPos: ACTIVE_CUP_STATION4_POS,
     pullTransitionHoldTimer: 0.35,
   });
-  assert.equal(bridgeCam.pos.x, st4Preset.pos.x);
-  assert.ok(bridgeCam.pos.x >= lastX - 1e-6, 'Camera must NOT snap back toward Station 3 after pull completes');
+  assert.equal(bridgeCam.pos.x, st5Preset.pos.x);
+  assert.ok(bridgeCam.pos.x >= lastX - 1e-6, 'Camera must NOT snap back toward Station 4 after pull completes');
 
-  // Phase C: React commits activeStation === 4
-  const st4Cam = resolveBaristaCameraTarget({
-    activeStation: 4,
-    stationPreset: st4Preset,
-    station4Preset: st4Preset,
+  // Phase C: React commits activeStation === 5
+  const st5Cam = resolveBaristaCameraTarget({
+    activeStation: 5,
+    stationPreset: st5Preset,
+    station4Preset: st5Preset,
     stepAnimType: null,
     stepAnimProgress: 0,
     cupPos: ACTIVE_CUP_STATION4_POS,
     pullTransitionHoldTimer: 0,
   });
-  assert.equal(st4Cam.pos.x, st4Preset.pos.x);
+  assert.equal(st5Cam.pos.x, st5Preset.pos.x);
 });
 
 test('Front-right teapot coaster clears active cup hitbox and Realism Mode camera ray', () => {
@@ -293,4 +297,37 @@ test('Favela Boombox Special NPC cycles walk_in -> place -> dancing -> pickup ->
   }
   assert.equal(lc.phase, 'walk_in', 'Lifecycle should wrap cleanly back to walk_in after cooldown');
 });
+
+test('Dedicated Cup Station 3D matte-black 4-slot organizer has zero counter equipment collisions and fits cleanly in its footprint', () => {
+  const audit = auditBaristaCounterEquipmentCollisions(BARISTA_COUNTER_EQUIPMENT_FOOTPRINTS, 0.009);
+  assert.equal(audit.passed, true, `Expected zero counter overlaps, got: ${audit.violations.join('; ')}`);
+  assert.deepEqual(audit.violations, []);
+  assert.ok(audit.minObservedGapM >= 0.009, `Expected strictly positive clearance between all counter equipment, got ${audit.minObservedGapM.toFixed(4)}m`);
+
+  const orgFp = BARISTA_COUNTER_EQUIPMENT_FOOTPRINTS.find((f) => f.id === 'cup_organizer')!;
+  for (const other of BARISTA_COUNTER_EQUIPMENT_FOOTPRINTS) {
+    if (other.id === 'cup_organizer') continue;
+    const gapX = Math.max(orgFp.minX - other.maxX, other.minX - orgFp.maxX);
+    const gapZ = Math.max(orgFp.minZ - other.maxZ, other.minZ - orgFp.maxZ);
+    const sep = Math.max(gapX, gapZ);
+    assert.ok(sep >= 0.06 - 1e-6, `cup_organizer must have >=6cm clearance from ${other.id} (got ${sep.toFixed(4)}m)`);
+  }
+
+  const organizer = buildMatteBlackCupOrganizer3D();
+  organizer.root.position.set(CUP_ORGANIZER_POS.x, CUP_ORGANIZER_POS.y, CUP_ORGANIZER_POS.z);
+  organizer.root.updateMatrixWorld(true);
+
+  assert.equal(organizer.slots.length, 4, 'Cup organizer must expose all 4 vessel slots');
+  assert.deepEqual(
+    organizer.slots.map((s) => s.vessel),
+    ['hot-mug', 'iced-glass', 'hot-takeout', 'iced-takeout']
+  );
+
+  const box = new THREE.Box3().setFromObject(organizer.root);
+  const declared = BARISTA_COUNTER_EQUIPMENT_FOOTPRINTS.find((f) => f.id === 'cup_organizer');
+  assert.ok(declared, 'BARISTA_COUNTER_EQUIPMENT_FOOTPRINTS must declare cup_organizer');
+  assert.ok(box.min.x >= declared!.minX - 0.02 && box.max.x <= declared!.maxX + 0.02, `Organizer X bounds [${box.min.x.toFixed(3)}, ${box.max.x.toFixed(3)}] exceed declared footprint`);
+  assert.ok(box.min.z >= declared!.minZ - 0.02 && box.max.z <= declared!.maxZ + 0.02, `Organizer Z bounds [${box.min.z.toFixed(3)}, ${box.max.z.toFixed(3)}] exceed declared footprint`);
+});
+
 

@@ -13,6 +13,7 @@ import {
   quoteMarketCart,
 } from '../game/marketInventory';
 import { CafeCatId, SceneryId } from '../game/rules';
+import { MarketProductIcon } from './MarketProductIcon';
 
 interface WalkupMarketBarProps {
   betaInventory: BetaInventoryState;
@@ -28,7 +29,7 @@ interface WalkupMarketBarProps {
 }
 
 /**
- * Compact collapsible bottom cart dock for Walk-Up Outdoor Market Stalls.
+ * Compact collapsible bottom cart dock for Walk-Up Outdoor & Indoor Market Stalls.
  * Keeps <= 15% mobile height so the 3D stall and clickable physical goods remain unobstructed.
  */
 export const WalkupMarketBar: React.FC<WalkupMarketBarProps> = ({
@@ -135,7 +136,7 @@ export const WalkupMarketBar: React.FC<WalkupMarketBarProps> = ({
                   ? `${spec.label} is at sufficient stock (${cur}/${max})`
                   : `Add +${price.packUnits} ${spec.label} ($${price.unitCost})`
               }
-              className={`px-2.5 py-1.5 rounded-xl border text-left transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              className={`px-2 py-1.5 rounded-xl border text-left transition-colors whitespace-nowrap shrink-0 flex items-center gap-2 cursor-pointer ${
                 locked
                   ? 'bg-zinc-900/75 border-white/8 text-zinc-500 cursor-not-allowed'
                   : qty > 0
@@ -143,15 +144,18 @@ export const WalkupMarketBar: React.FC<WalkupMarketBarProps> = ({
                   : 'bg-white/[0.06] hover:bg-white/[0.14] border-white/12 text-zinc-100'
               }`}
             >
-              <div className="flex items-center justify-between gap-2 text-[11px] font-semibold">
-                <span>{spec.shortLabel}</span>
-                <span className="font-mono tabular-nums text-[10px] text-amber-300">
-                  {locked ? 'Full' : `$${price.unitCost}`}
-                </span>
-              </div>
-              <div className="text-[10px] font-mono tabular-nums text-zinc-400">
-                {cur}/{max}
-                {qty > 0 ? ` (+${qty})` : ''}
+              <MarketProductIcon category={cat} size="sm" dimmed={locked} />
+              <div className="min-w-0">
+                <div className="flex items-center justify-between gap-2 text-[11px] font-semibold leading-tight">
+                  <span>{spec.shortLabel}</span>
+                  <span className="font-mono tabular-nums text-[10px] text-amber-300">
+                    {locked ? 'Full' : `$${price.unitCost}`}
+                  </span>
+                </div>
+                <div className="text-[10px] font-mono tabular-nums text-zinc-400 leading-tight mt-0.5">
+                  {cur}/{max}
+                  {qty > 0 ? ` (+${qty})` : ''}
+                </div>
               </div>
             </button>
           );

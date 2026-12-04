@@ -77,6 +77,8 @@ import {
   ICE_COMPARTMENT_POS,
   MILK_PITCHER_REST_POS,
   POST_PULL_HANDOFF_DURATION_SEC,
+  PREPARED_PASTRY_STAGE_POS,
+  SERVE_COASTER_POS,
   TEA_POT_REST_POS,
   computeRecipeNormalizedLiquidFill,
   evaluateMilkPourPose,
@@ -84,6 +86,10 @@ import {
   getIngredientLiquidColor,
   resolveBaristaCameraTarget,
 } from './baristaChoreography';
+import {
+  type CupOrganizerSlotRig,
+  buildMatteBlackCupOrganizer3D,
+} from './cupOrganizer3d';
 import {
   buildFrontRightTeapotGroup,
   buildSculptedMilkPitcherGroup,
@@ -201,7 +207,7 @@ interface StationCameraPreset {
   look: THREE.Vector3;
 }
 
-// V2 6-Station Camera Presets: 1 Pastries -> 2 Orders -> 3 Espresso -> 4 Tea & Milk -> 5 Serve -> 6 Vinyl
+// V3 7-Station Camera Presets: 1 Pastries -> 2 Orders -> 3 Cups -> 4 Espresso -> 5 Tea & Milk -> 6 Serve -> 7 Vinyl
 const STATION_CAMERAS: Record<BaristaStationId, StationCameraPreset> = {
   1: {
     // Pastries: Close-up warm walnut & curved-glass bakery showcase
@@ -209,26 +215,31 @@ const STATION_CAMERAS: Record<BaristaStationId, StationCameraPreset> = {
     look: new THREE.Vector3(-1.86, 1.13, 0.2),
   },
   2: {
-    // Orders: Serve-like elevated front-counter framing showing POS, hanging tickets, Cat Perch & incoming queue
+    // Orders: Elevated front-counter framing showing POS, hanging tickets, Cat Perch & incoming queue
     pos: new THREE.Vector3(-1.72, 1.66, 1.98),
     look: new THREE.Vector3(-1.68, 1.22, -1.42),
   },
   3: {
+    // Dedicated Cup Station: Crisp close-up of the Matte-Black 4-Slot Tiered Cup & Lid Organizer
+    pos: new THREE.Vector3(-1.39, 1.50, 1.38),
+    look: new THREE.Vector3(-1.39, 1.13, 0.47),
+  },
+  4: {
     // Espresso: Knock Box, Grinder, Tamper, Dual-Boiler Machine, Separated Rinser & Trash Chute
     pos: new THREE.Vector3(-0.08, 1.6, 1.92),
     look: new THREE.Vector3(-0.08, 1.18, 0.1),
   },
-  4: {
+  5: {
     // Tea & Milk: Milk Pitcher, Assembly Coaster, Kyoto Teapot, Ice Bin, Syrup Rack & Matcha
     pos: new THREE.Vector3(1.44, 1.58, 1.84),
     look: new THREE.Vector3(1.44, 1.18, 0.14),
   },
-  5: {
-    // Serve: Elevated Walnut Pickup Coaster, Brass Bell, Staged Pastry Plate/Bag, Lounge & Miata
-    pos: new THREE.Vector3(-1.25, 1.64, 1.84),
-    look: new THREE.Vector3(-1.25, 1.18, -1.65),
-  },
   6: {
+    // Serve: Elevated Walnut Pickup Coaster, Brass Bell, Staged Pastry Plate/Bag, Lounge & Miata
+    pos: new THREE.Vector3(-1.34, 1.64, 1.82),
+    look: new THREE.Vector3(-1.34, 1.16, -1.55),
+  },
+  7: {
     // Vinyl, Supply Phone Dock & Side Bar Counter Hand-Off Shelf
     pos: new THREE.Vector3(2.56, 1.62, 1.88),
     look: new THREE.Vector3(2.68, 1.14, 0.16),
@@ -950,6 +961,7 @@ export class KlasikCafeScene3D {
   private pastryCaseItemGroups: Map<PastryId, THREE.Group> = new Map();
   private pastryCaseHaloMats: Map<PastryId, THREE.MeshBasicMaterial> = new Map();
   private pastryCaseBeaconGroups: Map<PastryId, THREE.Group> = new Map();
+  private cupOrganizerSlots: CupOrganizerSlotRig[] = [];
   private preparedPastryStageGroup!: THREE.Group;
   private preparedPlateGroup!: THREE.Group;
   private preparedBagGroup!: THREE.Group;
@@ -6982,7 +6994,7 @@ export class KlasikCafeScene3D {
       targetScaleY = 0.9 + breathWave * 0.028;
       targetScaleZ = 1.05;
       rig.sleepParticleTimer -= dt;
-      if (rig.sleepParticleTimer <= 0 && this.gameState.activeStation !== 6) {
+      if (rig.sleepParticleTimer <= 0 && this.gameState.activeStation !== 7) {
         rig.sleepParticleTimer = 1.65;
         const slot = rig.sleepParticles.find((p) => !p.active);
         if (slot) {
@@ -7161,8 +7173,8 @@ export class KlasikCafeScene3D {
       rig.collarBell.rotation.z = THREE.MathUtils.damp(rig.collarBell.rotation.z, 0, 7, dt);
     }
 
-    // Skip sprite updates when zoomed into Station 6 Vinyl (off-screen optimization)
-    if (this.gameState.activeStation === 6 && !this.catStationOpen) return;
+    // Skip sprite updates when zoomed into Station 7 Vinyl (off-screen optimization)
+    if (this.gameState.activeStation === 7 && !this.catStationOpen) return;
 
     for (let i = 0; i < rig.heartParticles.length; i++) {
       const p = rig.heartParticles[i];
@@ -7496,7 +7508,7 @@ export class KlasikCafeScene3D {
       'grinder',
       this.grinderGroup,
       'Conical Burr Grinder — Click to Grind 18g Fresh Dark-Roast Beans',
-      3,
+      4,
       () => this.callbacks.onToolAction('grind')
     );
     st2Group.add(this.grinderGroup);
@@ -7559,7 +7571,7 @@ export class KlasikCafeScene3D {
       'tamper',
       tampStationGroup,
       'Calibrated Tamper & Portafilter — Click to Tamp Grounds at 30 lbs',
-      3,
+      4,
       () => this.callbacks.onToolAction('tamp')
     );
     st2Group.add(tampStationGroup);
@@ -7896,7 +7908,7 @@ export class KlasikCafeScene3D {
       'espresso',
       espressoGroup,
       'Minimalist Dual-Boiler Espresso Machine — Click to Pull 9-Bar Double Shot',
-      3,
+      4,
       () => this.callbacks.onToolAction('pull_espresso')
     );
     st2Group.add(espressoGroup);
@@ -7985,7 +7997,7 @@ export class KlasikCafeScene3D {
       'sink',
       sinkGroup,
       'Pressurized Glass Rinser [Key R] — Rinse Mug/Glass or Discard Cup',
-      3,
+      4,
       () => this.callbacks.onToolAction('rinse_cup')
     );
     this.toolGroups.set('rinse', sinkGroup);
@@ -8023,7 +8035,7 @@ export class KlasikCafeScene3D {
       'trash-chute',
       this.trashChuteGroup,
       'Barista Trash Chute [Key R] — Dispose Takeout Cup & Start Fresh',
-      3,
+      4,
       () => this.callbacks.onToolAction('rinse_cup')
     );
     st2Group.add(this.trashChuteGroup);
@@ -8049,7 +8061,7 @@ export class KlasikCafeScene3D {
       'serve-ready-cup',
       cupServeHitbox,
       'Order Ready! Tap Cup to Serve Customer [Space]',
-      5,
+      6,
       () => {
         if (this.isServeCupClickable) {
           this.callbacks.onToolAction('serve_drink');
@@ -8105,73 +8117,20 @@ export class KlasikCafeScene3D {
     this.activeBaristaCupGroup.add(this.activeCupIceGroup);
     st2Group.add(this.activeBaristaCupGroup);
 
-    // Fix #4: 4 Clickable Countertop Cup Stacks (Manual Step 0 Vessel Selection on Station 3)
-    const cupStacksGroup = new THREE.Group();
-    cupStacksGroup.name = 'counter_cup_stacks';
-    const cupStackSpecs: Array<{
-      vessel: CupVesselType;
-      label: string;
-      x: number;
-      z: number;
-      color: number;
-      isGlass?: boolean;
-      isTall?: boolean;
-    }> = [
-      { vessel: 'hot-mug', label: 'Ceramic Mug Stack — Pick Hot Dine-In Mug', x: -1.12, z: 0.48, color: 0xf5efe6 },
-      { vessel: 'iced-glass', label: 'Iced Glass Stack — Pick Cold Dine-In Glass', x: -0.96, z: 0.48, color: 0xdbeafe, isGlass: true, isTall: true },
-      { vessel: 'hot-takeout', label: 'Hot Takeout Stack — Pick Paper To-Go Cup', x: -1.12, z: 0.30, color: 0xd6b894, isTall: true },
-      { vessel: 'iced-takeout', label: 'Iced Takeout Stack — Pick Clear Iced To-Go Cup', x: -0.96, z: 0.30, color: 0xe0f2fe, isGlass: true, isTall: true },
-    ];
-    cupStackSpecs.forEach((spec) => {
-      const stack = new THREE.Group();
-      stack.position.set(spec.x, 1.0, spec.z);
-      const baseCoaster = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.056, 0.058, 0.008, 16),
-        new THREE.MeshStandardMaterial({ color: 0x292524, roughness: 0.65 })
-      );
-      baseCoaster.position.y = 0.004;
-      stack.add(baseCoaster);
-
-      const mat = spec.isGlass
-        ? new THREE.MeshStandardMaterial({
-            color: spec.color,
-            roughness: 0.12,
-            metalness: 0.1,
-            transparent: true,
-            opacity: 0.72,
-          })
-        : new THREE.MeshStandardMaterial({
-            color: spec.color,
-            roughness: 0.36,
-          });
-      const h = spec.isTall ? 0.092 : 0.068;
-      for (let i = 0; i < 3; i++) {
-        const cupMesh = new THREE.Mesh(
-          new THREE.CylinderGeometry(0.042, 0.032, h, 14),
-          mat
-        );
-        cupMesh.position.y = 0.01 + h * 0.5 + i * 0.022;
-        stack.add(cupMesh);
-      }
-      if (spec.vessel === 'hot-takeout') {
-        const sleeve = new THREE.Mesh(
-          new THREE.CylinderGeometry(0.041, 0.037, 0.042, 14),
-          new THREE.MeshStandardMaterial({ color: 0x78350f, roughness: 0.8 })
-        );
-        sleeve.position.y = 0.01 + h * 0.5 + 0.044;
-        stack.add(sleeve);
-      }
+    // Dedicated Station 3: Matte-Black 4-Slot Tiered Cup & Lid Dispenser Organizer (zero collision with Knock Box, Vials, Pastry Case & Serve Coaster!)
+    const cupOrganizerRig = buildMatteBlackCupOrganizer3D();
+    this.cupOrganizerSlots = cupOrganizerRig.slots;
+    cupOrganizerRig.slots.forEach((slot) => {
       this.registerInteractiveTool(
-        `cup-stack-${spec.vessel}`,
-        stack,
-        spec.label,
+        `cup-stack-${slot.vessel}`,
+        slot.slotGroup,
+        slot.label,
         3,
-        () => this.callbacks.onSelectCupVessel?.(spec.vessel)
+        () => this.callbacks.onSelectCupVessel?.(slot.vessel)
       );
-      cupStacksGroup.add(stack);
     });
-    this.toolGroups.set('cup', cupStacksGroup);
-    st2Group.add(cupStacksGroup);
+    this.toolGroups.set('cup', cupOrganizerRig.root);
+    st2Group.add(cupOrganizerRig.root);
 
     this.scene.add(st2Group);
   }
@@ -8235,7 +8194,7 @@ export class KlasikCafeScene3D {
       'tea',
       this.teaPotGroup,
       'Kyoto Borosilicate Glass Teapot — Click to Steep Artisanal Tea & Botanicals',
-      4,
+      5,
       () => this.callbacks.onToolAction('steep_tea')
     );
     st3Group.add(this.teaPotGroup);
@@ -8276,7 +8235,7 @@ export class KlasikCafeScene3D {
       'milk',
       this.milkPitcherGroup,
       'Precision Satin Frothing Pitcher — Click to Steam 65°C Microfoam & Pour Latte Art',
-      4,
+      5,
       () => this.callbacks.onToolAction('steam_milk')
     );
     st3Group.add(this.milkPitcherGroup);
@@ -8472,7 +8431,7 @@ export class KlasikCafeScene3D {
       'ice',
       iceBinGroup,
       'Recessed Ice Compartment & Lid — Click to Open Lid & Scoop Crystal Ice Cubes',
-      4,
+      5,
       () => this.callbacks.onToolAction('add_ice')
     );
     st3Group.add(iceBinGroup);
@@ -8586,7 +8545,7 @@ export class KlasikCafeScene3D {
         `syrup-${s.flavor}`,
         bottleGroup,
         `${s.labelText} — Click to Pump into Cup on Assembly Coaster`,
-        4,
+        5,
         () => this.callbacks.onToolAction('add_syrup', s.flavor)
       );
       st3Group.add(bottleGroup);
@@ -8825,7 +8784,7 @@ export class KlasikCafeScene3D {
       'syrup-matcha',
       matchaGroup,
       'Ceremonial Matcha Chawan & Bamboo Whisk — Click to Scoop, Whisk & Pour Uji Matcha',
-      4,
+      5,
       () => this.callbacks.onToolAction('add_syrup', 'matcha')
     );
     st3Group.add(matchaGroup);
@@ -8913,21 +8872,21 @@ export class KlasikCafeScene3D {
       new THREE.CylinderGeometry(0.038, 0.043, 0.014, 18),
       bellBaseMat
     );
-    bellFoot.position.set(0.21, 0.007, 0.06);
+    bellFoot.position.set(0.18, 0.007, 0.08);
     serveTrayGroup.add(bellFoot);
 
     const bellDome = new THREE.Mesh(
       new THREE.SphereGeometry(0.034, 16, 12, 0, Math.PI * 2, 0, Math.PI * 0.52),
       brassMat
     );
-    bellDome.position.set(0.21, 0.014, 0.06);
+    bellDome.position.set(0.18, 0.014, 0.08);
     serveTrayGroup.add(bellDome);
 
     const bellPlunger = new THREE.Mesh(
       new THREE.CylinderGeometry(0.007, 0.007, 0.009, 10),
       brassMat
     );
-    bellPlunger.position.set(0.21, 0.051, 0.06);
+    bellPlunger.position.set(0.18, 0.051, 0.08);
     serveTrayGroup.add(bellPlunger);
 
     // Expanding Golden Bell Ring Ripple Mesh
@@ -8941,7 +8900,7 @@ export class KlasikCafeScene3D {
       })
     );
     this.bellRippleRingMesh.rotation.x = -Math.PI / 2;
-    this.bellRippleRingMesh.position.set(0.21, 0.065, 0.06);
+    this.bellRippleRingMesh.position.set(0.18, 0.065, 0.08);
     this.bellRippleRingMesh.visible = false;
     serveTrayGroup.add(this.bellRippleRingMesh);
 
@@ -8970,19 +8929,24 @@ export class KlasikCafeScene3D {
     this.serveReadyHaloMesh.visible = false;
     serveTrayGroup.add(this.serveReadyHaloMesh);
 
-    serveTrayGroup.position.set(-1.32, 1.0, 0.34);
+    serveTrayGroup.name = 'counter_serve_tray';
+    serveTrayGroup.position.set(SERVE_COASTER_POS.x, SERVE_COASTER_POS.y, SERVE_COASTER_POS.z);
     this.registerInteractiveTool(
       'serve',
       serveTrayGroup,
       'Customer Pickup Coaster & Service Bell — Click to Ring Bell & Handoff Order [Space]',
-      5,
+      6,
       () => this.callbacks.onToolAction('serve_drink')
     );
     st4Group.add(serveTrayGroup);
 
-    // Phase A.1: Staged Prepared Pastry Plate centered in open gap between Pastry Showcase (-1.90, 0.16) & Pickup Coaster (-1.32, 0.34) with >= 0.10 unit clearance
+    // Staged Prepared Pastry Plate cleanly beside Pickup Coaster at PREPARED_PASTRY_STAGE_POS (zero overlap with Cup Organizer & Bell!)
     this.preparedPastryStageGroup = new THREE.Group();
-    this.preparedPastryStageGroup.position.set(-1.59, 1.0, 0.53);
+    this.preparedPastryStageGroup.position.set(
+      PREPARED_PASTRY_STAGE_POS.x,
+      PREPARED_PASTRY_STAGE_POS.y,
+      PREPARED_PASTRY_STAGE_POS.z
+    );
     this.preparedPastryStageGroup.visible = false;
 
     this.preparedPlateGroup = new THREE.Group();
@@ -9050,7 +9014,7 @@ export class KlasikCafeScene3D {
       'prepared-pastry-plate',
       this.preparedPastryStageGroup,
       'Plated Pastry — Tap to Return to Showcase',
-      5,
+      6,
       () => {
         if (!this.gameState.preparedPastry || this.pastryReturnAnim.active) return;
         this.triggerPastryReturnAnimation();
@@ -9343,7 +9307,7 @@ export class KlasikCafeScene3D {
       'upgrade-tablet',
       tabletGroup,
       'Shop Management Tablet — Click to Buy Cafe Upgrades',
-      6,
+      7,
       () => this.callbacks.onToolAction('open_upgrades_modal')
     );
     st5Group.add(tabletGroup);
@@ -9439,7 +9403,7 @@ export class KlasikCafeScene3D {
       'audio-device',
       this.counterAudioProps.hitbox,
       'Audio Deck — Click to Open Vinyl, Radio & External Hologram',
-      6,
+      7,
       () => this.callbacks.onToolAction('open_spotify_modal')
     );
     st5Group.add(this.counterAudioProps.root);
@@ -9463,7 +9427,7 @@ export class KlasikCafeScene3D {
       'vinyl-sleeve',
       sleeveStandGroup,
       'Audio Crate & Now-Playing Sleeve — Click to Open Audio Modal',
-      6,
+      7,
       () => this.callbacks.onToolAction('open_spotify_modal')
     );
     st5Group.add(sleeveStandGroup);
@@ -13668,9 +13632,9 @@ export class KlasikCafeScene3D {
       }
     }
 
-    // Snap takeout lids (black sip lid / clear dome lid + emerald straw) ONLY when moving to Pickup Counter (Station 5) / serving!
+    // Snap takeout lids (black sip lid / clear dome lid + emerald straw) ONLY when moving to Pickup Counter (Station 6) / serving!
     const isServingLidReady =
-      (this.gameState.activeStation === 5 || this.stepAnim?.type === 'serve_drink') &&
+      (this.gameState.activeStation === 6 || this.stepAnim?.type === 'serve_drink') &&
       hasAnyLiquid;
     if (this.activeHotTakeoutLidMesh) {
       this.activeHotTakeoutLidMesh.visible =
@@ -13707,13 +13671,13 @@ export class KlasikCafeScene3D {
       cup.hasSteamedMilk ||
       cup.hasIce ||
       cup.syrup !== 'none' ||
-      this.gameState.activeStation === 4 ||
+      this.gameState.activeStation === 5 ||
       this.pullTransitionHoldTimer > 0;
 
     if (isPullShotLocked) {
       this.cupTargetPos.set(-0.16, 1.055, 0.30);
-    } else if (this.gameState.activeStation === 5 && hasAnyLiquid) {
-      this.cupTargetPos.set(-1.32, 1.03, 0.34);
+    } else if (this.gameState.activeStation === 6 && hasAnyLiquid) {
+      this.cupTargetPos.set(SERVE_COASTER_POS.x, 1.03, SERVE_COASTER_POS.z);
     } else if (isStageB) {
       this.cupTargetPos.set(
         ACTIVE_CUP_STATION4_POS.x,
@@ -13750,7 +13714,11 @@ export class KlasikCafeScene3D {
           pinnedOrder?.orderType === 'takeout' || Boolean(pinnedOrder?.isDeliveryRider);
         this.preparedPastryStageGroup.visible = true;
         if (!this.pastryReturnAnim.active) {
-          this.preparedPastryStageGroup.position.set(-1.59, 1.0, 0.53);
+          this.preparedPastryStageGroup.position.set(
+            PREPARED_PASTRY_STAGE_POS.x,
+            PREPARED_PASTRY_STAGE_POS.y,
+            PREPARED_PASTRY_STAGE_POS.z
+          );
           this.preparedPastryStageGroup.scale.setScalar(1);
         }
         this.preparedPlateGroup.visible = !isTakeout;
@@ -14372,7 +14340,7 @@ export class KlasikCafeScene3D {
 
     if (this.pullTransitionHoldTimer > 0) {
       this.pullTransitionHoldTimer = Math.max(0, this.pullTransitionHoldTimer - dt);
-      if (this.gameState.activeStation === 4) {
+      if (this.gameState.activeStation === 5) {
         this.pullTransitionHoldTimer = 0;
       }
     }
@@ -15094,13 +15062,13 @@ export class KlasikCafeScene3D {
         this.floatingBadgeSprite.position.set(rinserX, 1.38 + p * 0.08, rinserZ);
       }
     } else if (this.stepAnim.type === 'serve_drink') {
-      // Silky 2-Stage Physical Pickup Choreography at Station 5 Walnut Pickup Coaster (-1.32, 1.03, 0.34)
+      // Silky 2-Stage Physical Pickup Choreography at Station 6 Walnut Pickup Coaster (SERVE_COASTER_POS)
       if (p < 0.46) {
         const s1 = easeInOutCubic(p / 0.46);
         this.activeBaristaCupGroup.position.set(
-          evalQuadBezier(1.18, -0.05, -1.32, s1),
+          evalQuadBezier(1.18, -0.05, SERVE_COASTER_POS.x, s1),
           evalQuadBezier(1.01, 1.15, 1.03, s1),
-          evalQuadBezier(0.38, 0.36, 0.34, s1)
+          evalQuadBezier(0.38, 0.24, SERVE_COASTER_POS.z, s1)
         );
         // Subtle barista wrist banking as the cup glides smoothly to the coaster
         this.activeBaristaCupGroup.rotation.set(0, 0, Math.sin(s1 * Math.PI) * 0.08);
@@ -15111,23 +15079,23 @@ export class KlasikCafeScene3D {
         this.activeBaristaCupGroup.visible = s2 < 0.42;
         this.activeBaristaCupGroup.rotation.set(0, 0, 0);
         this.activeBaristaCupGroup.position.set(
-          -1.32,
+          SERVE_COASTER_POS.x,
           1.03 + Math.sin(Math.min(1, s2 * 2.2) * Math.PI * 0.5) * 0.14,
-          THREE.MathUtils.lerp(0.34, -0.25, Math.min(1, s2 * 2.3))
+          THREE.MathUtils.lerp(SERVE_COASTER_POS.z, -0.35, Math.min(1, s2 * 2.3))
         );
         // Synchronize staged pastry plate/bag gliding smoothly forward with the served drink!
         if (this.preparedPastryStageGroup && this.preparedPastryStageGroup.visible && !this.pastryReturnAnim.active) {
           this.preparedPastryStageGroup.position.set(
-            THREE.MathUtils.lerp(-1.55, -1.46, Math.min(1, s2 * 2.0)),
+            THREE.MathUtils.lerp(PREPARED_PASTRY_STAGE_POS.x, -1.25, Math.min(1, s2 * 2.0)),
             1.02 + Math.sin(Math.min(1, s2 * 2.2) * Math.PI * 0.5) * 0.09,
-            THREE.MathUtils.lerp(0.36, -0.18, Math.min(1, s2 * 2.2))
+            THREE.MathUtils.lerp(PREPARED_PASTRY_STAGE_POS.z, -0.30, Math.min(1, s2 * 2.2))
           );
         }
         this.pickupSpeechSprite.visible = true;
-        this.pickupSpeechSprite.position.set(-1.32, 1.68 + s2 * 0.08, -0.55);
+        this.pickupSpeechSprite.position.set(SERVE_COASTER_POS.x, 1.68 + s2 * 0.08, -0.55);
       }
       this.floatingBadgeSprite.visible = true;
-      this.floatingBadgeSprite.position.set(-1.32, 1.38 + p * 0.22, 0.34);
+      this.floatingBadgeSprite.position.set(SERVE_COASTER_POS.x, 1.38 + p * 0.22, SERVE_COASTER_POS.z);
     }
   }
 
@@ -15150,15 +15118,19 @@ export class KlasikCafeScene3D {
       const u = Math.min(1, this.pastryReturnAnim.elapsed / this.pastryReturnAnim.duration);
       const e = easeInOutCubic(u);
       this.preparedPastryStageGroup.position.set(
-        THREE.MathUtils.lerp(-1.59, -1.90, e),
+        THREE.MathUtils.lerp(PREPARED_PASTRY_STAGE_POS.x, -1.90, e),
         THREE.MathUtils.lerp(1.0, 1.12, e) + Math.sin(u * Math.PI) * 0.18,
-        THREE.MathUtils.lerp(0.53, 0.16, e)
+        THREE.MathUtils.lerp(PREPARED_PASTRY_STAGE_POS.z, 0.16, e)
       );
       this.preparedPastryStageGroup.scale.setScalar(1 - e * 0.45);
       if (u >= 1) {
         this.pastryReturnAnim.active = false;
         this.preparedPastryStageGroup.visible = false;
-        this.preparedPastryStageGroup.position.set(-1.59, 1.0, 0.53);
+        this.preparedPastryStageGroup.position.set(
+          PREPARED_PASTRY_STAGE_POS.x,
+          PREPARED_PASTRY_STAGE_POS.y,
+          PREPARED_PASTRY_STAGE_POS.z
+        );
         this.preparedPastryStageGroup.scale.setScalar(1);
         this.callbacks.onReturnPastry?.();
       }
@@ -15265,11 +15237,11 @@ export class KlasikCafeScene3D {
       _targetLook.copy(_codexCenter);
     } else {
       const preset = STATION_CAMERAS[this.gameState.activeStation] || STATION_CAMERAS[3];
-      const st4Preset = STATION_CAMERAS[4];
+      const st5Preset = STATION_CAMERAS[5];
       const resolvedCam = resolveBaristaCameraTarget({
         activeStation: this.gameState.activeStation,
         stationPreset: { pos: preset.pos, look: preset.look },
-        station4Preset: { pos: st4Preset.pos, look: st4Preset.look },
+        station4Preset: { pos: st5Preset.pos, look: st5Preset.look },
         stepAnimType: this.stepAnim?.type ?? null,
         stepAnimProgress: this.stepAnim?.progress ?? 0,
         cupPos: this.activeBaristaCupGroup.position,
@@ -15592,6 +15564,38 @@ export class KlasikCafeScene3D {
       }
     }
 
+    // Pulse Station 3 Matte-Black Cup Organizer slot halo & overhead golden diamond beacon
+    // (brighter & faster when anti-stuck auto-jump prompt is active!)
+    const hasAcceptedCupOrder = Boolean(pinnedOrder && pinnedOrder.orderAccepted);
+    const needsCupPick =
+      this.gameState.phase === 'playing' &&
+      hasAcceptedCupOrder &&
+      !this.gameState.currentCup.selectedVessel;
+    const isUrgentCupPulse =
+      needsCupPick && (this.gameState.cupPromptPulseUntilMs ?? 0) > Date.now();
+    const expectedCupVessel = pinnedOrder ? getOrderVesselType(pinnedOrder, recipe) : null;
+    for (let si = 0; si < this.cupOrganizerSlots.length; si++) {
+      const slot = this.cupOrganizerSlots[si];
+      const isTargetSlot =
+        needsCupPick &&
+        (this.gameState.realismMode
+          ? isUrgentCupPulse
+          : slot.vessel === expectedCupVessel);
+      if (isTargetSlot) {
+        const speed = isUrgentCupPulse ? 8.2 : 4.4;
+        const pulse = 0.5 + 0.5 * Math.sin(this.elapsed * speed);
+        slot.haloMat.opacity = (isUrgentCupPulse ? 0.55 : 0.34) + pulse * 0.42;
+        slot.haloMat.color.setHex(isUrgentCupPulse ? 0xf59e0b : 0xfcd34d);
+        slot.beaconGroup.visible = true;
+        slot.beaconGroup.position.y = 0.285 + Math.sin(this.elapsed * speed) * 0.018;
+        slot.beaconGroup.rotation.y = this.elapsed * (isUrgentCupPulse ? 3.8 : 2.2);
+        slot.beaconGroup.scale.setScalar(1.0 + pulse * (isUrgentCupPulse ? 0.3 : 0.16));
+      } else {
+        slot.haloMat.opacity = 0.0;
+        slot.beaconGroup.visible = false;
+      }
+    }
+
     // Live architectural interior decor motion (swaying botanical ferns, Edison warmth, Kyoto paper lanterns)
     if (this.interiorDecorRig) {
       const themeId = this.gameState.decor.interiorTheme || 'garage_garden';
@@ -15849,6 +15853,13 @@ export class KlasikCafeScene3D {
         continue;
       }
 
+      // Matte-Black 4-Slot Cup Organizer uses its own per-slot golden halo & overhead diamond beacon;
+      // never wash its matte-black acrylic chassis in global amber emissive!
+      if (key === 'cup') {
+        group.scale.lerp(_tempVec.setScalar(1.0), dampFactor);
+        continue;
+      }
+
       const targetScale = isHovered ? 1.03 : 1.0;
       group.scale.lerp(_tempVec.setScalar(targetScale), dampFactor);
 
@@ -16081,7 +16092,14 @@ export class KlasikCafeScene3D {
       // While the Miata is parked outside on the Title Screen, expand the near-sidewalk curbside apron
       // to z = -10.65 so pedestrians smoothly curve around the Miata curbside without ever clipping its chassis!
       const isNearBand = p.laneZ > -12.0;
-      const bandMinZ = isNearBand ? (isMiataOutsideNow ? -10.65 : -9.15) : -17.35;
+      const hasRoadsideMarketVan = dynamicMarketObstacles.length > 0;
+      const bandMinZ = isNearBand
+        ? isMiataOutsideNow
+          ? -10.65
+          : hasRoadsideMarketVan
+          ? -9.45
+          : -9.15
+        : -17.35;
       const bandMaxZ = isNearBand ? -7.48 : -15.82;
       const steering = computeCrowdAndObstacleSteering({
         selfId: `ped-${i}`,
@@ -16417,7 +16435,14 @@ export class KlasikCafeScene3D {
           }
         } else {
           const spNearBand = sp.laneZ > -12.0;
-          const spMinZ = spNearBand ? (isMiataOutsideNow ? -10.65 : -9.15) : -17.35;
+          const spHasMarketVan = dynamicMarketObstacles.length > 0;
+          const spMinZ = spNearBand
+            ? isMiataOutsideNow
+              ? -10.65
+              : spHasMarketVan
+              ? -9.45
+              : -9.15
+            : -17.35;
           const spMaxZ = spNearBand ? -7.48 : -15.82;
           const spSteer = computeCrowdAndObstacleSteering({
             selfId: 'secret-passerby',

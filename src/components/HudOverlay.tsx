@@ -159,10 +159,11 @@ const STATION_TABS: Array<{
 }> = [
   { id: 1, name: 'Pastries', short: '1. Pastries', badge: 'St. 1: Pastries' },
   { id: 2, name: 'Orders', short: '2. Orders', badge: 'St. 2: Orders' },
-  { id: 3, name: 'Espresso', short: '3. Espresso', badge: 'St. 3: Espresso' },
-  { id: 4, name: 'Tea & Milk', short: '4. Tea & Milk', badge: 'St. 4: Tea & Milk' },
-  { id: 5, name: 'Serve', short: '5. Serve', badge: 'St. 5: Serve' },
-  { id: 6, name: 'Vinyl', short: '6. Vinyl', badge: 'St. 6: Vinyl' },
+  { id: 3, name: 'Cups', short: '3. Cups', badge: 'St. 3: Cups' },
+  { id: 4, name: 'Espresso', short: '4. Espresso', badge: 'St. 4: Espresso' },
+  { id: 5, name: 'Tea & Milk', short: '5. Tea & Milk', badge: 'St. 5: Tea & Milk' },
+  { id: 6, name: 'Serve', short: '6. Serve', badge: 'St. 6: Serve' },
+  { id: 7, name: 'Vinyl', short: '7. Vinyl', badge: 'St. 7: Vinyl' },
 ];
 
 export const HudOverlay: React.FC<HudOverlayProps> = ({
@@ -215,6 +216,19 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
   const [ticketsCollapsed, setTicketsCollapsed] = useState(false);
   const [topMenuOpen, setTopMenuOpen] = useState(false);
   const [confirmBetaToggle, setConfirmBetaToggle] = useState(false);
+  const [isCupPromptPulsing, setIsCupPromptPulsing] = useState(false);
+
+  useEffect(() => {
+    const until = gameState.cupPromptPulseUntilMs ?? 0;
+    const remaining = until - Date.now();
+    if (remaining <= 0 || gameState.currentCup.selectedVessel) {
+      setIsCupPromptPulsing(false);
+      return;
+    }
+    setIsCupPromptPulsing(true);
+    const t = window.setTimeout(() => setIsCupPromptPulsing(false), remaining);
+    return () => window.clearTimeout(t);
+  }, [gameState.cupPromptPulseUntilMs, gameState.currentCup.selectedVessel]);
 
   const betaEnabled = Boolean(betaInventory?.enabled);
   const lowStockCats = betaInventory ? getLowStockCategories(betaInventory) : [];
@@ -226,7 +240,7 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
     Boolean(onRefillGrinderHopper) &&
     (hopperBeans === 0 ||
       hopperBeans <= 3 ||
-      (gameState.activeStation === 3 && hopperBeans < GRINDER_HOPPER_MAX));
+      (gameState.activeStation === 4 && hopperBeans < GRINDER_HOPPER_MAX));
   const canClaimCarePack =
     betaInventory && betaEnabled
       ? canClaimEmergencyCarePack(
@@ -319,14 +333,14 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
 
   const handlePrevStation = () => {
     const prevSt = (
-      gameState.activeStation > 1 ? gameState.activeStation - 1 : 6
+      gameState.activeStation > 1 ? gameState.activeStation - 1 : 7
     ) as BaristaStationId;
     onSelectStation(prevSt);
   };
 
   const handleNextStation = () => {
     const nextSt = (
-      gameState.activeStation < 6 ? gameState.activeStation + 1 : 1
+      gameState.activeStation < 7 ? gameState.activeStation + 1 : 1
     ) as BaristaStationId;
     onSelectStation(nextSt);
   };
@@ -1648,90 +1662,120 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
         </div>
       </div>
 
-      {/* 2. BOTTOM DOCK WRAPPER (Step 0 Cup Strip anchored cleanly right above the edge-to-edge bar) */}
+      {/* 2. BOTTOM DOCK WRAPPER (Dedicated Station 3 Cup Selector & Swap Banner anchored cleanly above bottom bar) */}
       <div className="w-full flex flex-col items-center shrink-0 pointer-events-none">
-        {/* Step 0: Manual 4-Vessel Cup Selector Strip + Non-Blocking Wrong-Cup Swap Banner */}
-        {hasAcceptedOrder && onSelectCupVessel && (
-          <div
-            data-testid="cup-selector-strip"
-            className="pointer-events-auto self-center mb-1.5 px-2.5 py-1.5 rounded-xl bg-[#0B0C10]/95 border border-white/18 shadow-xl flex flex-wrap items-center justify-center gap-1.5 max-w-[96vw]"
-          >
-            <span className="text-[10px] font-mono uppercase tracking-wider text-zinc-300 font-bold px-1">
-              {cup.selectedVessel ? 'Cup:' : 'Step 0 · Pick Cup:'}
-            </span>
-            {(
-              [
-                { id: 'hot-mug' as CupVesselType, label: 'Ceramic Mug', short: 'Hot Mug' },
-                { id: 'iced-glass' as CupVesselType, label: 'Iced Glass', short: 'Iced Glass' },
-                { id: 'hot-takeout' as CupVesselType, label: 'Hot Takeout', short: 'Hot To-Go' },
-                { id: 'iced-takeout' as CupVesselType, label: 'Iced Takeout', short: 'Iced To-Go' },
-              ] as const
-            ).map((vessel) => {
-              const isPicked = cup.selectedVessel === vessel.id;
-              const isExpected = !isRealismMode && cupMismatch.expectedVessel === vessel.id;
-              const disabled = cupHasLiquidOrPuck && !isPicked;
-              return (
-                <button
-                  key={vessel.id}
-                  type="button"
-                  data-testid={`btn-pick-cup-${vessel.id}`}
-                  disabled={disabled}
-                  aria-pressed={isPicked}
-                  onClick={() => onSelectCupVessel(vessel.id)}
-                  className={`px-2.5 py-1 rounded-lg border text-[10px] sm:text-[11px] font-semibold whitespace-nowrap transition-all flex items-center gap-1 ${
-                    isPicked
-                      ? cupMismatch.isMismatch
-                        ? 'bg-amber-500/25 border-amber-400/80 text-amber-100 font-bold cursor-pointer'
-                        : 'bg-emerald-500/25 border-emerald-400/80 text-emerald-100 font-bold cursor-pointer'
-                      : disabled
-                      ? 'bg-[#09090B]/70 border-white/10 text-zinc-500 cursor-not-allowed'
-                      : isExpected
-                      ? 'bg-zinc-100 hover:bg-white border-white text-zinc-950 font-bold shadow-sm cursor-pointer'
-                      : 'bg-[#18181B] hover:bg-[#27272A] border-white/20 hover:border-white/40 text-zinc-100 cursor-pointer'
-                  }`}
-                  title={
-                    disabled
-                      ? 'Rinse cup first to switch vessels after pouring'
-                      : `Select ${vessel.label} (Step 0)`
-                  }
-                >
-                  {vessel.id.includes('iced') ? (
-                    <Snowflake className="w-3 h-3 shrink-0" strokeWidth={2.2} />
-                  ) : (
-                    <Coffee className="w-3 h-3 shrink-0" strokeWidth={2.2} />
-                  )}
-                  <span>{vessel.short}</span>
-                </button>
-              );
-            })}
-
-            {cupMismatch.isMismatch && (
-              <div
-                data-testid="wrong-cup-hint"
-                className="flex items-center gap-1.5 pl-2 ml-0.5 border-l border-amber-400/40 text-[10px] sm:text-[11px] text-amber-200"
-              >
-                <AlertTriangle className="w-3.5 h-3.5 text-amber-300 shrink-0" strokeWidth={2.2} />
-                <span className="whitespace-nowrap">
-                  {cupHasLiquidOrPuck
-                    ? 'Wrong cup (-25% tip) · Rinse or serve'
-                    : 'Wrong cup for order'}
-                </span>
-                {!cupHasLiquidOrPuck && (
-                  <button
-                    type="button"
-                    data-testid="btn-swap-cup"
-                    onClick={() =>
-                      (onSwapCupVessel || onSelectCupVessel)(cupMismatch.expectedVessel)
-                    }
-                    className="px-2 py-0.5 rounded-md bg-amber-400 hover:bg-amber-300 text-zinc-950 font-bold text-[10px] whitespace-nowrap cursor-pointer"
+        {/* Dedicated Cup Station Selector Strip (shown on Station 3 or when swapping a mismatched cup) */}
+        {hasAcceptedOrder &&
+          onSelectCupVessel &&
+          (gameState.activeStation === 3 || cupMismatch.isMismatch) && (
+            <div
+              data-testid="cup-selector-strip"
+              data-pulsing={isCupPromptPulsing ? 'true' : 'false'}
+              className={`pointer-events-auto self-center mb-1.5 px-2.5 py-1.5 rounded-xl bg-[#0B0C10]/96 border shadow-xl flex flex-wrap items-center justify-center gap-1.5 max-w-[96vw] transition-all ${
+                isCupPromptPulsing && !cup.selectedVessel
+                  ? 'border-amber-400 ring-2 ring-amber-400/75 shadow-[0_0_24px_rgba(251,191,36,0.35)]'
+                  : 'border-white/18'
+              }`}
+            >
+              {gameState.activeStation === 3 && (
+                <>
+                  <span
+                    className={`text-[10px] font-mono uppercase tracking-wider font-bold px-1 flex items-center gap-1 ${
+                      isCupPromptPulsing && !cup.selectedVessel
+                        ? 'text-amber-300 animate-pulse'
+                        : 'text-zinc-300'
+                    }`}
                   >
-                    Swap Cup
-                  </button>
-                )}
-              </div>
-            )}
-          </div>
-        )}
+                    <CupSoda className="w-3.5 h-3.5 shrink-0" strokeWidth={2.2} />
+                    <span>
+                      {isCupPromptPulsing && !cup.selectedVessel
+                        ? 'Pick a Cup First!'
+                        : cup.selectedVessel
+                        ? 'Cup Station:'
+                        : 'Cup Station · Pick Cup:'}
+                    </span>
+                  </span>
+                  {(
+                    [
+                      { id: 'hot-mug' as CupVesselType, label: 'Ceramic Mug', short: 'Hot Mug' },
+                      { id: 'iced-glass' as CupVesselType, label: 'Iced Glass', short: 'Iced Glass' },
+                      { id: 'hot-takeout' as CupVesselType, label: 'Hot Takeout', short: 'Hot To-Go' },
+                      { id: 'iced-takeout' as CupVesselType, label: 'Iced Takeout', short: 'Iced To-Go' },
+                    ] as const
+                  ).map((vessel) => {
+                    const isPicked = cup.selectedVessel === vessel.id;
+                    const isExpected = !isRealismMode && cupMismatch.expectedVessel === vessel.id;
+                    const disabled = cupHasLiquidOrPuck && !isPicked;
+                    const pulseHighlight =
+                      isCupPromptPulsing && !cup.selectedVessel && (isExpected || isRealismMode);
+                    return (
+                      <button
+                        key={vessel.id}
+                        type="button"
+                        data-testid={`btn-pick-cup-${vessel.id}`}
+                        disabled={disabled}
+                        aria-pressed={isPicked}
+                        onClick={() => onSelectCupVessel(vessel.id)}
+                        className={`px-2.5 py-1 rounded-lg border text-[10px] sm:text-[11px] font-semibold whitespace-nowrap transition-all flex items-center gap-1 ${
+                          isPicked
+                            ? cupMismatch.isMismatch
+                              ? 'bg-amber-500/25 border-amber-400/80 text-amber-100 font-bold cursor-pointer'
+                              : 'bg-emerald-500/25 border-emerald-400/80 text-emerald-100 font-bold cursor-pointer'
+                            : disabled
+                            ? 'bg-[#09090B]/70 border-white/10 text-zinc-500 cursor-not-allowed'
+                            : pulseHighlight
+                            ? 'bg-amber-300 hover:bg-amber-200 border-amber-100 text-zinc-950 font-bold ring-2 ring-amber-400/90 animate-pulse shadow-md cursor-pointer'
+                            : isExpected
+                            ? 'bg-zinc-100 hover:bg-white border-white text-zinc-950 font-bold shadow-sm cursor-pointer'
+                            : 'bg-[#18181B] hover:bg-[#27272A] border-white/20 hover:border-white/40 text-zinc-100 cursor-pointer'
+                        }`}
+                        title={
+                          disabled
+                            ? 'Rinse cup first to switch vessels after pouring'
+                            : `Select ${vessel.label} — auto-advances to brewing`
+                        }
+                      >
+                        {vessel.id.includes('iced') ? (
+                          <Snowflake className="w-3 h-3 shrink-0" strokeWidth={2.2} />
+                        ) : (
+                          <Coffee className="w-3 h-3 shrink-0" strokeWidth={2.2} />
+                        )}
+                        <span>{vessel.short}</span>
+                      </button>
+                    );
+                  })}
+                </>
+              )}
+
+              {cupMismatch.isMismatch && (
+                <div
+                  data-testid="wrong-cup-hint"
+                  className={`flex items-center gap-1.5 text-[10px] sm:text-[11px] text-amber-200 ${
+                    gameState.activeStation === 3 ? 'pl-2 ml-0.5 border-l border-amber-400/40' : ''
+                  }`}
+                >
+                  <AlertTriangle className="w-3.5 h-3.5 text-amber-300 shrink-0" strokeWidth={2.2} />
+                  <span className="whitespace-nowrap">
+                    {cupHasLiquidOrPuck
+                      ? 'Wrong cup (-25% tip) · Rinse or serve'
+                      : 'Wrong cup for order'}
+                  </span>
+                  {!cupHasLiquidOrPuck && (
+                    <button
+                      type="button"
+                      data-testid="btn-swap-cup"
+                      onClick={() =>
+                        (onSwapCupVessel || onSelectCupVessel)(cupMismatch.expectedVessel)
+                      }
+                      className="px-2 py-0.5 rounded-md bg-amber-400 hover:bg-amber-300 text-zinc-950 font-bold text-[10px] whitespace-nowrap cursor-pointer"
+                    >
+                      Swap Cup
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
 
         {/* SINGLE-ROW EDGE-TO-EDGE BOTTOM BAR */}
         <div
@@ -1748,9 +1792,10 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
             [
               { id: 1 as BaristaStationId, label: 'Pastry', Icon: Croissant, testId: 'pill-station-1' },
               { id: 2 as BaristaStationId, label: 'Orders', Icon: ReceiptText, testId: 'pill-station-2' },
-              { id: 3 as BaristaStationId, label: 'Brew', Icon: Coffee, testId: 'pill-station-3' },
-              { id: 4 as BaristaStationId, label: 'Milk', Icon: Milk, testId: 'pill-station-4' },
-              { id: 5 as BaristaStationId, label: 'Serve', Icon: Bell, testId: 'pill-station-5' },
+              { id: 3 as BaristaStationId, label: 'Cups', Icon: CupSoda, testId: 'pill-station-3' },
+              { id: 4 as BaristaStationId, label: 'Brew', Icon: Coffee, testId: 'pill-station-4' },
+              { id: 5 as BaristaStationId, label: 'Milk', Icon: Milk, testId: 'pill-station-5' },
+              { id: 6 as BaristaStationId, label: 'Serve', Icon: Bell, testId: 'pill-station-6' },
             ] as const
           ).map((st) => {
             const Icon = st.Icon;
@@ -1760,6 +1805,8 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
               Boolean(targetRecipe) &&
               nextStep.station === st.id &&
               !isActive;
+            const isCupAttention =
+              st.id === 3 && isCupPromptPulsing && !cup.selectedVessel;
             return (
               <button
                 key={st.id}
@@ -1767,7 +1814,9 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
                 data-testid={st.testId}
                 onClick={() => onSelectStation(st.id)}
                 className={`relative min-w-[44px] sm:min-w-[48px] px-1.5 py-1 rounded-xl border flex flex-col items-center justify-center gap-0.5 cursor-pointer transition-transform shrink-0 ${
-                  isActive
+                  isCupAttention
+                    ? 'bg-amber-400/25 border-amber-300 text-amber-100 ring-2 ring-amber-400/80 animate-pulse'
+                    : isActive
                     ? 'hud-platinum-pill'
                     : isRecommended
                     ? 'bg-white/[0.12] hover:bg-white/[0.18] border-white/45 text-white'
@@ -1828,19 +1877,19 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
             </span>
           </button>
 
-          {/* Direct Audio Deck (Station 6) Pill */}
+          {/* Direct Audio Deck (Station 7) Pill */}
           <button
             type="button"
-            data-testid="pill-station-6"
-            onClick={() => onSelectStation(6)}
+            data-testid="pill-station-7"
+            onClick={() => onSelectStation(7)}
             className={`relative min-w-[44px] sm:min-w-[48px] px-1.5 py-1 rounded-xl border flex flex-col items-center justify-center gap-0.5 cursor-pointer transition-transform shrink-0 ${
-              gameState.activeStation === 6
+              gameState.activeStation === 7
                 ? 'hud-platinum-pill'
                 : 'bg-[#09090B]/78 hover:bg-[#18181B]/92 border-white/14 text-[#A1A1AA] hover:text-white'
             }`}
-            title="Audio Deck (Station 6)"
+            title="Audio Deck (Station 7)"
             aria-label="Audio Station"
-            aria-pressed={gameState.activeStation === 6}
+            aria-pressed={gameState.activeStation === 7}
           >
             <Disc3
               className={`w-3.5 h-3.5 shrink-0 ${
@@ -2040,14 +2089,43 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
                 onClick={() => onSelectStation(3)}
                 className="glass-btn-inner px-1.5 sm:px-2 py-1 rounded-md text-[10px] sm:text-xs font-semibold text-white cursor-pointer whitespace-nowrap flex items-center gap-1 transition-colors"
               >
-                <span>Espresso Bar</span>
+                <span>Cup Station</span>
                 <ArrowRight className="w-3 h-3 shrink-0" strokeWidth={2.2} />
               </button>
             </>
           )}
 
-          {/* Station 3: Espresso Bar & Pressurized Rinser / Trash Chute */}
+          {/* Station 3: Dedicated Cup Organizer Station */}
           {!isRealismMode && gameState.activeStation === 3 && (
+            <>
+              {!hasAcceptedOrder ? (
+                <button
+                  type="button"
+                  onClick={() => onSelectStation(2)}
+                  className="glass-btn-inner px-2 py-1 rounded-md text-[10px] sm:text-xs font-semibold text-white cursor-pointer whitespace-nowrap flex items-center gap-1"
+                >
+                  <ReceiptText className="w-3 h-3 shrink-0" strokeWidth={2.2} />
+                  <span>Accept an Order First</span>
+                </button>
+              ) : cup.selectedVessel ? (
+                <button
+                  type="button"
+                  onClick={() => onSelectStation(targetRecipe?.needsEspresso ? 4 : 5)}
+                  className="hud-platinum-pill px-2 py-1 rounded-md text-[10px] sm:text-xs font-bold cursor-pointer whitespace-nowrap flex items-center gap-1"
+                >
+                  <span>{targetRecipe?.needsEspresso ? 'Espresso Bar' : 'Milk & Tea'}</span>
+                  <ArrowRight className="w-3 h-3 shrink-0" strokeWidth={2.2} />
+                </button>
+              ) : (
+                <span className="px-2 py-1 rounded-md bg-white/[0.08] border border-white/15 text-[10px] sm:text-xs font-semibold text-zinc-200 whitespace-nowrap">
+                  Tap a cup slot or button above
+                </span>
+              )}
+            </>
+          )}
+
+          {/* Station 4: Espresso Bar & Pressurized Rinser / Trash Chute */}
+          {!isRealismMode && gameState.activeStation === 4 && (
             <>
               <button
                 type="button"
@@ -2167,8 +2245,8 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
             </>
           )}
 
-          {/* Station 4: Tea, Milk, Ice & Artisan Syrups */}
-          {!isRealismMode && gameState.activeStation === 4 && (
+          {/* Station 5: Tea, Milk, Ice & Artisan Syrups */}
+          {!isRealismMode && gameState.activeStation === 5 && (
             <>
               <button
                 type="button"
@@ -2259,8 +2337,8 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
             </>
           )}
 
-          {/* Station 5: Serve Coaster & Pastry Staging */}
-          {!isRealismMode && gameState.activeStation === 5 && (
+          {/* Station 6: Serve Coaster & Pastry Staging */}
+          {!isRealismMode && gameState.activeStation === 6 && (
             <button
               type="button"
               disabled={isStepLocked}
@@ -2291,8 +2369,8 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
             </button>
           )}
 
-          {/* Station 6: Unified Counter Audio & Upgrades */}
-          {gameState.activeStation === 6 && (
+          {/* Station 7: Unified Counter Audio & Upgrades */}
+          {gameState.activeStation === 7 && (
             <>
               <button
                 type="button"
@@ -2320,7 +2398,7 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
           )}
 
           {/* Phase 4 Realism Mode Serve Order Button */}
-          {isRealismMode && (gameState.activeStation === 5 || isDrinkReadyToServe) && (
+          {isRealismMode && (gameState.activeStation === 6 || isDrinkReadyToServe) && (
             <button
               type="button"
               data-testid="btn-realism-serve"

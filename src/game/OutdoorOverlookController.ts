@@ -98,12 +98,12 @@ export function resolveOutdoorVantageForScenery(
         basePitch: -0.09,
       };
     }
-    // 3. Brazilian Favela: rare roadside open-back market van facing west (-X) along curb
+    // 3. Brazilian Favela: rare roadside open-back market van parked in recessed bay off traffic lanes
     if (sceneryId === 'brazilian_favela') {
       return {
         ...base,
         label: 'Market Van',
-        pos: [7.45, 1.66, -9.2],
+        pos: [8.05, 1.62, -7.15],
         baseYaw: -Math.PI * 0.5,
         basePitch: -0.04,
       };

@@ -1304,7 +1304,7 @@ export default function App() {
       const lock: ActiveStepAction = createActiveStepLock(
         prev,
         'serve_drink',
-        5,
+        6,
         'Serving Order...',
         now
       );
@@ -1315,7 +1315,7 @@ export default function App() {
 
       const lockedState: KlasikGameState = {
         ...prev,
-        activeStation: 5,
+        activeStation: 6,
         activeStepLock: lock,
       };
       setGameState(lockedState);
@@ -1426,7 +1426,11 @@ export default function App() {
         if (step.toolKey === 'cup') {
           soundEngine.playCeramicClink(0.92);
           triggerBaristaHaptic('pin_ticket', pwaManager.getStatus().appVersion);
-          flashAnimBanner(step.instruction, 1750, false);
+          const nextJump = performCupAction(curState, 'quick_brew_step', undefined, now);
+          setGameState(nextJump);
+          sceneRef.current?.resetCameraOffsets();
+          sceneRef.current?.updateGameState(nextJump);
+          flashAnimBanner(nextJump.lastActionFeedback || step.instruction, 2200, false);
           return;
         }
         if (step.toolKey === 'pastry' && pinnedOrder.requestedPastry) {
@@ -1453,21 +1457,23 @@ export default function App() {
       } else {
         resolvedStep = action;
         if (action === 'grind' || action === 'tamp' || action === 'pull_espresso' || action === 'rinse_cup') {
-          targetStation = 3;
-        } else {
           targetStation = 4;
+        } else {
+          targetStation = 5;
         }
       }
 
-      // Fix #4: Always require manual Step 0 Cup Selection before any brewing/pouring animation runs!
+      // Anti-Stuck Cup Redirect: auto-jump camera to Station 3 (Cups) with pulsing highlight!
       if (resolvedStep !== 'rinse_cup' && !curState.currentCup.selectedVessel) {
-        soundEngine.playErrorThud();
+        soundEngine.playCeramicClink(0.88);
         triggerBaristaHaptic('blocked_or_error', pwaManager.getStatus().appVersion);
-        const nextCheck = performCupAction(curState, action, syrupFlavor);
+        const nextCheck = performCupAction(curState, action, syrupFlavor, now);
         setGameState(nextCheck);
+        sceneRef.current?.resetCameraOffsets();
+        sceneRef.current?.updateGameState(nextCheck);
         flashAnimBanner(
-          nextCheck.lastActionFeedback || 'Pick a cup first (Step 0)!',
-          1750,
+          nextCheck.lastActionFeedback || 'Pick a cup at Station 3 (Cups) first!',
+          2200,
           false
         );
         return;
@@ -2170,13 +2176,14 @@ export default function App() {
       else if (e.code === 'Digit4') handleSelectStation(4);
       else if (e.code === 'Digit5') handleSelectStation(5);
       else if (e.code === 'Digit6') handleSelectStation(6);
+      else if (e.code === 'Digit7') handleSelectStation(7);
       else if (e.code === 'KeyA' || e.code === 'ArrowLeft') {
         const cur = gameStateRef.current.activeStation;
-        const prevSt = (cur > 1 ? cur - 1 : 6) as BaristaStationId;
+        const prevSt = (cur > 1 ? cur - 1 : 7) as BaristaStationId;
         handleSelectStation(prevSt);
       } else if (e.code === 'KeyD' || e.code === 'ArrowRight') {
         const cur = gameStateRef.current.activeStation;
-        const nextSt = (cur < 6 ? cur + 1 : 1) as BaristaStationId;
+        const nextSt = (cur < 7 ? cur + 1 : 1) as BaristaStationId;
         handleSelectStation(nextSt);
       } else if (e.code === 'Space') {
         if (gameStateRef.current.realismMode || activeModal) return;

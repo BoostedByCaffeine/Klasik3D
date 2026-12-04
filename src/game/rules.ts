@@ -194,7 +194,7 @@ export type WeatherMode =
   | 'rainy'
   | 'night'
   | 'rainy-night';
-export type BaristaStationId = 1 | 2 | 3 | 4 | 5 | 6;
+export type BaristaStationId = 1 | 2 | 3 | 4 | 5 | 6 | 7;
 export type GraphicsQuality = 'low' | 'medium' | 'max';
 export type OrderType = 'dine-in' | 'takeout';
 export type CupVesselType = 'hot-mug' | 'iced-glass' | 'hot-takeout' | 'iced-takeout';
@@ -1902,6 +1902,7 @@ export interface KlasikGameState {
   preparedPastry: PastryId | null; // 100% decoupled from currentCup brew steps!
   preparedPastryCreatedAt?: number | null;
   activeStepLock?: ActiveStepAction | null;
+  cupPromptPulseUntilMs?: number;
   customers: CustomerOrder[];
   upgrades: BizUpgradeItem[];
   equipmentSkins: EquipmentSkinItem[];
@@ -2508,6 +2509,7 @@ export function createInitialGameState(): KlasikGameState {
     currentCup: createEmptyCup(),
     preparedPastry: null,
     preparedPastryCreatedAt: null,
+    cupPromptPulseUntilMs: 0,
     activeStepLock: null,
     customers: [firstCustomer, secondCustomer, thirdCustomer],
     upgrades: INITIAL_UPGRADES.map((u) => ({ ...u })),
@@ -2898,6 +2900,11 @@ export function selectCupVessel(
       (c) => c.id === state.pinnedOrderId && c.state === 'ordering' && c.orderAccepted
     ) || state.customers.find((c) => c.state === 'ordering' && c.orderAccepted);
   const expected = getOrderVesselType(activeOrder);
+  const effectiveRecipe = getEffectiveRecipeForOrder(
+    activeOrder,
+    activeOrder ? getRecipeById(activeOrder.recipeId) : null
+  );
+  const nextBrewStation: BaristaStationId = effectiveRecipe.needsEspresso ? 4 : 5;
   const nextCup: CupBuildState = {
     ...state.currentCup,
     selectedVessel: vessel,
@@ -2912,7 +2919,8 @@ export function selectCupVessel(
 
   return {
     ...state,
-    activeStation: 3,
+    activeStation: nextBrewStation,
+    cupPromptPulseUntilMs: 0,
     currentCup: nextCup,
     lastActionFeedback: mismatchMsg,
   };
@@ -2947,15 +2955,15 @@ export function getNextRecommendedStep(
     return {
       station: 3,
       toolKey: 'cup',
-      instruction: `Step 0: Pick a ${label} from the Cup Stack or Cup Selector before brewing`,
+      instruction: `Pick a ${label} at Station 3 (Cups) before brewing`,
     };
   }
 
   if (validation.hasWrongIngredient) {
     return {
-      station: 3,
+      station: 4,
       toolKey: 'rinse',
-      instruction: `Wrong addition (${validation.wrongIngredients[0]})! Rinse/Discard cup [R] at Station 3 to restart`,
+      instruction: `Wrong addition (${validation.wrongIngredients[0]})! Rinse/Discard cup [R] at Station 4 to restart`,
       isError: true,
     };
   }
@@ -2963,56 +2971,56 @@ export function getNextRecommendedStep(
   if (recipe.needsEspresso) {
     if (!cup.hasGrounds) {
       return {
-        station: 3,
+        station: 4,
         toolKey: 'grinder',
-        instruction: 'Grind fresh dark-roast beans into portafilter (Station 3)',
+        instruction: 'Grind fresh dark-roast beans into portafilter (Station 4)',
       };
     }
     if (!cup.isTamped) {
       return {
-        station: 3,
+        station: 4,
         toolKey: 'tamper',
-        instruction: 'Tamp coffee grounds evenly on the tamping mat (Station 3)',
+        instruction: 'Tamp coffee grounds evenly on the tamping mat (Station 4)',
       };
     }
     if (!cup.hasEspresso) {
       return {
-        station: 3,
+        station: 4,
         toolKey: 'espresso',
-        instruction: 'Pull 9-bar double espresso shot into cup (Station 3)',
+        instruction: 'Pull 9-bar double espresso shot into cup (Station 4)',
       };
     }
   }
 
   if (recipe.needsTeaSteep && !cup.hasSteepedTea) {
     return {
-      station: 4,
+      station: 5,
       toolKey: 'tea',
-      instruction: 'Steep artisanal tea leaves & botanicals in the Glass Teapot (Station 4)',
+      instruction: 'Steep artisanal tea leaves & botanicals in the Glass Teapot (Station 5)',
     };
   }
 
   if (recipe.syrup !== 'none' && cup.syrup !== recipe.syrup) {
     return {
-      station: 4,
+      station: 5,
       toolKey: 'syrup',
-      instruction: `Pump ${recipe.syrup.toUpperCase()} flavor into the cup on Assembly Coaster (Station 4)`,
+      instruction: `Pump ${recipe.syrup.toUpperCase()} flavor into the cup on Assembly Coaster (Station 5)`,
     };
   }
 
   if (recipe.needsIce && !cup.hasIce) {
     return {
-      station: 4,
+      station: 5,
       toolKey: 'ice',
-      instruction: 'Scoop crystal ice cubes into the cup on Assembly Coaster (Station 4)',
+      instruction: 'Scoop crystal ice cubes into the cup on Assembly Coaster (Station 5)',
     };
   }
 
   if (recipe.needsSteamedMilk && !cup.hasSteamedMilk) {
     return {
-      station: 4,
+      station: 5,
       toolKey: 'milk',
-      instruction: 'Steam silky microfoam milk & pour Rosetta latte art (Station 4)',
+      instruction: 'Steam silky microfoam milk & pour Rosetta latte art (Station 5)',
     };
   }
 
@@ -3030,9 +3038,9 @@ export function getNextRecommendedStep(
   }
 
   return {
-    station: 5,
+    station: 6,
     toolKey: 'serve',
-    instruction: `Ring bell & serve finished ${recipe.name} at Pickup Counter (Station 5)`,
+    instruction: `Ring bell & serve finished ${recipe.name} at Pickup Counter (Station 6)`,
   };
 }
 
@@ -3208,10 +3216,11 @@ export function performCupAction(
     return {
       ...state,
       activeStation: 3,
+      cupPromptPulseUntilMs: 0,
       currentCup: createEmptyCup(),
       lastActionFeedback: isTakeout
-        ? 'Tossed disposable takeout cup into the Barista Trash Chute & grabbed a fresh cup.'
-        : 'Inverted cup on the pressurized Rinser & sprayed sparkling clean.',
+        ? 'Tossed disposable takeout cup into the Barista Trash Chute — pick a fresh cup at Station 3.'
+        : 'Inverted cup on the pressurized Rinser & sprayed sparkling clean — pick a fresh cup at Station 3.',
     };
   }
 
@@ -3257,12 +3266,14 @@ export function performCupAction(
       return {
         ...state,
         activeStation: 3,
+        cupPromptPulseUntilMs: nowMs + 4500,
         lastActionFeedback: step.instruction,
       };
     } else if (step.toolKey === 'rinse') {
       return {
         ...state,
         activeStation: 3,
+        cupPromptPulseUntilMs: 0,
         currentCup: createEmptyCup(),
         lastActionFeedback: 'Cleared cup at Rinser / Trash Chute [R] after wrong ingredient.',
       };
@@ -3272,7 +3283,7 @@ export function performCupAction(
         activeStation: 1,
       };
     } else if (step.toolKey === 'serve') {
-      return serveCurrentCupToCustomer({ ...state, activeStation: 5 }, pinnedOrder.id, nowMs);
+      return serveCurrentCupToCustomer({ ...state, activeStation: 6 }, pinnedOrder.id, nowMs);
     }
 
     if (!cupAlreadyStarted) {
@@ -3300,18 +3311,18 @@ export function performCupAction(
       const postShotStep = getNextRecommendedStep(cup, targetRecipe, pinnedOrder, state.preparedPastry);
       activeStation = postShotStep.station;
       feedback =
-        'Extracted 9-bar double espresso with golden crema! Cup gliding to Station 4 Assembly Coaster.';
+        'Extracted 9-bar double espresso with golden crema! Cup gliding to Station 5 Assembly Coaster.';
     } else if (step.toolKey === 'tea') {
       cup.hasSteepedTea = true;
-      activeStation = 4;
+      activeStation = 5;
       feedback =
-        'Steeped fragrant organic tea leaves & botanicals in the Kyoto Glass Teapot on Station 4!';
+        'Steeped fragrant organic tea leaves & botanicals in the Kyoto Glass Teapot on Station 5!';
     } else if (step.toolKey === 'syrup') {
       cup.syrup = effectiveRecipe.syrup;
-      feedback = `Added aromatic ${effectiveRecipe.syrup} infusion on the Station 4 Assembly Coaster.`;
+      feedback = `Added aromatic ${effectiveRecipe.syrup} infusion on the Station 5 Assembly Coaster.`;
     } else if (step.toolKey === 'ice') {
       cup.hasIce = true;
-      feedback = 'Scooped crystal-clear ice cubes into the cup on Station 4.';
+      feedback = 'Scooped crystal-clear ice cubes into the cup on Station 5.';
     } else if (step.toolKey === 'milk') {
       cup.hasSteamedMilk = true;
       feedback = 'Steamed 65°C velvety microfoam & poured Rosetta latte art!';
@@ -3320,12 +3331,13 @@ export function performCupAction(
     return {
       ...state,
       activeStation,
+      cupPromptPulseUntilMs: 0,
       currentCup: cup,
       lastActionFeedback: feedback,
     };
   }
 
-  // Fix #4: Manual Step 0 Cup Selection is ALWAYS required before any brewing/pouring action!
+  // Dedicated Cup Station Anti-Stuck Redirect: auto-jump camera to Station 3 (Cups) with pulsing highlight!
   if (!cup.selectedVessel) {
     const activeOrderForCup =
       state.customers.find(
@@ -3335,7 +3347,8 @@ export function performCupAction(
     return {
       ...state,
       activeStation: 3,
-      lastActionFeedback: `Pick a cup first! Choose a ${expectedLabel} (or any vessel) from the Cup Stack or Cup Selector.`,
+      cupPromptPulseUntilMs: nowMs + 4500,
+      lastActionFeedback: `Pick a ${expectedLabel} at Station 3 (Cups) first!`,
     };
   }
 
@@ -3343,7 +3356,7 @@ export function performCupAction(
     if (!cupAlreadyStarted) cup.createdAt = nowMs;
     cup.hasGrounds = true;
     cup.isTamped = false;
-    activeStation = 3;
+    activeStation = 4;
     feedback = 'Ground 18g of fresh dark-roast beans into portafilter.';
   } else if (action === 'tamp') {
     // Enforce strict sequential order: cannot tamp without grinding first!
@@ -3354,7 +3367,7 @@ export function performCupAction(
       };
     }
     cup.isTamped = true;
-    activeStation = 3;
+    activeStation = 4;
     feedback = 'Tamped grounds level & polished espresso puck surface at 30 lbs.';
   } else if (action === 'pull_espresso') {
     // Enforce strict sequential order: cannot pull shot without grinding & tamping first!
@@ -3367,13 +3380,13 @@ export function performCupAction(
       };
     }
     cup.hasEspresso = true;
-    activeStation = 4;
-    feedback = 'Pulled 9-bar double espresso shot! Cup gliding to Station 4 Assembly Coaster.';
+    activeStation = 5;
+    feedback = 'Pulled 9-bar double espresso shot! Cup gliding to Station 5 Assembly Coaster.';
   } else if (action === 'steep_tea') {
     if (!cupAlreadyStarted) cup.createdAt = nowMs;
     cup.hasSteepedTea = true;
-    activeStation = 4;
-    feedback = 'Steeped artisanal tea leaves & botanical infusion at 80°C on Station 4.';
+    activeStation = 5;
+    feedback = 'Steeped artisanal tea leaves & botanical infusion at 80°C on Station 5.';
   } else if (action === 'steam_milk') {
     if (!cup.hasEspresso && !cup.hasSteepedTea) {
       return {
@@ -3382,12 +3395,12 @@ export function performCupAction(
       };
     }
     cup.hasSteamedMilk = true;
-    activeStation = 4;
+    activeStation = 5;
     feedback = 'Steamed silky 65°C microfoam milk & poured Rosetta latte art.';
   } else if (action === 'add_ice') {
     if (!cupAlreadyStarted) cup.createdAt = nowMs;
     cup.hasIce = !cup.hasIce;
-    activeStation = 4;
+    activeStation = 5;
     feedback = cup.hasIce ? 'Scooped crystal ice cubes into cup.' : 'Removed ice from cup.';
   } else if (action === 'add_syrup' && syrupFlavor) {
     if (!cupAlreadyStarted) cup.createdAt = nowMs;
@@ -3395,7 +3408,7 @@ export function performCupAction(
     if (syrupFlavor === 'matcha') {
       cup.hasSteepedTea = true;
     }
-    activeStation = 4;
+    activeStation = 5;
     feedback =
       syrupFlavor === 'none'
         ? 'Cleared syrup selection.'
@@ -3559,11 +3572,15 @@ export function acceptCustomerOrder(
   const nextPinnedId = currentPinned ? currentPinned.id : target.id;
   const recipe = getRecipeById(target.recipeId);
 
+  const shouldAdvanceToCups =
+    !state.currentCup.selectedVessel && state.activeStation === 2;
+
   return {
     ...state,
+    activeStation: shouldAdvanceToCups ? 3 : state.activeStation,
     customers: updatedCustomers,
     pinnedOrderId: nextPinnedId,
-    lastActionFeedback: `Accepted ${target.customerName}'s ${recipe.name} (${target.orderType === 'takeout' ? 'Takeout' : 'Dine-In'})! Ticket hung on rail.`,
+    lastActionFeedback: `Accepted ${target.customerName}'s ${recipe.name} (${target.orderType === 'takeout' ? 'Takeout' : 'Dine-In'})! Pick a cup at Station 3.`,
   };
 }
 
@@ -3854,7 +3871,8 @@ export function serveCurrentCupToCustomer(
     return {
       ...state,
       activeStation: 3,
-      lastActionFeedback: 'Pick a cup first before serving!',
+      cupPromptPulseUntilMs: nowMs + 4500,
+      lastActionFeedback: 'Pick a cup at Station 3 (Cups) first before serving!',
     };
   }
 
@@ -3884,7 +3902,8 @@ export function serveCurrentCupToCustomer(
     const penalizedSatisfaction = Math.max(0, state.satisfactionScore - 8);
     return {
       ...state,
-      activeStation: 5,
+      activeStation: 6,
+      cupPromptPulseUntilMs: 0,
       satisfactionScore: penalizedSatisfaction,
       currentCup: createEmptyCup(),
       customers: updatedAfterComplaint,
@@ -4113,7 +4132,8 @@ export function serveCurrentCupToCustomer(
 
   return {
     ...state,
-    activeStation: 5,
+    activeStation: 6,
+    cupPromptPulseUntilMs: 0,
     cash: newCash,
     lifetimeGrossIncome: newLifetimeGross,
     goldenEspressoUnlocked: isGoldenUnlocked,

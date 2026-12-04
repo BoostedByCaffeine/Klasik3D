@@ -57,7 +57,8 @@ import {
 } from './rules';
 import * as THREE from 'three';
 import { APP_VERSION } from './appVersion';
-import { MarketProps3DRig } from './marketStalls3d';
+import { FAVELA_VAN_WORLD_BOUNDS, MarketProps3DRig } from './marketStalls3d';
+import { computeCrowdAndObstacleSteering } from './npcPhysicsAndSteering';
 import { OutdoorOverlookController } from './OutdoorOverlookController';
 import {
   SIDE_SHELF_WORLD_POS,
@@ -462,7 +463,7 @@ test('All 9 sceneries enforce distinct market access types, Favela van ~40% shif
     isInMarketInterior: false,
     favelaVanPresent: true,
   });
-  assert.equal(rig.getActiveStreetObstacles().length, 2);
+  assert.equal(rig.getActiveStreetObstacles().length, 3);
 
   rig.update(0.016, 1.0, {
     enabled: true,
@@ -553,10 +554,10 @@ test('Delivery choreography keeps riders professionally seated, deploys kickstan
 
   for (const style of styles) {
     const start = resolveDeliveryArrivalState(0.05, style, 1.0);
-    const mid = resolveDeliveryArrivalState(0.25, style, 2.0);
-    const carry = resolveDeliveryArrivalState(0.55, style, 3.0);
-    const ret = resolveDeliveryArrivalState(0.75, style, 4.0);
-    const dep = resolveDeliveryArrivalState(0.92, style, 5.0);
+    const mid = resolveDeliveryArrivalState(0.18, style, 2.0);
+    const carry = resolveDeliveryArrivalState(0.45, style, 3.0);
+    const ret = resolveDeliveryArrivalState(0.76, style, 4.0);
+    const dep = resolveDeliveryArrivalState(0.94, style, 5.0);
 
     assert.equal(start.phase, 'approaching');
     assert.equal(mid.phase, 'approaching');
@@ -567,7 +568,7 @@ test('Delivery choreography keeps riders professionally seated, deploys kickstan
     assert.ok(dep.vehicleX > carry.vehicleX, `${style} vehicle must smoothly accelerate off-screen when departing`);
 
     if (style === 'hover_drone') {
-      const droneDrop = resolveDeliveryArrivalState(0.72, style, 3.5);
+      const droneDrop = resolveDeliveryArrivalState(0.64, style, 3.5);
       assert.ok(droneDrop.droneDropOffset > 0.1, 'Hover drone must lower magnetic drop pod at shelf');
       assert.ok(carry.rotorSpinFactor > 0.5);
     } else {
@@ -681,5 +682,66 @@ test('Neo-Tokyo Cyber Lounge interior decor builds holo menu, server walls, duct
   assert.notEqual(decorRig.cyberEqBars[0].scale.y, eq1, 'Holo menu equalizer bars must animate');
   decorRig.dispose();
 });
+
+test('Upgraded Favela Feira Van parks inside recessed roadside bay off traffic lanes and steers pedestrians cleanly around it', () => {
+  // 1. Bay clearance from cafe facade (z = -6.00) and nearest passing road car lane (z = -10.10)
+  assert.ok(FAVELA_VAN_WORLD_BOUNDS.maxZ <= -6.0, `Favela van bay must stay south of facade (maxZ=${FAVELA_VAN_WORLD_BOUNDS.maxZ})`);
+  assert.ok(FAVELA_VAN_WORLD_BOUNDS.minZ > -10.1 + 1.5, `Favela van bay must clear car traffic lane by >1.5m (minZ=${FAVELA_VAN_WORLD_BOUNDS.minZ})`);
+
+  // 2. Upgraded van 3D asset is rich and detailed (>= 45 meshes)
+  const rig = new MarketProps3DRig();
+  rig.update(0.016, 1.0, {
+    enabled: true,
+    sceneryId: 'brazilian_favela',
+    stockRatios: { beans: 1, milk: 1, syrup: 1, cups: 1, pastries: 1 },
+    deliveryProgress: null,
+    awaitingCrateUnpack: false,
+    isOutdoorMode: true,
+    isInMarketInterior: false,
+    favelaVanPresent: true,
+  });
+  let vanMeshCount = 0;
+  rig.rootGroup.traverse((c) => {
+    if ((c as THREE.Mesh).isMesh) vanMeshCount++;
+  });
+  assert.ok(vanMeshCount >= 45, `Expected detailed Favela van rig (>=45 meshes), got ${vanMeshCount}`);
+
+  // 3. Passing near-sidewalk pedestrian smoothly routes around all 3 bay obstacle circles without entering van box or car lane
+  const obstacles = rig.getActiveStreetObstacles();
+  assert.equal(obstacles.length, 3);
+  let x = 7.5;
+  let z = -7.35;
+  let avoidSide: -1 | 0 | 1 = 0;
+  for (let step = 0; step < 120; step++) {
+    const steer = computeCrowdAndObstacleSteering({
+      selfId: 'favela-walker',
+      x,
+      z,
+      dir: 1,
+      baseLaneZ: -7.35,
+      minZ: -9.45,
+      maxZ: -6.28,
+      selfRadius: 0.34,
+      preferredAvoidSide: avoidSide,
+      obstacles,
+      neighbors: [],
+    });
+    avoidSide = steer.chosenAvoidSide;
+    const targetZ = Math.max(-9.45, Math.min(-6.28, -7.35 + steer.avoidZOffset));
+    x += 0.08 * steer.speedScale;
+    z += (targetZ - z) * 0.35 + steer.lateralPushZ * 0.08;
+
+    const insideVanBox =
+      x > FAVELA_VAN_WORLD_BOUNDS.minX + 0.1 &&
+      x < FAVELA_VAN_WORLD_BOUNDS.maxX - 0.1 &&
+      z > FAVELA_VAN_WORLD_BOUNDS.minZ + 0.1 &&
+      z < FAVELA_VAN_WORLD_BOUNDS.maxZ - 0.1;
+    assert.equal(insideVanBox, false, `Pedestrian penetrated Favela van bay at x=${x.toFixed(2)}, z=${z.toFixed(2)}`);
+    assert.ok(z >= -9.55, `Pedestrian stepped into car traffic lane (z=${z.toFixed(2)})`);
+  }
+  assert.ok(x > FAVELA_VAN_WORLD_BOUNDS.maxX, 'Pedestrian must complete walk past Favela van bay without stalling');
+  rig.dispose();
+});
+
 
 

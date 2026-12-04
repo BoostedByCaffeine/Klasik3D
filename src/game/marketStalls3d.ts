@@ -45,7 +45,15 @@ export interface MarketPropsUpdateState {
 }
 
 const INDOOR_ROOM_ORIGIN = new THREE.Vector3(0, -18, 0);
-const FAVELA_VAN_POS = new THREE.Vector3(10.8, 0.08, -9.2);
+/** Recessed roadside pull-out bay cleanly south of sidewalk & >1.8m clear of road car lanes (z = -11.05). */
+export const FAVELA_VAN_POS = new THREE.Vector3(11.6, 0.08, -7.15);
+/** Conservative world-space AABB envelope of the parked Favela Feira Van (body + folded doors + tucked crates). */
+export const FAVELA_VAN_WORLD_BOUNDS = {
+  minX: 10.35,
+  maxX: 15.55,
+  minZ: -8.25,
+  maxZ: -6.05,
+} as const;
 const MAYON_STALL_POS = new THREE.Vector3(16.4, 0.08, -19.8);
 const FAR_SHOP_DOOR_BY_SCENERY: Partial<Record<SceneryId, [number, number, number]>> = {
   busy_street: [0.95, 0.08, -17.92],
@@ -148,35 +156,6 @@ export function auditIndoorMarketFixtureCollisions(
             overlapY,
             overlapZ,
           });
-        }
-      }
-    }
-  }
-
-  // Also verify indoor_fridge_marquee sits flush against fridge (never rotated sideways into wall or aisle!)
-  const marqueeObj = namedObjects.get('indoor_fridge_marquee');
-  if (marqueeObj) {
-    boxA.setFromObject(marqueeObj);
-    const spanX = boxA.max.x - boxA.min.x;
-    if (spanX > 0.14) {
-      violations.push({
-        fixtureA: 'indoor_fridge_marquee',
-        fixtureB: 'indoor_reach_in_fridge_flush_envelope',
-        overlapX: spanX - 0.14,
-        overlapY: boxA.max.y - boxA.min.y,
-        overlapZ: boxA.max.z - boxA.min.z,
-      });
-    }
-    for (const wName of wallNames) {
-      const wObj = namedObjects.get(wName)!;
-      boxB.setFromObject(wObj);
-      boxB.expandByScalar(minWallClearance);
-      if (boxA.intersectsBox(boxB)) {
-        const overlapX = Math.min(boxA.max.x, boxB.max.x) - Math.max(boxA.min.x, boxB.min.x);
-        const overlapY = Math.min(boxA.max.y, boxB.max.y) - Math.max(boxA.min.y, boxB.min.y);
-        const overlapZ = Math.min(boxA.max.z, boxB.max.z) - Math.max(boxA.min.z, boxB.min.z);
-        if (overlapX > 0.001 && overlapY > 0.001 && overlapZ > 0.001) {
-          violations.push({ fixtureA: 'indoor_fridge_marquee', fixtureB: wName, overlapX, overlapY, overlapZ });
         }
       }
     }
@@ -334,24 +313,33 @@ export class MarketProps3DRig {
 
   /**
    * Returns active pedestrian avoidance footprints whenever the Brazilian Favela
-   * roadside mobile market van is parked outside so passersby steer cleanly around it.
+   * roadside mobile market van is parked in its recessed bay so passersby steer
+   * cleanly along the outer sidewalk corridor (preferredSide = -1) without clipping
+   * the van, folded rear doors, crates, or road traffic!
    */
   public getActiveStreetObstacles(): StaticObstacleCircle[] {
     if (!this.favelaVanCurrentlyActive || !this.favelaVanGroup.visible) return [];
     return [
       {
         id: 'favela-market-van-rear',
-        x: FAVELA_VAN_POS.x - 0.75,
+        x: FAVELA_VAN_POS.x - 0.55,
         z: FAVELA_VAN_POS.z,
-        radius: 1.35,
-        preferredSide: 1,
+        radius: 1.42,
+        preferredSide: -1,
+      },
+      {
+        id: 'favela-market-van-mid',
+        x: FAVELA_VAN_POS.x + 1.15,
+        z: FAVELA_VAN_POS.z,
+        radius: 1.42,
+        preferredSide: -1,
       },
       {
         id: 'favela-market-van-front',
-        x: FAVELA_VAN_POS.x + 1.55,
+        x: FAVELA_VAN_POS.x + 2.85,
         z: FAVELA_VAN_POS.z,
-        radius: 1.35,
-        preferredSide: 1,
+        radius: 1.42,
+        preferredSide: -1,
       },
     ];
   }
@@ -1072,7 +1060,7 @@ export class MarketProps3DRig {
       }
       this.indoorRoomGroup.add(teaChestsGroup);
     } else {
-      // Busy Street Bodega & Cyberpunk Neo-Mart Left Wall: Twin Illuminated Glass-Door Reach-In Refrigerators!
+      // Busy Street Bodega & Cyberpunk Neo-Mart Left Wall: Clean Twin Illuminated Glass-Door Reach-In Refrigerators (no stretched marquee banner)
       const fridgeBodyMat = new THREE.MeshStandardMaterial({
         color: isCyber ? 0x0f172a : 0xe2e8f0,
         roughness: 0.32,
@@ -1081,17 +1069,9 @@ export class MarketProps3DRig {
       const fridgeCavityMat = new THREE.MeshStandardMaterial({
         color: isCyber ? 0x082f49 : 0xf8fafc,
         emissive: isCyber ? 0x06b6d4 : 0xe0f2fe,
-        emissiveIntensity: isCyber ? 0.55 : 0.35,
+        emissiveIntensity: isCyber ? 0.55 : 0.32,
         roughness: 0.4,
       });
-      const fridgeHeaderTex = createLabelTexture(
-        isCyber ? 'CRYO-CHILLER' : 'COLD DAIRY & DRINKS',
-        isCyber ? '-4°C SYNTH-INFUSIONS' : 'FRESH DAILY STOCK',
-        isCyber ? '#070a14' : '#1e3a8a',
-        isCyber ? '#22d3ee' : '#f59e0b',
-        isCyber ? '#67e8f9' : '#ffffff',
-        this.trackTexture
-      );
 
       // Fix #6: Precision-aligned reach-in fridge with >= 0.12m clearance from left wall & baseboard
       // (left wall inner face x = -3.18, baseboard x = -3.14; fridge spans x = [-3.02, -2.42], z = [-0.47, +1.77])
@@ -1101,45 +1081,25 @@ export class MarketProps3DRig {
 
       const cabinet = new THREE.Mesh(new THREE.BoxGeometry(0.56, 2.38, 2.24), fridgeBodyMat);
       cabinet.position.set(0, 1.19, 0);
-      const cavity = new THREE.Mesh(new THREE.PlaneGeometry(2.08, 1.62), fridgeCavityMat);
+      const cavity = new THREE.Mesh(new THREE.PlaneGeometry(2.08, 1.78), fridgeCavityMat);
       cavity.rotation.y = Math.PI / 2;
-      cavity.position.set(0.285, 1.24, 0);
+      cavity.position.set(0.285, 1.32, 0);
       const grille = new THREE.Mesh(
-        new THREE.BoxGeometry(0.05, 0.32, 2.08),
+        new THREE.BoxGeometry(0.05, 0.3, 2.08),
         new THREE.MeshStandardMaterial({ color: 0x18181b, roughness: 0.7 })
       );
-      grille.position.set(0.27, 0.2, 0);
-      fridgeGroup.add(cabinet, cavity, grille);
-
-      // Flush top header marquee bezel & illuminated front face aligned parallel to the fridge (+X facing aisle, ZERO aisle/wall protrusion!)
-      const marqueeGroup = new THREE.Group();
-      marqueeGroup.name = 'indoor_fridge_marquee';
-      const marqueeBacking = new THREE.Mesh(
-        new THREE.BoxGeometry(0.036, 0.31, 2.18),
+      grille.position.set(0.27, 0.19, 0);
+      // Clean brushed metal top crown trim (replaces awkward stretched marquee label)
+      const crownTrim = new THREE.Mesh(
+        new THREE.BoxGeometry(0.58, 0.06, 2.26),
         new THREE.MeshStandardMaterial({
-          color: isCyber ? 0x0f172a : 0x1e293b,
-          roughness: 0.36,
-          metalness: 0.62,
+          color: isCyber ? 0x1e293b : 0xcbd5e1,
+          roughness: 0.28,
+          metalness: 0.65,
         })
       );
-      marqueeBacking.position.set(0.268, 2.2, 0);
-      marqueeGroup.add(marqueeBacking);
-      if (fridgeHeaderTex) {
-        const marqueeFace = new THREE.Mesh(
-          new THREE.PlaneGeometry(2.12, 0.26),
-          new THREE.MeshStandardMaterial({
-            map: fridgeHeaderTex,
-            emissiveMap: fridgeHeaderTex,
-            emissive: 0xffffff,
-            emissiveIntensity: 0.78,
-            roughness: 0.32,
-          })
-        );
-        marqueeFace.rotation.y = Math.PI / 2;
-        marqueeFace.position.set(0.289, 2.2, 0);
-        marqueeGroup.add(marqueeFace);
-      }
-      fridgeGroup.add(marqueeGroup);
+      crownTrim.position.set(0, 2.38, 0);
+      fridgeGroup.add(cabinet, cavity, grille, crownTrim);
 
       // 4 Wire Shelves stocked with 28 chilled bottles batched into 1 InstancedMesh (28 draw calls -> 1!)
       const drinkPalette = isCyber
@@ -1794,118 +1754,349 @@ export class MarketProps3DRig {
   }
 
   // =========================================================================
-  // 6. BRAZILIAN FAVELA — MICROSCOPIC-PRECISION OPEN-BACK MOBILE MARKET VAN
+  // 6. BRAZILIAN FAVELA — DETAILED OPEN-BACK ROASTER VAN IN RECESSED ROADSIDE BAY
   // =========================================================================
   private buildFavelaMobileVan(): void {
     this.favelaVanGroup.clear();
     const theme = getMarketTheme('brazilian_favela');
 
+    // Calibrated PBR palette with distinct roughness & metalness separation across panels, trim, glass, and canvas
     const greenBodyMat = new THREE.MeshStandardMaterial({
-      color: 0x15803d,
-      roughness: 0.36,
-      metalness: 0.28,
+      color: 0x166534,
+      roughness: 0.32,
+      metalness: 0.32,
+    });
+    const deepGreenTrimMat = new THREE.MeshStandardMaterial({
+      color: 0x0f4c27,
+      roughness: 0.48,
+      metalness: 0.24,
     });
     const goldStripeMat = new THREE.MeshStandardMaterial({
       color: 0xfacc15,
-      roughness: 0.36,
-      metalness: 0.22,
+      roughness: 0.34,
+      metalness: 0.28,
     });
-    const creamRoofMat = new THREE.MeshStandardMaterial({ color: 0xfef3c7, roughness: 0.62 });
-    const darkInteriorMat = new THREE.MeshStandardMaterial({ color: 0x262626, roughness: 0.85 });
-    const tireMat = new THREE.MeshStandardMaterial({ color: 0x18181b, roughness: 0.9 });
-    const chromeMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.2, metalness: 0.9 });
+    const creamRoofMat = new THREE.MeshStandardMaterial({
+      color: 0xfef3c7,
+      roughness: 0.44,
+      metalness: 0.14,
+    });
+    const darkInteriorMat = new THREE.MeshStandardMaterial({ color: 0x1f2226, roughness: 0.86 });
+    const tireMat = new THREE.MeshStandardMaterial({ color: 0x18181b, roughness: 0.92 });
+    const chromeMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.18, metalness: 0.9 });
     const glassMat = new THREE.MeshStandardMaterial({
-      color: 0x38bdf8,
-      roughness: 0.14,
-      metalness: 0.72,
+      color: 0x264653,
+      roughness: 0.1,
+      metalness: 0.78,
     });
-    const woodShelfMat = new THREE.MeshStandardMaterial({ color: 0x8d6233, roughness: 0.76 });
-    const burlapMat = new THREE.MeshStandardMaterial({ color: 0xc29a6b, roughness: 0.92 });
+    const woodShelfMat = new THREE.MeshStandardMaterial({ color: 0x8d5b2d, roughness: 0.72 });
+    const darkWoodMat = new THREE.MeshStandardMaterial({ color: 0x5c3a1e, roughness: 0.82 });
+    const burlapMat = new THREE.MeshStandardMaterial({ color: 0xc29a6b, roughness: 0.94 });
+    const headlightMat = new THREE.MeshStandardMaterial({
+      color: 0xfffbeb,
+      emissive: 0xfde68a,
+      emissiveIntensity: 1.45,
+      roughness: 0.15,
+    });
+    const taillightMat = new THREE.MeshStandardMaterial({
+      color: 0xdc2626,
+      emissive: 0xef4444,
+      emissiveIntensity: 0.9,
+      roughness: 0.25,
+    });
+    const amberSignalMat = new THREE.MeshStandardMaterial({
+      color: 0xf59e0b,
+      emissive: 0xfbbf24,
+      emissiveIntensity: 0.85,
+      roughness: 0.28,
+    });
+    const awningFabricMat = new THREE.MeshStandardMaterial({
+      color: 0x15803d,
+      roughness: 0.88,
+      side: THREE.DoubleSide,
+    });
+    const awningStripeMat = new THREE.MeshStandardMaterial({
+      color: 0xfacc15,
+      roughness: 0.86,
+      side: THREE.DoubleSide,
+    });
 
-    // Cargo Bay Shell + Corrugated Interior Metal Wall Ribs + Wheel-Well Housings + LED Cargo Tube
-    const floorDeck = new THREE.Mesh(new THREE.BoxGeometry(2.24, 0.14, 2.86), darkInteriorMat);
-    floorDeck.position.set(0, 0.48, -0.95);
-    const roofDeck = new THREE.Mesh(new THREE.BoxGeometry(2.28, 0.14, 2.94), creamRoofMat);
-    roofDeck.position.set(0, 2.38, -0.95);
-    const sideL = new THREE.Mesh(new THREE.BoxGeometry(0.12, 1.86, 2.86), greenBodyMat);
-    sideL.position.set(-1.08, 1.44, -0.95);
-    const sideR = new THREE.Mesh(new THREE.BoxGeometry(0.12, 1.86, 2.86), greenBodyMat);
-    sideR.position.set(1.08, 1.44, -0.95);
-    const bulkhead = new THREE.Mesh(new THREE.BoxGeometry(2.16, 1.86, 0.12), darkInteriorMat);
-    bulkhead.position.set(0, 1.44, -2.32);
-    this.favelaVanGroup.add(floorDeck, roofDeck, sideL, sideR, bulkhead);
+    // A. Recessed Cobblestone Pull-Out Bay Pad + Brazilian Safety Curb Striping + Soft Contact Shadow
+    // (Local +Z faces -X west toward cafe; Local +/-X maps to world +/-Z, kept strictly within +/-1.08m!)
+    const bayPadMat = new THREE.MeshStandardMaterial({ color: 0x6b7280, roughness: 0.9 });
+    const bayPad = new THREE.Mesh(new THREE.BoxGeometry(2.16, 0.04, 5.2), bayPadMat);
+    bayPad.position.set(0, 0.0, -1.35);
+    bayPad.receiveShadow = true;
+    this.favelaVanGroup.add(bayPad);
 
-    // Interior corrugated vertical reinforcement ribs & LED strip light inside cargo bay
-    for (let z = -2.0; z <= 0.1; z += 0.52) {
-      [-0.99, 0.99].forEach((rx) => {
-        const rib = new THREE.Mesh(new THREE.BoxGeometry(0.04, 1.78, 0.06), darkInteriorMat);
-        rib.position.set(rx, 1.44, z);
+    // Painted green/yellow roadside bay border stripe on road-facing flank (local -X -> world -Z)
+    for (let s = 0; s < 6; s++) {
+      const curbMark = new THREE.Mesh(
+        new THREE.BoxGeometry(0.08, 0.045, 0.72),
+        s % 2 === 0 ? goldStripeMat : greenBodyMat
+      );
+      curbMark.position.set(-1.05, 0.005, -3.55 + s * 0.84);
+      this.favelaVanGroup.add(curbMark);
+    }
+
+    // Corner wooden market bollards framing the bay entrance (tucked cleanly within +/-1.02m)
+    [-0.98, 0.98].forEach((bx) => {
+      const bollard = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.065, 0.62, 10), darkWoodMat);
+      bollard.position.set(bx, 0.31, 1.18);
+      const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.058, 0.058, 0.08, 10), goldStripeMat);
+      cap.position.set(bx, 0.54, 1.18);
+      this.favelaVanGroup.add(bollard, cap);
+    });
+
+    // Soft grounded contact shadow underneath van chassis
+    const shadowMat = new THREE.MeshBasicMaterial({
+      color: 0x09090b,
+      transparent: true,
+      opacity: 0.36,
+      depthWrite: false,
+    });
+    const underShadow = new THREE.Mesh(new THREE.PlaneGeometry(2.05, 4.35), shadowMat);
+    underShadow.rotation.x = -Math.PI / 2;
+    underShadow.position.set(0, 0.028, -1.62);
+    this.favelaVanGroup.add(underShadow);
+
+    // B. Sculpted Two-Tone Cargo Bay Shell (compact 1.94m width -> zero road/wall overlap!)
+    const floorDeck = new THREE.Mesh(new THREE.BoxGeometry(1.92, 0.14, 2.74), darkInteriorMat);
+    floorDeck.position.set(0, 0.46, -0.98);
+    const lowerSkirtL = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.92, 2.74), greenBodyMat);
+    lowerSkirtL.position.set(-0.92, 0.98, -0.98);
+    const lowerSkirtR = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.92, 2.74), greenBodyMat);
+    lowerSkirtR.position.set(0.92, 0.98, -0.98);
+    const upperWallL = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.88, 2.72), creamRoofMat);
+    upperWallL.position.set(-0.91, 1.88, -0.98);
+    const upperWallR = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.88, 2.72), creamRoofMat);
+    upperWallR.position.set(0.91, 1.88, -0.98);
+    const roofDeck = new THREE.Mesh(new THREE.BoxGeometry(1.94, 0.14, 2.86), creamRoofMat);
+    roofDeck.position.set(0, 2.36, -1.02);
+    const roofCrown = new THREE.Mesh(new THREE.BoxGeometry(1.74, 0.09, 2.66), creamRoofMat);
+    roofCrown.position.set(0, 2.46, -1.02);
+    const bulkhead = new THREE.Mesh(new THREE.BoxGeometry(1.84, 1.86, 0.12), darkInteriorMat);
+    bulkhead.position.set(0, 1.42, -2.3);
+    this.favelaVanGroup.add(
+      floorDeck,
+      lowerSkirtL,
+      lowerSkirtR,
+      upperWallL,
+      upperWallR,
+      roofDeck,
+      roofCrown,
+      bulkhead
+    );
+
+    // Recessed exterior side moldings, sliding-door panel seam, fuel cap & side windows
+    [-0.975, 0.975].forEach((sx) => {
+      const sign = Math.sign(sx);
+      const beltStripe = new THREE.Mesh(new THREE.BoxGeometry(0.025, 0.14, 3.85), goldStripeMat);
+      beltStripe.position.set(sx, 1.38, -1.52);
+      const lowerRubRail = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.07, 2.68), tireMat);
+      lowerRubRail.position.set(sx, 0.62, -0.98);
+      const sideWindowFrame = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.56, 1.18), tireMat);
+      sideWindowFrame.position.set(sx, 1.88, -1.12);
+      const sideWindowPane = new THREE.Mesh(new THREE.BoxGeometry(0.036, 0.48, 1.1), glassMat);
+      sideWindowPane.position.set(sx, 1.88, -1.12);
+      const sideDoorHandle = new THREE.Mesh(new THREE.BoxGeometry(0.035, 0.04, 0.14), chromeMat);
+      sideDoorHandle.position.set(sx + sign * 0.01, 1.24, -1.85);
+      const cabMirrorStalk = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.028, 0.028), tireMat);
+      cabMirrorStalk.position.set(sx + sign * 0.06, 1.56, -3.28);
+      const cabMirror = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.22, 0.12), tireMat);
+      cabMirror.position.set(sx + sign * 0.12, 1.62, -3.28);
+      this.favelaVanGroup.add(
+        beltStripe,
+        lowerRubRail,
+        sideWindowFrame,
+        sideWindowPane,
+        sideDoorHandle,
+        cabMirrorStalk,
+        cabMirror
+      );
+    });
+
+    // Interior corrugated vertical ribs, wooden back shelf & warm overhead LED cargo tube
+    for (let z = -2.02; z <= 0.12; z += 0.52) {
+      [-0.85, 0.85].forEach((rx) => {
+        const rib = new THREE.Mesh(new THREE.BoxGeometry(0.035, 1.76, 0.055), deepGreenTrimMat);
+        rib.position.set(rx, 1.42, z);
         this.favelaVanGroup.add(rib);
       });
     }
+    const rearWallShelf = new THREE.Mesh(new THREE.BoxGeometry(1.66, 0.05, 0.34), woodShelfMat);
+    rearWallShelf.position.set(0, 1.48, -2.08);
     const cargoLed = new THREE.Mesh(
-      new THREE.BoxGeometry(1.56, 0.04, 0.07),
-      new THREE.MeshStandardMaterial({ color: 0xfffbeb, emissive: 0xfde68a, emissiveIntensity: 1.8 })
+      new THREE.BoxGeometry(1.42, 0.038, 0.065),
+      new THREE.MeshStandardMaterial({ color: 0xfffbeb, emissive: 0xfde68a, emissiveIntensity: 1.75 })
     );
-    cargoLed.position.set(0, 2.29, -0.15);
-    this.favelaVanGroup.add(cargoLed);
+    cargoLed.position.set(0, 2.26, -0.18);
+    this.favelaVanGroup.add(rearWallShelf, cargoLed);
 
-    // Tubular Steel Roof Luggage Rack + Strapped Burlap Roast Bean Sacks on Roof!
-    [-1.02, 1.02].forEach((rx) => {
-      const rail = new THREE.Mesh(new THREE.CylinderGeometry(0.024, 0.024, 2.5, 8), chromeMat);
+    // C. Tubular Chrome Roof Luggage Rack + Wood Slats + Strapped Burlap Rio Bean Sacks
+    [-0.84, 0.84].forEach((rx) => {
+      const rail = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, 2.45, 8), chromeMat);
       rail.rotation.x = Math.PI / 2;
-      rail.position.set(rx, 2.6, -1.05);
+      rail.position.set(rx, 2.6, -1.08);
       this.favelaVanGroup.add(rail);
+      for (const rz of [-2.1, -1.1, -0.1]) {
+        const post = new THREE.Mesh(new THREE.CylinderGeometry(0.016, 0.016, 0.16, 6), chromeMat);
+        post.position.set(rx, 2.52, rz);
+        this.favelaVanGroup.add(post);
+      }
     });
-    [-1.7, -0.95].forEach((sz) => {
-      const roofSack = new THREE.Mesh(new THREE.CapsuleGeometry(0.24, 0.42, 5, 8), burlapMat);
+    for (let sz = -2.05; sz <= -0.25; sz += 0.36) {
+      const slat = new THREE.Mesh(new THREE.BoxGeometry(1.62, 0.022, 0.11), darkWoodMat);
+      slat.position.set(0, 2.53, sz);
+      this.favelaVanGroup.add(slat);
+    }
+    [-1.72, -1.04].forEach((sz, idx) => {
+      const roofSack = new THREE.Mesh(new THREE.CapsuleGeometry(0.21, 0.44, 6, 10), burlapMat);
       roofSack.rotation.z = Math.PI / 2;
-      roofSack.position.set(0, 2.62, sz);
-      this.favelaVanGroup.add(roofSack);
+      roofSack.rotation.y = idx === 0 ? 0.08 : -0.1;
+      roofSack.position.set(0, 2.69, sz);
+      const strap = new THREE.Mesh(new THREE.TorusGeometry(0.22, 0.014, 6, 16), tireMat);
+      strap.position.set(0, 2.69, sz);
+      this.favelaVanGroup.add(roofSack, strap);
     });
 
-    // Gold street stripes along flanks + Front Cab with Windshield Wipers, Wing Mirrors, Grille & Headlights
-    [-1.15, 1.15].forEach((sx) => {
-      const stripe = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.22, 2.82), goldStripeMat);
-      stripe.position.set(sx, 1.18, -0.95);
-      const mirror = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.22, 0.14), tireMat);
-      mirror.position.set(sx * 1.08, 1.66, -3.45);
-      this.favelaVanGroup.add(stripe, mirror);
+    // D. Sculpted Forward Cab (Two-Tone Kombi/Delivery Front, Windshield Wipers, Slatted Grille, Headlights & Bumpers)
+    const cabLower = new THREE.Mesh(new THREE.BoxGeometry(1.9, 0.94, 1.32), greenBodyMat);
+    cabLower.position.set(0, 0.95, -2.96);
+    const cabUpper = new THREE.Mesh(new THREE.BoxGeometry(1.86, 0.86, 1.24), creamRoofMat);
+    cabUpper.position.set(0, 1.84, -2.92);
+    const cabRoofCap = new THREE.Mesh(new THREE.BoxGeometry(1.74, 0.1, 1.12), creamRoofMat);
+    cabRoofCap.position.set(0, 2.32, -2.92);
+    const noseSlope = new THREE.Mesh(new THREE.BoxGeometry(1.88, 0.86, 0.14), greenBodyMat);
+    noseSlope.position.set(0, 0.96, -3.62);
+    noseSlope.rotation.x = 0.08;
+    const windshieldFrame = new THREE.Mesh(new THREE.BoxGeometry(1.72, 0.68, 0.06), tireMat);
+    windshieldFrame.position.set(0, 1.78, -3.55);
+    windshieldFrame.rotation.x = -0.2;
+    const windshield = new THREE.Mesh(new THREE.BoxGeometry(1.62, 0.58, 0.075), glassMat);
+    windshield.position.set(0, 1.78, -3.56);
+    windshield.rotation.x = -0.2;
+    // Dual windshield wipers
+    [-0.36, 0.36].forEach((wx) => {
+      const wiper = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.018, 0.02), tireMat);
+      wiper.position.set(wx, 1.54, -3.62);
+      wiper.rotation.z = 0.16;
+      this.favelaVanGroup.add(wiper);
     });
-
-    const cab = new THREE.Mesh(new THREE.BoxGeometry(2.16, 1.72, 1.38), greenBodyMat);
-    cab.position.set(0, 1.34, -2.98);
-    const windshield = new THREE.Mesh(new THREE.BoxGeometry(1.92, 0.7, 0.08), glassMat);
-    windshield.position.set(0, 1.72, -3.68);
-    windshield.rotation.x = -0.18;
-    const frontBumper = new THREE.Mesh(new THREE.BoxGeometry(2.26, 0.22, 0.2), tireMat);
-    frontBumper.position.set(0, 0.45, -3.72);
-    const rearBumper = new THREE.Mesh(new THREE.BoxGeometry(2.3, 0.18, 0.22), chromeMat);
-    rearBumper.position.set(0, 0.36, 0.52);
+    // Multi-slat front grille + brass coffee emblem + dual round headlights & amber turn signals
+    const grilleBox = new THREE.Mesh(new THREE.BoxGeometry(0.92, 0.3, 0.06), tireMat);
+    grilleBox.position.set(0, 0.96, -3.68);
+    const badge = new THREE.Mesh(new THREE.CylinderGeometry(0.085, 0.085, 0.03, 14), goldStripeMat);
+    badge.rotation.x = Math.PI / 2;
+    badge.position.set(0, 1.26, -3.66);
+    [-0.68, 0.68].forEach((hx) => {
+      const bezel = new THREE.Mesh(new THREE.CylinderGeometry(0.115, 0.115, 0.05, 14), chromeMat);
+      bezel.rotation.x = Math.PI / 2;
+      bezel.position.set(hx, 0.96, -3.68);
+      const lamp = new THREE.Mesh(new THREE.CylinderGeometry(0.095, 0.095, 0.06, 14), headlightMat);
+      lamp.rotation.x = Math.PI / 2;
+      lamp.position.set(hx, 0.96, -3.69);
+      const blinker = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.06, 0.05), amberSignalMat);
+      blinker.position.set(hx, 1.14, -3.67);
+      this.favelaVanGroup.add(bezel, lamp, blinker);
+    });
+    // Front & rear steel bumpers + taillights + RIO-CAFE rear plate
+    const frontBumper = new THREE.Mesh(new THREE.BoxGeometry(2.0, 0.18, 0.18), chromeMat);
+    frontBumper.position.set(0, 0.44, -3.72);
+    const frontBumperStrip = new THREE.Mesh(new THREE.BoxGeometry(2.02, 0.07, 0.19), tireMat);
+    frontBumperStrip.position.set(0, 0.44, -3.73);
+    const rearBumper = new THREE.Mesh(new THREE.BoxGeometry(2.0, 0.16, 0.18), chromeMat);
+    rearBumper.position.set(0, 0.36, 0.46);
+    const rearStepPad = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.04, 0.16), tireMat);
+    rearStepPad.position.set(0, 0.45, 0.47);
     const rearPlate = new THREE.Mesh(
-      new THREE.BoxGeometry(0.36, 0.14, 0.02),
+      new THREE.BoxGeometry(0.36, 0.13, 0.025),
       new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.4 })
     );
-    rearPlate.position.set(0, 0.36, 0.64);
-    this.favelaVanGroup.add(cab, windshield, frontBumper, rearBumper, rearPlate);
+    rearPlate.position.set(0, 0.36, 0.56);
+    [-0.84, 0.84].forEach((tx) => {
+      const tailHousing = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.28, 0.06), tireMat);
+      tailHousing.position.set(tx, 0.66, 0.42);
+      const tailLens = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.16, 0.07), taillightMat);
+      tailLens.position.set(tx, 0.62, 0.43);
+      const tailTurn = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.07, 0.07), amberSignalMat);
+      tailTurn.position.set(tx, 0.74, 0.43);
+      this.favelaVanGroup.add(tailHousing, tailLens, tailTurn);
+    });
+    this.favelaVanGroup.add(
+      cabLower,
+      cabUpper,
+      cabRoofCap,
+      noseSlope,
+      windshieldFrame,
+      windshield,
+      grilleBox,
+      badge,
+      frontBumper,
+      frontBumperStrip,
+      rearBumper,
+      rearStepPad,
+      rearPlate
+    );
 
-    // 4 Detailed Wheels with Hubcaps & Wheel-Arch Fenders
+    // E. 4 Detailed Wheels with Wheel-Arch Fender Flares, Deep Tires, Alloy Hubs & Rubber Chocks
     [
-      [-1.1, -0.35],
-      [1.1, -0.35],
-      [-1.1, -2.85],
-      [1.1, -2.85],
+      [-0.95, -0.38],
+      [0.95, -0.38],
+      [-0.95, -2.92],
+      [0.95, -2.92],
     ].forEach(([wx, wz]) => {
-      const tire = new THREE.Mesh(new THREE.CylinderGeometry(0.38, 0.38, 0.24, 18), tireMat);
+      const tire = new THREE.Mesh(new THREE.CylinderGeometry(0.37, 0.37, 0.22, 20), tireMat);
       tire.rotation.z = Math.PI / 2;
-      tire.position.set(wx, 0.38, wz);
-      const rim = new THREE.Mesh(new THREE.CylinderGeometry(0.21, 0.21, 0.26, 14), chromeMat);
+      tire.position.set(wx, 0.37, wz);
+      const rim = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.22, 0.235, 16), chromeMat);
       rim.rotation.z = Math.PI / 2;
-      rim.position.set(wx, 0.38, wz);
-      this.favelaVanGroup.add(tire, rim);
+      rim.position.set(wx, 0.37, wz);
+      const hubCap = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, 0.25, 12), deepGreenTrimMat);
+      hubCap.rotation.z = Math.PI / 2;
+      hubCap.position.set(wx, 0.37, wz);
+      const fender = new THREE.Mesh(
+        new THREE.TorusGeometry(0.41, 0.045, 8, 16, Math.PI),
+        tireMat
+      );
+      fender.rotation.y = Math.PI / 2;
+      fender.position.set(wx + Math.sign(wx) * 0.04, 0.38, wz);
+      this.favelaVanGroup.add(tire, rim, hubCap, fender);
     });
 
-    // Twin Rear Cargo Doors Swung Wide Open (±116°) with Rubber Window Seals, Chrome Handles & Clipped Chalkboard Menu!
+    // F. Striped Retractable Rear Market Awning + Support Struts + 6 Warm Glowing Festoon Bulbs
+    const awningGroup = new THREE.Group();
+    awningGroup.position.set(0, 2.38, 0.42);
+    awningGroup.rotation.x = 0.26;
+    const stripeCount = 7;
+    const stripeW = 1.96 / stripeCount;
+    for (let i = 0; i < stripeCount; i++) {
+      const strip = new THREE.Mesh(
+        new THREE.BoxGeometry(stripeW, 0.032, 0.88),
+        i % 2 === 0 ? awningFabricMat : awningStripeMat
+      );
+      strip.position.set(-0.98 + stripeW * (i + 0.5), 0, 0.44);
+      awningGroup.add(strip);
+    }
+    // Scalloped front valance bar + glowing festoon bulbs
+    const valance = new THREE.Mesh(new THREE.BoxGeometry(1.98, 0.14, 0.03), goldStripeMat);
+    valance.position.set(0, -0.07, 0.88);
+    awningGroup.add(valance);
+    for (let b = 0; b < 6; b++) {
+      const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.034, 8, 8), headlightMat);
+      bulb.position.set(-0.78 + b * 0.312, -0.16, 0.86);
+      awningGroup.add(bulb);
+    }
+    this.favelaVanGroup.add(awningGroup);
+    // Diagonal chrome awning support arms
+    [-0.94, 0.94].forEach((ax) => {
+      const strut = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.015, 0.92, 8), chromeMat);
+      strut.rotation.x = -0.92;
+      strut.position.set(ax, 1.94, 0.78);
+      this.favelaVanGroup.add(strut);
+    });
+
+    // G. Twin Rear Cargo Doors Folded Cleanly Back (±152°, staying strictly inside the bay envelope!)
     const feiraMenuTex = createChalkboardTexture(
       'FEIRA DO CAFE',
       ['BEANS -30% OFF', 'FRESH RIO ROAST', 'RARE VAN STOP', '0% FEE TODAY!'],
@@ -1914,38 +2105,56 @@ export class MarketProps3DRig {
     );
     [-1, 1].forEach((side) => {
       const doorPivot = new THREE.Group();
-      doorPivot.position.set(side * 1.07, 1.44, 0.44);
-      doorPivot.rotation.y = side * 2.02;
-      const doorLeaf = new THREE.Mesh(new THREE.BoxGeometry(1.04, 1.84, 0.09), greenBodyMat);
-      doorLeaf.position.set(-side * 0.52, 0, 0);
-      const seal = new THREE.Mesh(new THREE.BoxGeometry(0.76, 0.64, 0.1), tireMat);
-      seal.position.set(-side * 0.52, 0.42, 0);
-      const doorWindow = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.56, 0.12), glassMat);
-      doorWindow.position.set(-side * 0.52, 0.42, 0);
-      const doorAccent = new THREE.Mesh(new THREE.BoxGeometry(0.98, 0.18, 0.11), goldStripeMat);
-      doorAccent.position.set(-side * 0.52, -0.25, 0);
-      const handle = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.04, 0.06), chromeMat);
-      handle.position.set(-side * 0.88, -0.04, -0.05);
-      doorPivot.add(doorLeaf, seal, doorWindow, doorAccent, handle);
-
-      // Clip hand-painted Feira chalkboard inside the left open cargo door!
-      if (side === -1 && feiraMenuTex) {
-        const board = new THREE.Mesh(
-          new THREE.BoxGeometry(0.62, 0.78, 0.04),
-          new THREE.MeshStandardMaterial({ map: feiraMenuTex, roughness: 0.82 })
-        );
-        board.position.set(0.52, -0.18, -0.07);
-        doorPivot.add(board);
-      }
+      doorPivot.position.set(side * 0.94, 1.42, 0.38);
+      // 152° fold-back keeps doors neatly tucked parallel along the van sides — ZERO road/sidewalk overhang!
+      doorPivot.rotation.y = side * 2.62;
+      const doorLeaf = new THREE.Mesh(new THREE.BoxGeometry(0.92, 1.82, 0.08), greenBodyMat);
+      doorLeaf.position.set(-side * 0.46, 0, 0);
+      const doorUpper = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.84, 0.085), creamRoofMat);
+      doorUpper.position.set(-side * 0.46, 0.48, 0);
+      const seal = new THREE.Mesh(new THREE.BoxGeometry(0.66, 0.56, 0.095), tireMat);
+      seal.position.set(-side * 0.46, 0.48, 0);
+      const doorWindow = new THREE.Mesh(new THREE.BoxGeometry(0.58, 0.48, 0.105), glassMat);
+      doorWindow.position.set(-side * 0.46, 0.48, 0);
+      const doorAccent = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.14, 0.095), goldStripeMat);
+      doorAccent.position.set(-side * 0.46, -0.04, 0);
+      const handle = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.036, 0.055), chromeMat);
+      handle.position.set(-side * 0.78, -0.04, -0.045);
+      doorPivot.add(doorLeaf, doorUpper, seal, doorWindow, doorAccent, handle);
       this.favelaVanGroup.add(doorPivot);
     });
 
-    // Fold-out Butcher-Block Tailgate Counter with Support Struts & Price Apron
-    const tailgateCounter = new THREE.Mesh(new THREE.BoxGeometry(2.18, 0.08, 0.76), woodShelfMat);
+    // Dedicated freestanding A-frame Feira Chalkboard perched cleanly inside the bay corner!
+    if (feiraMenuTex) {
+      const boardFrame = new THREE.Group();
+      boardFrame.position.set(-0.74, 0.02, 0.92);
+      boardFrame.rotation.y = 0.24;
+      const easelFront = new THREE.Mesh(new THREE.BoxGeometry(0.48, 0.72, 0.04), darkWoodMat);
+      easelFront.position.set(0, 0.4, 0.06);
+      easelFront.rotation.x = -0.14;
+      const easelBack = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.7, 0.035), darkWoodMat);
+      easelBack.position.set(0, 0.4, -0.14);
+      easelBack.rotation.x = 0.14;
+      const chalkFace = new THREE.Mesh(
+        new THREE.PlaneGeometry(0.42, 0.64),
+        new THREE.MeshStandardMaterial({ map: feiraMenuTex, roughness: 0.85 })
+      );
+      chalkFace.position.set(0, 0.4, 0.085);
+      chalkFace.rotation.x = -0.14;
+      boardFrame.add(easelFront, easelBack, chalkFace);
+      this.favelaVanGroup.add(boardFrame);
+    }
+
+    // H. Fold-Out Butcher-Block Tailgate Counter with Support Brackets & Striped Market Apron
+    const tailgateCounter = new THREE.Mesh(new THREE.BoxGeometry(1.94, 0.08, 0.76), woodShelfMat);
     tailgateCounter.position.set(0, 0.96, 0.24);
-    const counterApron = new THREE.Mesh(new THREE.BoxGeometry(2.08, 0.44, 0.06), goldStripeMat);
-    counterApron.position.set(0, 0.72, 0.58);
-    this.favelaVanGroup.add(tailgateCounter, counterApron);
+    const counterTrim = new THREE.Mesh(new THREE.BoxGeometry(1.98, 0.03, 0.79), darkWoodMat);
+    counterTrim.position.set(0, 0.915, 0.24);
+    const apronBack = new THREE.Mesh(new THREE.BoxGeometry(1.86, 0.42, 0.05), greenBodyMat);
+    apronBack.position.set(0, 0.71, 0.56);
+    const apronStripe = new THREE.Mesh(new THREE.BoxGeometry(1.88, 0.1, 0.06), goldStripeMat);
+    apronStripe.position.set(0, 0.76, 0.565);
+    this.favelaVanGroup.add(tailgateCounter, counterTrim, apronBack, apronStripe);
 
     // Roof Signboard above open rear doors
     const signTex = this.createSignTexture(
@@ -1956,44 +2165,44 @@ export class MarketProps3DRig {
       '#fef9c3'
     );
     const roofSign = new THREE.Mesh(
-      new THREE.BoxGeometry(2.18, 0.48, 0.08),
+      new THREE.BoxGeometry(1.96, 0.44, 0.075),
       new THREE.MeshStandardMaterial({
         map: signTex ?? undefined,
         emissiveMap: signTex ?? undefined,
         emissive: 0xffffff,
-        emissiveIntensity: 0.38,
+        emissiveIntensity: 0.36,
         roughness: 0.35,
       })
     );
-    roofSign.position.set(0, 2.74, 0.42);
+    roofSign.position.set(0, 2.72, 0.36);
     this.favelaVanGroup.add(roofSign);
 
     // Rich Precision Favela Vendor NPC (Seu Rafael standing inside the open van bay!)
     const vendorRig = buildPrecisionVendorNpc('brazilian_favela');
-    vendorRig.root.position.set(0, 0.35, -0.58);
+    vendorRig.root.position.set(0, 0.36, -0.58);
     vendorRig.root.rotation.y = 0;
     this.activeVendorRig = vendorRig;
     this.favelaVanGroup.add(vendorRig.root);
 
-    // Fix #6: Upgraded Favela Mobile Van low-draw-call InstancedMesh stacked Rio roast tins & wooden delivery crates
+    // Instanced Rio roast coffee tins on interior racks + wooden crates tucked cleanly inside the rear bay apron
     const roastTinInst = new THREE.InstancedMesh(
-      new THREE.CylinderGeometry(0.072, 0.072, 0.21, 10),
+      new THREE.CylinderGeometry(0.068, 0.068, 0.2, 10),
       new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.34, metalness: 0.45 }),
       12
     );
     const favelaCrateInst = new THREE.InstancedMesh(
-      new THREE.BoxGeometry(0.44, 0.28, 0.36),
+      new THREE.BoxGeometry(0.42, 0.26, 0.34),
       new THREE.MeshStandardMaterial({ color: 0x9a6b39, roughness: 0.85 }),
-      4
+      3
     );
     const favelaDummy = new THREE.Object3D();
     const favelaCol = new THREE.Color();
     const tinPalette = [0xfacc15, 0x15803d, 0x1d4ed8, 0xdc2626];
     for (let i = 0; i < 12; i++) {
-      const side = i < 6 ? -0.82 : 0.82;
+      const side = i < 6 ? -0.72 : 0.72;
       const row = Math.floor((i % 6) / 3);
       const col = i % 3;
-      favelaDummy.position.set(side, 0.72 + row * 0.24, -1.65 + col * 0.42);
+      favelaDummy.position.set(side, 0.7 + row * 0.24, -1.68 + col * 0.42);
       favelaDummy.rotation.set(0, 0, 0);
       favelaDummy.scale.set(1, 1, 1);
       favelaDummy.updateMatrix();
@@ -2001,15 +2210,15 @@ export class MarketProps3DRig {
       favelaCol.setHex(tinPalette[i % tinPalette.length]);
       roastTinInst.setColorAt(i, favelaCol);
     }
+    // Tucked inside the bay right corner (+X = +0.72, localZ = +0.86) — never protruding into road or sidewalk!
     const cratePositions: Array<[number, number, number]> = [
-      [-1.52, 0.14, 0.18],
-      [-1.52, 0.42, 0.18],
-      [1.52, 0.14, 0.22],
-      [1.52, 0.42, 0.22],
+      [0.72, 0.15, 0.86],
+      [0.72, 0.41, 0.86],
+      [0.24, 0.15, 0.82],
     ];
     cratePositions.forEach(([cx, cy, cz], idx) => {
       favelaDummy.position.set(cx, cy, cz);
-      favelaDummy.rotation.set(0, idx % 2 === 0 ? 0.12 : -0.08, 0);
+      favelaDummy.rotation.set(0, idx % 2 === 0 ? 0.08 : -0.06, 0);
       favelaDummy.scale.set(1, 1, 1);
       favelaDummy.updateMatrix();
       favelaCrateInst.setMatrixAt(idx, favelaDummy.matrix);
@@ -2023,7 +2232,7 @@ export class MarketProps3DRig {
       this.favelaVanGroup,
       1.0,
       0.24,
-      0.78,
+      0.74,
       this.stallClickableGroups,
       this.trackTexture
     );

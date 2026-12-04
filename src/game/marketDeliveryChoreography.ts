@@ -210,12 +210,12 @@ function isNearCafeDoorway(worldX: number, worldZ: number): boolean {
 }
 
 /**
- * Pure deterministic choreographer for online supply delivery arrivals (paced for ~12–14s total ETA).
- * Splits normalized deliveryProgress (0..1) into 4 natural, well-paced phases:
- *  - 0.00..0.28: Vehicle glides in along the curb (z = -8.65, rider properly seated!) and brakes outside the showcase window.
- *  - 0.28..0.72 (0.74 for hover_drone): Kickstand deploys; courier dismounts carrying crate at a natural walking pace via
+ * Pure deterministic choreographer for online supply delivery arrivals (paced for ~22s total ETA — ~40% slower overall).
+ * Splits normalized deliveryProgress (0..1) into 4 natural, relaxed phases:
+ *  - 0.00..0.22: Vehicle glides in smoothly along the curb (z = -8.65, rider properly seated!) and brakes outside the showcase window.
+ *  - 0.22..0.64 (0.66 for hover_drone): Kickstand deploys; courier dismounts carrying crate at a calm realistic walk via
  *    sidewalk -> front cafe doorway (-1.15, -6.20) -> open interior aisle -> Side Bar Counter Hand-Off Shelf, pausing briefly to set the crate down.
- *  - 0.72..0.90 (0.74..0.90 for hover_drone): Crate rests on the Side Bar Counter Hand-Off Shelf; courier walks back smoothly and remounts seated.
+ *  - 0.64..0.90 (0.66..0.90 for hover_drone): Crate rests on the Side Bar Counter Hand-Off Shelf; courier walks back unhurriedly and remounts seated.
  *  - 0.90..1.00: Kickstand retracts; courier rides smoothly away along the street out of frame.
  */
 export function resolveDeliveryArrivalState(
@@ -227,16 +227,16 @@ export function resolveDeliveryArrivalState(
 
   // Hover drone routes cleanly through the open front doorway corridor (NEVER piercing glass walls!)
   if (courierStyle === 'hover_drone') {
-    if (p < 0.28) {
-      const t = p / 0.28;
+    if (p < 0.22) {
+      const t = p / 0.22;
       const eased = 1 - Math.pow(1 - t, 3);
       return {
         phase: 'approaching',
         vehicleX: START_X + (PARK_X - START_X) * eased,
         vehicleZ: CURB_Z + eased * 0.8,
-        vehicleBobY: Math.sin(elapsed * 4.5) * 0.12,
+        vehicleBobY: Math.sin(elapsed * 3.8) * 0.1,
         wheelSpinFactor: 0,
-        rotorSpinFactor: 1.0,
+        rotorSpinFactor: 0.9,
         kickstandDown: false,
         courierDismounted: false,
         courierOffsetX: 0,
@@ -252,8 +252,8 @@ export function resolveDeliveryArrivalState(
         doorwayTransitActive: false,
       };
     }
-    if (p < 0.74) {
-      const raw = (p - 0.28) / 0.46;
+    if (p < 0.66) {
+      const raw = (p - 0.22) / 0.44;
       const flyT = smoothstep(Math.min(1, raw / 0.82));
       const dropT = smoothstep((raw - 0.80) / 0.20);
       const pos = samplePolylineArcLength(DELIVERY_COURIER_WAYPOINTS, flyT, false);
@@ -261,9 +261,9 @@ export function resolveDeliveryArrivalState(
         phase: 'dismount_carry',
         vehicleX: pos.x,
         vehicleZ: pos.z,
-        vehicleBobY: Math.sin(elapsed * 5.2) * 0.06 - dropT * 0.55,
+        vehicleBobY: Math.sin(elapsed * 4.4) * 0.055 - dropT * 0.55,
         wheelSpinFactor: 0,
-        rotorSpinFactor: 1.22,
+        rotorSpinFactor: 1.05,
         kickstandDown: false,
         courierDismounted: true,
         courierOffsetX: 0,
@@ -280,15 +280,15 @@ export function resolveDeliveryArrivalState(
       };
     }
     if (p < 0.90) {
-      const t = smoothstep((p - 0.74) / 0.16);
+      const t = smoothstep((p - 0.66) / 0.24);
       const pos = samplePolylineArcLength(DELIVERY_COURIER_WAYPOINTS, t, true);
       return {
         phase: 'returning',
         vehicleX: pos.x,
         vehicleZ: pos.z,
-        vehicleBobY: Math.sin(elapsed * 4.5) * 0.1 - (1 - t) * 0.55,
+        vehicleBobY: Math.sin(elapsed * 4.0) * 0.09 - (1 - t) * 0.55,
         wheelSpinFactor: 0,
-        rotorSpinFactor: 1.05,
+        rotorSpinFactor: 0.95,
         kickstandDown: false,
         courierDismounted: false,
         courierOffsetX: 0,
@@ -310,9 +310,9 @@ export function resolveDeliveryArrivalState(
       phase: 'departing',
       vehicleX: PARK_X + (EXIT_X - PARK_X) * accel,
       vehicleZ: CURB_Z + 0.8 - accel * 0.6,
-      vehicleBobY: Math.sin(elapsed * 5.0) * 0.12 + accel * 0.45,
+      vehicleBobY: Math.sin(elapsed * 4.4) * 0.1 + accel * 0.45,
       wheelSpinFactor: 0,
-      rotorSpinFactor: 1.32,
+      rotorSpinFactor: 1.12,
       kickstandDown: false,
       courierDismounted: false,
       courierOffsetX: 0,
@@ -329,10 +329,10 @@ export function resolveDeliveryArrivalState(
     };
   }
 
-  // On-foot Mt. Everest Sherpa expedition runner hikes to curb, walks naturally through front entrance doorway -> side shelf -> returns & hikes out
+  // On-foot Mt. Everest Sherpa expedition runner hikes to curb, walks calmly through front entrance doorway -> side shelf -> returns & hikes out
   if (courierStyle === 'expedition_runner') {
-    if (p < 0.28) {
-      const t = p / 0.28;
+    if (p < 0.22) {
+      const t = p / 0.22;
       const eased = 1 - Math.pow(1 - t, 2.2);
       return {
         phase: 'approaching',
@@ -348,7 +348,7 @@ export function resolveDeliveryArrivalState(
         courierOffsetZ: 0,
         courierYaw: Math.PI * 0.5,
         courierPoseMode: 'walk',
-        courierWalkSpeed: 1.05 * (1 - t * 0.22),
+        courierWalkSpeed: 0.72 * (1 - t * 0.22),
         carryCrateInHands: false,
         crateOnVehicle: true,
         droneDropOffset: 0,
@@ -356,8 +356,8 @@ export function resolveDeliveryArrivalState(
         doorwayTransitActive: false,
       };
     }
-    if (p < 0.72) {
-      const raw = (p - 0.28) / 0.44;
+    if (p < 0.64) {
+      const raw = (p - 0.22) / 0.42;
       const walkT = easeWalkCruise(Math.min(1, raw / 0.85));
       const pos = samplePolylineArcLength(DELIVERY_COURIER_WAYPOINTS, walkT, false);
       const placeTurnT = smoothstep((raw - 0.82) / 0.12);
@@ -381,7 +381,7 @@ export function resolveDeliveryArrivalState(
         courierOffsetZ: pos.z - CURB_Z,
         courierYaw: yaw,
         courierPoseMode: 'walk',
-        courierWalkSpeed: 0.86 * strideEase,
+        courierWalkSpeed: 0.62 * strideEase,
         carryCrateInHands: raw < 0.93,
         crateOnVehicle: false,
         droneDropOffset: 0,
@@ -390,7 +390,7 @@ export function resolveDeliveryArrivalState(
       };
     }
     if (p < 0.90) {
-      const t = easeWalkCruise((p - 0.72) / 0.18);
+      const t = easeWalkCruise((p - 0.64) / 0.26);
       const pos = samplePolylineArcLength(DELIVERY_COURIER_WAYPOINTS, t, true);
       return {
         phase: 'returning',
@@ -406,7 +406,7 @@ export function resolveDeliveryArrivalState(
         courierOffsetZ: pos.z - CURB_Z,
         courierYaw: pos.yaw,
         courierPoseMode: 'walk',
-        courierWalkSpeed: 0.94,
+        courierWalkSpeed: 0.68,
         carryCrateInHands: false,
         crateOnVehicle: false,
         droneDropOffset: 0,
@@ -429,7 +429,7 @@ export function resolveDeliveryArrivalState(
       courierOffsetZ: 0,
       courierYaw: Math.PI * 0.5,
       courierPoseMode: 'walk',
-      courierWalkSpeed: 1.0,
+      courierWalkSpeed: 0.72,
       carryCrateInHands: false,
       crateOnVehicle: false,
       droneDropOffset: 0,
@@ -439,19 +439,19 @@ export function resolveDeliveryArrivalState(
   }
 
   // All wheeled & tracked vehicles (scooter, trike, café-racer, kei canopy, street moto, Parisian bike, Alpine sled)
-  // Vehicle stays strictly parked at the curb (z = -8.65 <= -7.65); courier dismounts and walks cleanly via doorway!
+  // Vehicle stays strictly parked at the curb (z = -8.65 <= -7.65); courier dismounts and walks calmly via doorway!
   const mountedPose: 'seated_cycling' | 'seated_rider' =
     courierStyle === 'parisian_bicycle' ? 'seated_cycling' : 'seated_rider';
 
-  if (p < 0.28) {
-    const t = p / 0.28;
+  if (p < 0.22) {
+    const t = p / 0.22;
     const eased = 1 - Math.pow(1 - t, 3);
-    const speedFactor = Math.max(0, 1 - t * 0.92);
+    const speedFactor = Math.max(0, 0.68 * (1 - t * 0.92));
     return {
       phase: 'approaching',
       vehicleX: START_X + (PARK_X - START_X) * eased,
       vehicleZ: CURB_Z,
-      vehicleBobY: Math.sin(elapsed * 9.0) * 0.016 * speedFactor,
+      vehicleBobY: Math.sin(elapsed * 7.2) * 0.014 * speedFactor,
       wheelSpinFactor: speedFactor,
       rotorSpinFactor: 0,
       kickstandDown: false,
@@ -470,8 +470,8 @@ export function resolveDeliveryArrivalState(
     };
   }
 
-  if (p < 0.72) {
-    const raw = (p - 0.28) / 0.44;
+  if (p < 0.64) {
+    const raw = (p - 0.22) / 0.42;
     const stepOffT = smoothstep(raw / 0.07);
     const walkT = easeWalkCruise((raw - 0.07) / 0.79);
     const p0 = DELIVERY_COURIER_WAYPOINTS[0];
@@ -508,7 +508,7 @@ export function resolveDeliveryArrivalState(
       courierOffsetZ: worldZ - CURB_Z,
       courierYaw: yaw,
       courierPoseMode: 'walk',
-      courierWalkSpeed: 0.86 * strideEase,
+      courierWalkSpeed: 0.62 * strideEase,
       carryCrateInHands: raw >= 0.06 && raw < 0.94,
       crateOnVehicle: raw < 0.06,
       droneDropOffset: 0,
@@ -518,9 +518,9 @@ export function resolveDeliveryArrivalState(
   }
 
   if (p < 0.90) {
-    const t = easeWalkCruise((p - 0.72) / 0.18);
-    const isWalkingBack = t < 0.90;
-    const sample = samplePolylineArcLength(DELIVERY_COURIER_WAYPOINTS, t / 0.90, true);
+    const t = easeWalkCruise((p - 0.64) / 0.26);
+    const isWalkingBack = t < 0.92;
+    const sample = samplePolylineArcLength(DELIVERY_COURIER_WAYPOINTS, t / 0.92, true);
     const worldX = isWalkingBack ? sample.x : PARK_X;
     const worldZ = isWalkingBack ? sample.z : CURB_Z;
     return {
@@ -537,7 +537,7 @@ export function resolveDeliveryArrivalState(
       courierOffsetZ: isWalkingBack ? worldZ - CURB_Z : 0,
       courierYaw: isWalkingBack ? sample.yaw : Math.PI * 0.5,
       courierPoseMode: isWalkingBack ? 'walk' : mountedPose,
-      courierWalkSpeed: isWalkingBack ? 0.94 : 0,
+      courierWalkSpeed: isWalkingBack ? 0.68 : 0,
       carryCrateInHands: false,
       crateOnVehicle: false,
       droneDropOffset: 0,
@@ -549,12 +549,12 @@ export function resolveDeliveryArrivalState(
   // Smooth seated departure ride-away out of frame!
   const t = clamp01((p - 0.90) / 0.10);
   const accel = t * t * (2 - t);
-  const speedFactor = Math.min(1.15, 0.2 + t * 0.95);
+  const speedFactor = Math.min(0.85, 0.16 + t * 0.69);
   return {
     phase: 'departing',
     vehicleX: PARK_X + (EXIT_X - PARK_X) * accel,
     vehicleZ: CURB_Z,
-    vehicleBobY: Math.sin(elapsed * 10.0) * 0.016 * speedFactor,
+    vehicleBobY: Math.sin(elapsed * 7.8) * 0.014 * speedFactor,
     wheelSpinFactor: speedFactor,
     rotorSpinFactor: 0,
     kickstandDown: false,

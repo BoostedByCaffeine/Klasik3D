@@ -174,6 +174,11 @@ export const MILK_POUR_HOVER_POS: Readonly<Vec3Like> = { x: 1.03, y: 1.255, z: 0
 export const ACTIVE_CUP_STATION4_POS: Readonly<Vec3Like> = { x: 1.18, y: 1.01, z: 0.38 };
 export const ACTIVE_CUP_ESPRESSO_POS: Readonly<Vec3Like> = { x: -0.16, y: 1.055, z: 0.30 };
 
+// Dedicated Station 3 matte-black 4-slot tiered cup & lid organizer (barista side)
+// and shifted Station 6 serve coaster & brass bell (customer pickup side) — zero overlap!
+export const CUP_ORGANIZER_POS: Readonly<Vec3Like> = { x: -1.39, y: 1.0, z: 0.48 };
+export const SERVE_COASTER_POS: Readonly<Vec3Like> = { x: -1.42, y: 1.0, z: 0.00 };
+
 // Front-right beside the cup on a clear walnut wooden coaster so Realism Mode clicks never collide with the cup
 export const TEA_POT_REST_POS: Readonly<Vec3Like> = { x: 1.44, y: 1.0, z: 0.42 };
 export const TEA_POT_POUR_HOVER_POS: Readonly<Vec3Like> = { x: 1.335, y: 1.24, z: 0.38 };
@@ -460,14 +465,14 @@ export function resolveBaristaCameraTarget(params: {
   }
   if (stepAnimType === 'serve_drink') {
     return {
-      pos: { x: -1.32, y: 1.54, z: 1.38 },
-      look: { x: -1.32, y: 1.15, z: -0.42 },
+      pos: { x: SERVE_COASTER_POS.x, y: 1.54, z: 1.32 },
+      look: { x: SERVE_COASTER_POS.x, y: 1.13, z: -0.35 },
     };
   }
 
-  // Post-pull handoff bridge: while activeStation is briefly still 3 right after pull_espresso
-  // finishes, keep targeting Station 4 smoothly so the camera NEVER snaps back left!
-  if (pullTransitionHoldTimer > 0 && activeStation === 3) {
+  // Post-pull handoff bridge: while activeStation is briefly still 4 (Espresso) right after
+  // pull_espresso finishes, keep targeting Station 5 (Milk & Tea) smoothly so the camera NEVER snaps back left!
+  if (pullTransitionHoldTimer > 0 && activeStation === 4) {
     return {
       pos: { ...station4Preset.pos },
       look: { ...station4Preset.look },
@@ -573,3 +578,68 @@ export function checkIceCompartmentClearance(
       isBelowRinsingSinkRow && minSeparationFromRow1 > 0.10 && minRayClearanceToRow1 > 0.10,
   };
 }
+
+export interface CounterEquipmentFootprint {
+  id: string;
+  minX: number;
+  maxX: number;
+  minZ: number;
+  maxZ: number;
+}
+
+export const PREPARED_PASTRY_STAGE_POS: Readonly<Vec3Like> = { x: -1.08, y: 1.0, z: -0.11 };
+
+/**
+ * Authoritative countertop equipment AABB footprint registry around the new Station 3 Cup Organizer,
+ * ensuring zero 3D collision between the Pastry Case, Serve Coaster & Bell, Staged Pastry Plate,
+ * Cup Organizer, Knock Box, Bean Dosing Vials, and Burr Grinder.
+ */
+export const BARISTA_COUNTER_EQUIPMENT_FOOTPRINTS: readonly CounterEquipmentFootprint[] = [
+  // Glass Pastry Display Case centered at (-1.90, 1.0, 0.16), w=0.48, d=0.34
+  { id: 'pastry_case', minX: -2.14, maxX: -1.66, minZ: -0.01, maxZ: 0.33 },
+  // Serve Coaster + Brass Bell centered at SERVE_COASTER_POS (-1.42, 1.0, 0.00), coaster r=0.145 + bell at +0.18x/+0.08z (r=0.045)
+  { id: 'serve_coaster_and_bell', minX: -1.57, maxX: -1.20, minZ: -0.15, maxZ: 0.15 },
+  // Staged Prepared Pastry Plate / Kraft Bag at PREPARED_PASTRY_STAGE_POS (-1.08, 1.0, -0.11), r=0.085
+  { id: 'prepared_pastry_stage', minX: -1.165, maxX: -0.995, minZ: -0.195, maxZ: -0.025 },
+  // Matte-Black 4-Slot Tiered Cup & Lid Organizer at CUP_ORGANIZER_POS (-1.39, 1.0, 0.48), w=0.42, d=0.22
+  { id: 'cup_organizer', minX: -1.60, maxX: -1.18, minZ: 0.37, maxZ: 0.59 },
+  // Espresso Knock Box at (-0.98, 1.0, 0.36), w=0.18, d=0.20
+  { id: 'knock_box', minX: -1.07, maxX: -0.89, minZ: 0.26, maxZ: 0.46 },
+  // Bean Dosing Vial Rack at (-0.96, 1.0, 0.15), w=0.18, d=0.12
+  { id: 'dosing_vials', minX: -1.05, maxX: -0.87, minZ: 0.09, maxZ: 0.21 },
+  // Burr Grinder at (-0.78, 1.0, 0.22), w=0.16, d=0.22
+  { id: 'burr_grinder', minX: -0.86, maxX: -0.70, minZ: 0.11, maxZ: 0.33 },
+] as const;
+
+export function auditBaristaCounterEquipmentCollisions(
+  footprints: readonly CounterEquipmentFootprint[] = BARISTA_COUNTER_EQUIPMENT_FOOTPRINTS,
+  minClearanceM = 0.02
+): {
+  passed: boolean;
+  violations: string[];
+  minObservedGapM: number;
+} {
+  const violations: string[] = [];
+  let minObservedGapM = Infinity;
+
+  for (let i = 0; i < footprints.length; i++) {
+    for (let j = i + 1; j < footprints.length; j++) {
+      const a = footprints[i];
+      const b = footprints[j];
+      const gapX = Math.max(a.minX - b.maxX, b.minX - a.maxX);
+      const gapZ = Math.max(a.minZ - b.maxZ, b.minZ - a.maxZ);
+      const sep = Math.max(gapX, gapZ);
+      if (sep < minObservedGapM) minObservedGapM = sep;
+      if (sep < minClearanceM) {
+        violations.push(`${a.id} <-> ${b.id} (gap=${sep.toFixed(3)}m < ${minClearanceM}m)`);
+      }
+    }
+  }
+
+  return {
+    passed: violations.length === 0,
+    violations,
+    minObservedGapM,
+  };
+}
+

@@ -248,14 +248,16 @@ test('performCupAction enforces strict sequential step order and blocks prematur
   state = acceptCustomerOrder(state, 'cust-initial-1');
   const initialCash = state.cash;
 
-  // 1. Attempting to serve without picking a cup MUST be blocked with $0 cash awarded!
+  // 1. Attempting to serve without picking a cup MUST be blocked with $0 cash awarded and auto-jump to Station 3!
   state = serveCurrentCupToCustomer(state);
   assert.equal(state.cash, initialCash);
   assert.equal(state.cupsServedToday, 0);
-  assert.ok(state.lastActionFeedback.includes('Pick a cup first'));
+  assert.equal(state.activeStation, 3);
+  assert.ok(state.lastActionFeedback.includes('Pick a cup'));
 
   // Step 0: Pick matching Ceramic Mug; serving an empty mug is still blocked with Drink incomplete!
   state = selectCupVessel(state, 'hot-mug');
+  assert.equal(state.activeStation, 4);
   state = serveCurrentCupToCustomer(state);
   assert.equal(state.cash, initialCash);
   assert.equal(state.cupsServedToday, 0);
@@ -267,24 +269,24 @@ test('performCupAction enforces strict sequential step order and blocks prematur
   state = performCupAction(state, 'pull_espresso');
   assert.equal(state.currentCup.hasEspresso, false);
 
-  // 3. Valid sequential steps via quick_brew_step (6-station layout: 3=Espresso, 4=Tea&Milk, 5=Serve)
+  // 3. Valid sequential steps via quick_brew_step (7-station layout: 3=Cups, 4=Espresso, 5=Tea&Milk, 6=Serve)
   state = performCupAction(state, 'quick_brew_step'); // grind
   assert.equal(state.currentCup.hasGrounds, true);
-  assert.equal(state.activeStation, 3);
+  assert.equal(state.activeStation, 4);
 
   state = performCupAction(state, 'quick_brew_step'); // tamp
   assert.equal(state.currentCup.isTamped, true);
 
-  state = performCupAction(state, 'quick_brew_step'); // pull espresso -> stays at Station 3 until milk step
+  state = performCupAction(state, 'quick_brew_step'); // pull espresso -> stays at Station 4 until milk step
   assert.equal(state.currentCup.hasEspresso, true);
 
-  state = performCupAction(state, 'quick_brew_step'); // steam milk at Station 4
+  state = performCupAction(state, 'quick_brew_step'); // steam milk at Station 5
   assert.equal(state.currentCup.hasSteamedMilk, true);
-  assert.equal(state.activeStation, 4);
-
-  state = performCupAction(state, 'quick_brew_step'); // serve drink -> auto-syncs to Station 5
-  assert.equal(state.cupsServedToday, 1);
   assert.equal(state.activeStation, 5);
+
+  state = performCupAction(state, 'quick_brew_step'); // serve drink -> auto-syncs to Station 6
+  assert.equal(state.cupsServedToday, 1);
+  assert.equal(state.activeStation, 6);
   assert.ok(state.cash > initialCash);
   assert.deepEqual(state.currentCup, createEmptyCup());
 });
@@ -351,9 +353,9 @@ test('performCupAction steep_tea brews Artisanal Tea & Cold Refreshers step-by-s
   state.pinnedOrderId = 'cust-initial-3';
   state = selectCupVessel(state, 'hot-mug');
 
-  state = performCupAction(state, 'quick_brew_step'); // steep_tea at Station 4
+  state = performCupAction(state, 'quick_brew_step'); // steep_tea at Station 5
   assert.equal(state.currentCup.hasSteepedTea, true);
-  assert.equal(state.activeStation, 4);
+  assert.equal(state.activeStation, 5);
 
   state = performCupAction(state, 'quick_brew_step'); // add vanilla syrup
   assert.equal(state.currentCup.syrup, 'vanilla');
@@ -3232,6 +3234,37 @@ test('Optimization Batch 3: Matcha uses dedicated 3-stage ceremonial duration di
   assert.equal(vanillaMs, 1100);
   assert.ok(matchaMs > vanillaMs, 'Matcha scoop-whisk-pour ceremony should have its own longer duration');
 });
+
+test('Dedicated Station 3 (Cup Station): order acceptance auto-advances 2->3, cup pick auto-advances 3->4/5, and premature brew auto-jumps with pulsing highlight', () => {
+  const baseNow = 50_000;
+  let state = createInitialGameState();
+  state = { ...state, activeStation: 2 };
+
+  // 1. Accepting an espresso drink order at Station 2 auto-advances directly to Station 3 (Cup Station)
+  state = acceptCustomerOrder(state, 'cust-initial-1', baseNow);
+  assert.equal(state.activeStation, 3);
+
+  // 2. If player manually jumps to Station 4 (Espresso) and clicks Grind without picking a cup,
+  //    anti-stuck auto-jump snaps back to Station 3 and activates cupPromptPulseUntilMs!
+  const jumpedToEspresso = { ...state, activeStation: 4 as const };
+  const redirected = performCupAction(jumpedToEspresso, 'grind', undefined, baseNow + 100);
+  assert.equal(redirected.activeStation, 3);
+  assert.equal(redirected.currentCup.hasGrounds, false);
+  assert.ok((redirected.cupPromptPulseUntilMs ?? 0) > baseNow + 100, 'Anti-stuck auto-jump must set pulsing highlight timestamp');
+
+  // 3. Picking the cup clears pulse and auto-advances to Station 4 (Espresso) for espresso drinks
+  const afterEspressoCup = selectCupVessel(redirected, 'hot-mug');
+  assert.equal(afterEspressoCup.activeStation, 4);
+  assert.equal(afterEspressoCup.cupPromptPulseUntilMs, 0);
+
+  // 4. For tea-only orders (Sora — London Fog), picking a cup auto-advances straight to Station 5 (Tea & Milk)
+  let teaState = createInitialGameState();
+  teaState = acceptCustomerOrder(teaState, 'cust-initial-3', baseNow);
+  teaState = { ...teaState, pinnedOrderId: 'cust-initial-3', activeStation: 3 };
+  const afterTeaCup = selectCupVessel(teaState, 'hot-mug');
+  assert.equal(afterTeaCup.activeStation, 5);
+});
+
 
 
 
