@@ -99,7 +99,12 @@ import {
   getMinimalistPidScreenTexture,
 } from './minimalistBarEquipment';
 import { DoorwayTrafficController } from './doorwayTraffic';
-import { OutdoorOverlookController, OutdoorVantageKey } from './OutdoorOverlookController';
+import { shouldRetainDepartingRiderActor } from './marketDeliveryChoreography';
+import {
+  OutdoorOverlookController,
+  OutdoorTouchGestureTracker,
+  OutdoorVantageKey,
+} from './OutdoorOverlookController';
 import { ThumbnailStudio } from './ThumbnailStudio';
 import {
   OutdoorNpcBehavior,
@@ -838,8 +843,7 @@ export class KlasikCafeScene3D {
   private mobileDprSlowTimer = 0;
   private lastPointerX = 0;
   private lastPointerY = 0;
-  private activeTouchPoints = new Map<number, { x: number; y: number }>();
-  private lastPinchDist = 0;
+  private readonly outdoorTouchTracker = new OutdoorTouchGestureTracker();
   private titleGlide: {
     active: boolean;
     elapsed: number;
@@ -1031,6 +1035,7 @@ export class KlasikCafeScene3D {
   private syrupLiquidMeshes: THREE.Mesh[] = [];
   private syrupBottleBaseX: Map<string, number> = new Map();
   private pastryShowcaseMeshes: THREE.Object3D[] = [];
+  private pastryShowcaseMeshById: Map<PastryId, THREE.Object3D> = new Map();
   private syrupDroplets: THREE.Mesh[] = [];
   private syrupRibbonMesh!: THREE.Mesh;
   private matchaBowlGroup!: THREE.Group;
@@ -1062,6 +1067,7 @@ export class KlasikCafeScene3D {
       syrup: number;
       pastries: number;
     };
+    pastryVariantAvailable: Record<PastryId, boolean>;
     hasPendingDelivery: boolean;
     deliveryProgress: number;
     deliveryStartedAtMs: number | null;
@@ -1074,6 +1080,7 @@ export class KlasikCafeScene3D {
     stockFullFlags: { beans: true, milk: true, syrup: true, cups: true, pastries: true },
     hopperBeansRatio: 1,
     counterVesselRatios: { beans: 1, cups: 1, milk: 1, tea: 1, syrup: 1, pastries: 1 },
+    pastryVariantAvailable: { 'daisy-donut': true, 'miata-cake': true, croissant: true },
     hasPendingDelivery: false,
     deliveryProgress: 0,
     deliveryStartedAtMs: null,
@@ -1283,6 +1290,7 @@ export class KlasikCafeScene3D {
       syrup: number;
       pastries: number;
     };
+    pastryVariantAvailable?: Record<PastryId, boolean>;
     hasPendingDelivery: boolean;
     deliveryProgress: number;
     deliveryStartedAtMs?: number | null;
@@ -1297,6 +1305,11 @@ export class KlasikCafeScene3D {
     const clampRatio = (v: number | undefined, fallback: number): number =>
       typeof v === 'number' && Number.isFinite(v) ? Math.max(0, Math.min(1, v)) : fallback;
     const cvr = next.counterVesselRatios;
+    const pastryAvail = next.pastryVariantAvailable ?? {
+      'daisy-donut': true,
+      'miata-cake': true,
+      croissant: true,
+    };
     this.marketVisualState = {
       ...next,
       hopperBeansRatio: hopperRatio,
@@ -1307,6 +1320,11 @@ export class KlasikCafeScene3D {
         tea: clampRatio(cvr?.tea, next.stockRatios.syrup),
         syrup: clampRatio(cvr?.syrup, next.stockRatios.syrup),
         pastries: clampRatio(cvr?.pastries, next.stockRatios.pastries),
+      },
+      pastryVariantAvailable: {
+        'daisy-donut': Boolean(pastryAvail['daisy-donut']),
+        'miata-cake': Boolean(pastryAvail['miata-cake']),
+        croissant: Boolean(pastryAvail.croissant),
       },
       deliveryStartedAtMs: next.deliveryStartedAtMs ?? null,
       deliveryTotalEtaSec: next.deliveryTotalEtaSec ?? null,
@@ -5499,6 +5517,7 @@ export class KlasikCafeScene3D {
       pastryMesh.position.y = 0.006;
       slotGroup.add(pastryMesh);
       this.pastryShowcaseMeshes.push(pastryMesh);
+      this.pastryShowcaseMeshById.set(def.id, pastryMesh);
 
       // Elevated bobbing golden 3D diamond/chevron indicator beacon above the requested pastry
       const beaconGroup = new THREE.Group();
@@ -12277,6 +12296,16 @@ export class KlasikCafeScene3D {
       }
     });
     this.deliveryScooters.splice(idx, 1);
+
+    // If this rider's customer record already expired while riding away, dispose their retained actor now that they are off-screen
+    if (!this.gameState.customers.some((c) => c.id === customerId)) {
+      const retainedActor = this.customerActors.get(customerId);
+      if (retainedActor) {
+        this.customersRoot.remove(retainedActor.group);
+        retainedActor.activityTexture.dispose();
+        this.customerActors.delete(customerId);
+      }
+    }
   }
 
   private disposeAllDeliveryScooters() {
@@ -12291,7 +12320,7 @@ export class KlasikCafeScene3D {
       this.gameState.activeCustomerSkinPack || 'casual-garden';
 
     for (const [id, actor] of this.customerActors.entries()) {
-      if (!activeIds.has(id)) {
+      if (!shouldRetainDepartingRiderActor(id, activeIds, this.deliveryScooters)) {
         this.customersRoot.remove(actor.group);
         actor.activityTexture.dispose();
         this.customerActors.delete(id);
@@ -12683,6 +12712,8 @@ export class KlasikCafeScene3D {
 
   // Phase 6: Go Outside Scenic Overlook Mode public API
   public setOutdoorOverlookMode(active: boolean, vantage: OutdoorVantageKey = 'porch') {
+    this.outdoorTouchTracker.reset();
+    this.isPointerDragging = false;
     const sc = this.gameState.activeScenery || 'busy_street';
     this.outdoorOverlook.setSceneryId(sc);
     if (active) {
@@ -13736,6 +13767,9 @@ export class KlasikCafeScene3D {
 
   private bindEvents() {
     const dom = this.renderer.domElement;
+    // Prevent iOS Safari & Android browsers from hijacking single-finger canvas drags into native page pan/overscroll
+    dom.style.touchAction = 'none';
+    (dom.style as CSSStyleDeclaration & { webkitUserSelect?: string }).webkitUserSelect = 'none';
 
     const updateNdc = (clientX: number, clientY: number) => {
       const vp = readWindowIosViewport();
@@ -13752,16 +13786,30 @@ export class KlasikCafeScene3D {
     let lastCombSfxTime = 0;
     let lastPetRubTime = 0;
 
+    // Non-passive touchmove guard while in Outdoor Overlook Mode so iOS Safari never cancels single-finger 360° pans
+    dom.addEventListener(
+      'touchmove',
+      (te: TouchEvent) => {
+        if (this.outdoorOverlook.active || this.catStationOpen) {
+          if (te.cancelable) te.preventDefault();
+        }
+      },
+      { passive: false }
+    );
+
     dom.addEventListener('pointerdown', (e: PointerEvent) => {
       this.isPointerDragging = true;
       this.pointerDownX = e.clientX;
       this.pointerDownY = e.clientY;
       this.lastPointerX = e.clientX;
       this.lastPointerY = e.clientY;
-      this.activeTouchPoints.set(e.pointerId, { x: e.clientX, y: e.clientY });
-      if (this.activeTouchPoints.size === 2) {
-        const pts = Array.from(this.activeTouchPoints.values());
-        this.lastPinchDist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
+      this.outdoorTouchTracker.onPointerDown(e.pointerId, e.clientX, e.clientY);
+      if (this.outdoorOverlook.active && typeof dom.setPointerCapture === 'function') {
+        try {
+          dom.setPointerCapture(e.pointerId);
+        } catch {
+          // Ignore synthetic/non-capturable pointer events
+        }
       }
       const isPortraitRotated = readWindowIosViewport().isPortraitRotated;
       this.dragStartCoord = isPortraitRotated ? e.clientY : e.clientX;
@@ -13783,30 +13831,32 @@ export class KlasikCafeScene3D {
     });
 
     dom.addEventListener('pointermove', (e: PointerEvent) => {
-      if (this.activeTouchPoints.has(e.pointerId)) {
-        this.activeTouchPoints.set(e.pointerId, { x: e.clientX, y: e.clientY });
-      }
-      // Phase 6: Pinch-to-zoom & smooth 2D touch-drag panoramic look when in Go Outside Mode
+      // Phase 6: Leak-free 2-finger pinch-to-zoom & smooth single-finger 360° touch-drag pan in Go Outside Mode
       if (this.outdoorOverlook.active) {
-        if (this.activeTouchPoints.size >= 2) {
-          const pts = Array.from(this.activeTouchPoints.values());
-          const dist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
-          if (this.lastPinchDist > 0) {
-            this.outdoorOverlook.onZoom((this.lastPinchDist - dist) * 0.08);
-          }
-          this.lastPinchDist = dist;
+        const isPortraitRotated = readWindowIosViewport().isPortraitRotated;
+        const gesture = this.outdoorTouchTracker.onPointerMove(
+          e.pointerId,
+          e.clientX,
+          e.clientY,
+          isPortraitRotated
+        );
+        if (gesture.kind === 'zoom') {
+          this.outdoorOverlook.onZoom(gesture.deltaFov);
           return;
         }
-        if (this.isPointerDragging) {
-          const isPortraitRotated = readWindowIosViewport().isPortraitRotated;
-          const rawDx = e.clientX - this.lastPointerX;
-          const rawDy = e.clientY - this.lastPointerY;
+        if (gesture.kind === 'drag') {
           this.lastPointerX = e.clientX;
           this.lastPointerY = e.clientY;
-          const dx = isPortraitRotated ? rawDy : rawDx;
-          const dy = isPortraitRotated ? -rawDx : rawDy;
-          this.outdoorOverlook.onDrag(dx, dy);
-        } else if (e.pointerType === 'mouse' && this.marketVisualState.enabled && this.marketRig) {
+          this.outdoorOverlook.onDrag(gesture.dx, gesture.dy);
+          dom.dataset.outdoorYaw = this.outdoorOverlook.getTargetYawOffset().toFixed(3);
+          return;
+        }
+        if (
+          !this.isPointerDragging &&
+          e.pointerType === 'mouse' &&
+          this.marketVisualState.enabled &&
+          this.marketRig
+        ) {
           const now = performance.now();
           if (now - this.lastRaycastTime >= 60) {
             this.lastRaycastTime = now;
@@ -13935,10 +13985,48 @@ export class KlasikCafeScene3D {
       this.callbacks.onHoverToolChange(null);
     });
 
+    const releasePointerTracking = (pointerId: number) => {
+      this.outdoorTouchTracker.onPointerEnd(pointerId);
+      if (typeof dom.releasePointerCapture === 'function') {
+        try {
+          if (dom.hasPointerCapture?.(pointerId)) {
+            dom.releasePointerCapture(pointerId);
+          }
+        } catch {
+          // Ignore if already released
+        }
+      }
+    };
+
+    window.addEventListener('pointercancel', (e: PointerEvent) => {
+      releasePointerTracking(e.pointerId);
+      if (this.outdoorTouchTracker.activeCount === 0) {
+        this.isPointerDragging = false;
+        this.catBrushActive = false;
+      }
+    });
+
+    dom.addEventListener('lostpointercapture', (e: PointerEvent) => {
+      this.outdoorTouchTracker.onPointerEnd(e.pointerId);
+      if (this.outdoorTouchTracker.activeCount === 0) {
+        this.isPointerDragging = false;
+        this.catBrushActive = false;
+      }
+    });
+
+    window.addEventListener('blur', () => {
+      this.outdoorTouchTracker.reset();
+      this.isPointerDragging = false;
+      this.catBrushActive = false;
+    });
+
     window.addEventListener('pointerup', (e: PointerEvent) => {
-      this.activeTouchPoints.delete(e.pointerId);
-      if (this.activeTouchPoints.size < 2) this.lastPinchDist = 0;
+      releasePointerTracking(e.pointerId);
       if (!this.isPointerDragging) return;
+      if (this.outdoorOverlook.active && this.outdoorTouchTracker.activeCount > 0) {
+        // Still holding 1 finger after a 2-finger pinch — keep single-finger pan active!
+        return;
+      }
       this.isPointerDragging = false;
       this.catBrushActive = false;
 
@@ -15720,17 +15808,10 @@ export class KlasikCafeScene3D {
       }
     }
 
-    // 5. Glass Pastry Display Case trays (progressive 3 -> 2 -> 1 -> 0 displayed pastries)
-    if (this.pastryShowcaseMeshes.length > 0) {
-      const pastryRatio = invOn ? cvr.pastries : 1;
-      const visiblePastries =
-        !invOn
-          ? this.pastryShowcaseMeshes.length
-          : pastryRatio <= 0.001
-          ? 0
-          : Math.max(1, Math.ceil(pastryRatio * this.pastryShowcaseMeshes.length));
-      for (let i = 0; i < this.pastryShowcaseMeshes.length; i++) {
-        this.pastryShowcaseMeshes[i].visible = i < visiblePastries;
+    // 5. Glass Pastry Display Case trays (strict 1:1 per-variant availability sync!)
+    if (this.pastryShowcaseMeshById.size > 0) {
+      for (const [pastryId, mesh] of this.pastryShowcaseMeshById.entries()) {
+        mesh.visible = !invOn || Boolean(this.marketVisualState.pastryVariantAvailable[pastryId]);
       }
     }
 
@@ -16730,7 +16811,7 @@ export class KlasikCafeScene3D {
             sc.wheels[wi].rotation.z += (speed / 0.21) * dt;
           }
         }
-        if (sc.x < -18.0) {
+        if (sc.x < -24.0) {
           scootersToDispose.push(sc.customerId);
         }
       }
@@ -17695,6 +17776,53 @@ export class KlasikCafeScene3D {
         });
       }
     });
+
+    // Keep any retained Delivery Rider actor visibly mounted & posed on their vehicle until it finishes riding off-screen
+    for (let si = 0; si < this.deliveryScooters.length; si++) {
+      const sc = this.deliveryScooters[si];
+      if (this.gameState.customers.some((c) => c.id === sc.customerId)) continue;
+      const actor = this.customerActors.get(sc.customerId);
+      if (!actor) continue;
+      actor.group.visible = true;
+      if (sc.phase === 'stowing') {
+        actor.currentPos.set(sc.parkX, 0, -7.25);
+        actor.group.position.copy(actor.currentPos);
+        actor.group.rotation.y = Math.PI;
+        actor.pelvisGroup.position.y = 0.58;
+        actor.leftHipJoint.rotation.x = 0;
+        actor.rightHipJoint.rotation.x = 0;
+        actor.leftKneeJoint.rotation.x = 0;
+        actor.rightKneeJoint.rotation.x = 0;
+        actor.leftShoulderJoint.rotation.x = -1.05;
+        actor.rightShoulderJoint.rotation.x = -1.05;
+        actor.heldCup.visible = sc.stowTimer < 0.28;
+        actor.heldPastryGroup.visible = false;
+        actor.umbrellaGroup.visible = false;
+        actor.phoneMesh.visible = false;
+        actor.activitySprite.visible = false;
+      } else {
+        if (sc.phase !== 'departing') {
+          sc.phase = 'departing';
+        }
+        actor.currentPos.set(sc.x + 0.12, 0.24, -7.65);
+        actor.group.position.copy(actor.currentPos);
+        actor.group.rotation.y = -Math.PI / 2;
+        actor.pelvisGroup.position.y = 0.44;
+        actor.leftHipJoint.rotation.x = -1.15;
+        actor.rightHipJoint.rotation.x = -1.15;
+        actor.leftKneeJoint.rotation.x = 1.15;
+        actor.rightKneeJoint.rotation.x = 1.15;
+        actor.leftShoulderJoint.rotation.x = -0.78;
+        actor.rightShoulderJoint.rotation.x = -0.78;
+        actor.leftElbowJoint.rotation.x = -0.35;
+        actor.rightElbowJoint.rotation.x = -0.35;
+        actor.heldCup.visible = false;
+        actor.heldPastryGroup.visible = false;
+        actor.umbrellaGroup.visible = false;
+        actor.phoneMesh.visible = false;
+        actor.activitySprite.visible = false;
+      }
+    }
   }
 
   public dispose() {

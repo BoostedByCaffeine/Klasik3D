@@ -536,13 +536,13 @@ test('Full 360-degree indoor store free-look allows unclamped yaw inside Busy St
     );
   }
 
-  // Outdoor porch stays clamped to ±2.6 rad
+  // Outdoor porch now supports full 360° free look/pan as well
   ctrl.setSceneryId('busy_street');
   ctrl.enter('porch');
   assert.equal(ctrl.isFull360IndoorRoom(), false);
   ctrl.onDrag(-1000, 0);
   for (let i = 0; i < 60; i++) ctrl.update(0.05);
-  assert.ok(Math.abs(cam.rotation.y) <= 2.65);
+  assert.ok(Math.abs(cam.rotation.y) > Math.PI);
 });
 
 test('Delivery choreography keeps riders professionally seated, deploys kickstand while parked, drops at Side Bar Shelf, and rides off smoothly', () => {

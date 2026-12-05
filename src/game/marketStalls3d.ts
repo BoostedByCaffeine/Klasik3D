@@ -12,7 +12,9 @@ import type { StaticObstacleCircle } from './npcPhysicsAndSteering';
 import {
   NpcPositionXZ,
   SIDE_SHELF_WORLD_POS,
+  advanceCourierVisualProgress,
   computeCourierNpcAvoidanceOffset,
+  createCourierDepartureEpilogueState,
   resolveDeliveryArrivalState,
   shortestAngleDelta,
 } from './marketDeliveryChoreography';
@@ -201,6 +203,7 @@ export class MarketProps3DRig {
   private courierYawInitialized = false;
   private courierAvoidOffsetX = 0;
   private courierAvoidOffsetZ = 0;
+  private courierEpilogue = createCourierDepartureEpilogueState();
 
   private phoneScreenCanvas: HTMLCanvasElement | null = null;
   private phoneScreenTexture: THREE.CanvasTexture | null = null;
@@ -2380,7 +2383,7 @@ export class MarketProps3DRig {
 
     // Bespoke Delivery Vehicle Approach -> Curbside Stop -> Kickstand -> Courier Dismount & Carry to Side Counter Shelf -> Ride Away!
     // Compute silky 60 FPS continuous progress directly from deliveryStartedAtMs & totalEtaSec (eliminates 4Hz React tick lag!)
-    let smoothProgress: number | null = null;
+    let liveProgress: number | null = null;
     if (state.deliveryProgress !== null) {
       if (
         typeof state.deliveryStartedAtMs === 'number' &&
@@ -2388,11 +2391,20 @@ export class MarketProps3DRig {
         state.deliveryTotalEtaSec > 0
       ) {
         const elapsedSec = Math.max(0, (Date.now() - state.deliveryStartedAtMs) / 1000);
-        smoothProgress = Math.max(0, Math.min(1, elapsedSec / state.deliveryTotalEtaSec));
+        liveProgress = Math.max(0, Math.min(1, elapsedSec / state.deliveryTotalEtaSec));
       } else {
-        smoothProgress = Math.max(0, Math.min(1, state.deliveryProgress));
+        liveProgress = Math.max(0, Math.min(1, state.deliveryProgress));
       }
     }
+
+    const epilogueStep = advanceCourierVisualProgress(
+      this.courierEpilogue,
+      liveProgress,
+      dt,
+      state.deliveryTotalEtaSec
+    );
+    this.courierEpilogue = epilogueStep.nextEpilogue;
+    const smoothProgress = epilogueStep.visualProgress;
 
     const delivering = smoothProgress !== null && !state.isInMarketInterior;
     this.courierGroup.visible = delivering;

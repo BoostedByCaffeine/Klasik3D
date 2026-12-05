@@ -160,8 +160,8 @@ export const SupplierAppModal: React.FC<SupplierAppModalProps> = ({
       <div
         className={`relative w-full h-full bg-gradient-to-b from-[#3f3f46] via-[#27272a] to-[#18181b] shadow-[0_32px_72px_-12px_rgba(0,0,0,0.92),inset_0_1px_1px_rgba(255,255,255,0.22)] flex flex-col ${
           isCompactHeight
-            ? 'max-w-[332px] max-h-full rounded-[24px] p-[5px]'
-            : 'max-w-[392px] max-h-[680px] rounded-[40px] p-[9px]'
+            ? 'max-w-[332px] max-h-[calc(var(--stage-h,100dvh)-0.75rem)] rounded-[24px] p-[5px]'
+            : 'max-w-[392px] max-h-[min(680px,calc(var(--stage-h,100dvh)-1.25rem))] rounded-[40px] p-[9px]'
         }`}
         onClick={(e) => e.stopPropagation()}
       >

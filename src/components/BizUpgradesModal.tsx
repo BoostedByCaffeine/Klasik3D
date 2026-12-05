@@ -184,7 +184,7 @@ export const BizUpgradesModal: React.FC<BizUpgradesModalProps> = ({
       aria-modal="true"
       aria-labelledby="upgrades-modal-title"
     >
-      <div className="w-full max-w-3xl glass-modal rounded-2xl p-3 sm:p-5 space-y-2.5 sm:space-y-3 max-h-full flex flex-col overflow-hidden">
+      <div className="w-full max-w-3xl glass-modal rounded-2xl p-3 sm:p-5 space-y-2.5 sm:space-y-3 max-h-[calc(var(--stage-h,100dvh)-1.25rem)] flex flex-col overflow-hidden">
         {/* Header */}
         <div className="flex items-center justify-between border-b border-white/12 pb-2.5 shrink-0 gap-2">
           <div>

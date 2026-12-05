@@ -3,7 +3,7 @@
 // is 100% deterministic and unit-tested under node:test.
 
 import type { SceneryId } from './sceneryData';
-import type { CafeCatId } from './rules';
+import type { CafeCatId, PastryId } from './rules';
 
 export const BETA_INVENTORY_STORAGE_KEY = 'klasik3d_beta_inventory_v1';
 
@@ -76,6 +76,20 @@ export const STORAGE_TIER_CAPS: readonly [number, number, number, number, number
 export const GRINDER_HOPPER_MAX = 10;
 /** Standard countertop vessel capacity for cups, milk pitcher, tea carafe, syrup bottles, and pastry case. */
 export const COUNTER_VESSEL_MAX = 10;
+
+/** Ordered pastry variants displayed inside the 3D glass pastry case (1:1 with Station 1 showcase slots). */
+export const PASTRY_CASE_VARIANT_ORDER: readonly PastryId[] = [
+  'daisy-donut',
+  'miata-cake',
+  'croissant',
+];
+
+/** Per-variant display slot capacities summing to COUNTER_VESSEL_MAX (10). */
+export const PASTRY_VARIANT_SLOT_CAPS: Record<PastryId, number> = {
+  'daisy-donut': 4,
+  'miata-cake': 3,
+  croissant: 3,
+};
 
 export type CounterVesselId = 'beans' | 'cups' | 'milk' | 'tea' | 'syrup' | 'pastries';
 
@@ -619,6 +633,8 @@ export interface BetaInventoryState {
   readonly counterSyrup?: number;
   /** Countertop Glass Pastry Display Case tray level (0..COUNTER_VESSEL_MAX), refilled from stock.pastries. */
   readonly counterPastries?: number;
+  /** Per-variant countertop pastry display quantities matching the 3D glass showcase meshes 1:1. */
+  readonly counterPastryVariants?: Record<PastryId, number>;
   readonly storageUpgrades: Record<StorageUpgradeId, number>;
   readonly pendingDelivery: PendingSupplyDelivery | null;
   readonly awaitingCrateUnpack: Partial<Record<InventoryCategoryId, number>> | null;
@@ -697,6 +713,7 @@ export function createInitialBetaInventoryState(
     expanded_pastry_case: 0,
   };
   const stock = buildFullStockRecord(storageUpgrades);
+  const initialPastriesTotal = Math.min(COUNTER_VESSEL_MAX, stock.pastries);
   return {
     enabled,
     initializedOnce: enabled,
@@ -706,7 +723,8 @@ export function createInitialBetaInventoryState(
     counterMilk: Math.min(COUNTER_VESSEL_MAX, stock.milk),
     counterTea: Math.min(COUNTER_VESSEL_MAX, stock.syrup),
     counterSyrup: Math.min(COUNTER_VESSEL_MAX, stock.syrup),
-    counterPastries: Math.min(COUNTER_VESSEL_MAX, stock.pastries),
+    counterPastries: initialPastriesTotal,
+    counterPastryVariants: distributeCounterPastriesAcrossVariants(initialPastriesTotal),
     storageUpgrades,
     pendingDelivery: null,
     awaitingCrateUnpack: null,
@@ -750,6 +768,10 @@ export function enableBetaMarketMode(
     state.initializedOnce
       ? Math.max(0, Math.min(COUNTER_VESSEL_MAX, raw ?? Math.min(COUNTER_VESSEL_MAX, backing)))
       : Math.min(COUNTER_VESSEL_MAX, backing);
+  const nextCounterPastries = resolveVessel(state.counterPastries, nextStock.pastries);
+  const nextPastryVariants = state.initializedOnce
+    ? normalizePastryVariants(state.counterPastryVariants, nextCounterPastries)
+    : distributeCounterPastriesAcrossVariants(nextCounterPastries);
   return {
     ...state,
     enabled: true,
@@ -760,7 +782,8 @@ export function enableBetaMarketMode(
     counterMilk: resolveVessel(state.counterMilk, nextStock.milk),
     counterTea: resolveVessel(state.counterTea, nextStock.syrup),
     counterSyrup: resolveVessel(state.counterSyrup, nextStock.syrup),
-    counterPastries: resolveVessel(state.counterPastries, nextStock.pastries),
+    counterPastries: sumPastryVariants(nextPastryVariants),
+    counterPastryVariants: nextPastryVariants,
     flashSaleCategory: state.flashSaleCategory || rollFlashSaleCategory(seedValue),
     favelaVanPresent: state.initializedOnce
       ? Boolean(state.favelaVanPresent)
@@ -1115,11 +1138,124 @@ export function refillGrinderHopperFromStock(
   };
 }
 
+export function distributeCounterPastriesAcrossVariants(
+  total: number
+): Record<PastryId, number> {
+  let remaining = Math.max(0, Math.min(COUNTER_VESSEL_MAX, Math.round(total)));
+  const counts: Record<PastryId, number> = {
+    'daisy-donut': 0,
+    'miata-cake': 0,
+    croissant: 0,
+  };
+  while (remaining > 0) {
+    let addedAny = false;
+    for (const id of PASTRY_CASE_VARIANT_ORDER) {
+      if (remaining <= 0) break;
+      if (counts[id] < PASTRY_VARIANT_SLOT_CAPS[id]) {
+        counts[id] += 1;
+        remaining -= 1;
+        addedAny = true;
+      }
+    }
+    if (!addedAny) break;
+  }
+  return counts;
+}
+
+function sumPastryVariants(variants: Record<PastryId, number>): number {
+  return (
+    Math.max(0, variants['daisy-donut']) +
+    Math.max(0, variants['miata-cake']) +
+    Math.max(0, variants.croissant)
+  );
+}
+
+function normalizePastryVariants(
+  raw: Partial<Record<PastryId, number>> | undefined,
+  fallbackTotal: number
+): Record<PastryId, number> {
+  if (
+    raw &&
+    typeof raw === 'object' &&
+    PASTRY_CASE_VARIANT_ORDER.every(
+      (id) => typeof raw[id] === 'number' && Number.isFinite(raw[id])
+    )
+  ) {
+    return {
+      'daisy-donut': Math.max(
+        0,
+        Math.min(PASTRY_VARIANT_SLOT_CAPS['daisy-donut'], Math.round(raw['daisy-donut']!))
+      ),
+      'miata-cake': Math.max(
+        0,
+        Math.min(PASTRY_VARIANT_SLOT_CAPS['miata-cake'], Math.round(raw['miata-cake']!))
+      ),
+      croissant: Math.max(
+        0,
+        Math.min(PASTRY_VARIANT_SLOT_CAPS.croissant, Math.round(raw.croissant!))
+      ),
+    };
+  }
+  return distributeCounterPastriesAcrossVariants(fallbackTotal);
+}
+
+export function getCounterPastryVariants(
+  state: BetaInventoryState
+): Record<PastryId, number> {
+  if (!state.enabled) {
+    return { ...PASTRY_VARIANT_SLOT_CAPS };
+  }
+  const fallbackTotal =
+    typeof state.counterPastries === 'number' && Number.isFinite(state.counterPastries)
+      ? state.counterPastries
+      : Math.min(COUNTER_VESSEL_MAX, state.stock.pastries ?? COUNTER_VESSEL_MAX);
+  return normalizePastryVariants(state.counterPastryVariants, fallbackTotal);
+}
+
+export function getCounterPastryVariantCount(
+  state: BetaInventoryState,
+  pastryId: PastryId
+): number {
+  if (!state.enabled) {
+    return PASTRY_VARIANT_SLOT_CAPS[pastryId];
+  }
+  return getCounterPastryVariants(state)[pastryId] ?? 0;
+}
+
+export function isPastryVariantAvailableInCase(
+  state: BetaInventoryState,
+  pastryId: PastryId
+): boolean {
+  if (!state.enabled) return true;
+  return getCounterPastryVariantCount(state, pastryId) > 0;
+}
+
+export function getPastryVariantAvailabilityMap(
+  state: BetaInventoryState
+): Record<PastryId, boolean> {
+  if (!state.enabled) {
+    return { 'daisy-donut': true, 'miata-cake': true, croissant: true };
+  }
+  const variants = getCounterPastryVariants(state);
+  return {
+    'daisy-donut': variants['daisy-donut'] > 0,
+    'miata-cake': variants['miata-cake'] > 0,
+    croissant: variants.croissant > 0,
+  };
+}
+
 export function getCounterVesselLevel(
   state: BetaInventoryState,
   vessel: CounterVesselId
 ): number {
   const cap = COUNTER_VESSEL_SPECS[vessel].capacity;
+  if (vessel === 'pastries' && state.counterPastryVariants) {
+    const variants = normalizePastryVariants(
+      state.counterPastryVariants,
+      typeof state.counterPastries === 'number' ? state.counterPastries : cap
+    );
+    return Math.max(0, Math.min(cap, sumPastryVariants(variants)));
+  }
   const raw =
     vessel === 'beans'
       ? state.hopperBeans
@@ -1177,9 +1313,156 @@ function withCounterVesselLevel(
       return { ...state, counterTea: clamped };
     case 'syrup':
       return { ...state, counterSyrup: clamped };
-    case 'pastries':
-      return { ...state, counterPastries: clamped };
+    case 'pastries': {
+      const currentVariants = getCounterPastryVariants(state);
+      const currentTotal = sumPastryVariants(currentVariants);
+      let nextVariants: Record<PastryId, number>;
+      if (clamped < currentTotal) {
+        nextVariants = { ...currentVariants };
+        let toRemove = currentTotal - clamped;
+        while (toRemove > 0) {
+          let bestId: PastryId | null = null;
+          let bestCount = 0;
+          for (const id of PASTRY_CASE_VARIANT_ORDER) {
+            if (nextVariants[id] > bestCount) {
+              bestCount = nextVariants[id];
+              bestId = id;
+            }
+          }
+          if (!bestId || bestCount <= 0) break;
+          nextVariants[bestId] -= 1;
+          toRemove -= 1;
+        }
+      } else if (clamped > currentTotal) {
+        nextVariants = { ...currentVariants };
+        let toAdd = clamped - currentTotal;
+        // Prioritize completely empty pastry variants first so missing items return immediately!
+        while (toAdd > 0) {
+          let targetId: PastryId | null = null;
+          let lowestCount = Infinity;
+          for (const id of PASTRY_CASE_VARIANT_ORDER) {
+            if (nextVariants[id] < PASTRY_VARIANT_SLOT_CAPS[id] && nextVariants[id] < lowestCount) {
+              lowestCount = nextVariants[id];
+              targetId = id;
+            }
+          }
+          if (!targetId) break;
+          nextVariants[targetId] += 1;
+          toAdd -= 1;
+        }
+      } else {
+        nextVariants = currentVariants;
+      }
+      return {
+        ...state,
+        counterPastries: sumPastryVariants(nextVariants),
+        counterPastryVariants: nextVariants,
+      };
+    }
   }
+}
+
+export interface CounterPastryVariantConsumeResult extends CounterVesselConsumeResult {
+  readonly pastryId: PastryId;
+  readonly variantEmpty: boolean;
+}
+
+/**
+ * Deducts 1 unit of a specific pastry variant (Daisy Donut, Miata Cake, or Croissant)
+ * from the Station 1 display case when Inventory Mode is active.
+ * Strictly blocks grabbing/serving any variant whose display slot count is 0.
+ */
+export function consumeCounterPastryVariant(
+  state: BetaInventoryState,
+  pastryId: PastryId,
+  equippedCatId: CafeCatId,
+  randomRoll: number = Math.random()
+): CounterPastryVariantConsumeResult {
+  if (!state.enabled) {
+    return {
+      vessel: 'pastries',
+      pastryId,
+      allowed: true,
+      blockedCategory: null,
+      savedByCat: false,
+      vesselEmpty: false,
+      variantEmpty: false,
+      nextState: state,
+    };
+  }
+  const variants = getCounterPastryVariants(state);
+  const currentVariantCount = variants[pastryId] ?? 0;
+  const totalBefore = sumPastryVariants(variants);
+  if (currentVariantCount <= 0) {
+    return {
+      vessel: 'pastries',
+      pastryId,
+      allowed: false,
+      blockedCategory: 'pastries',
+      savedByCat: false,
+      vesselEmpty: totalBefore <= 0,
+      variantEmpty: true,
+      nextState: state,
+    };
+  }
+  const catPerk = getCatMarketPerk(equippedCatId);
+  const applies =
+    catPerk.freeUseCategory === 'all' || catPerk.freeUseCategory === 'pastries';
+  if (applies && catPerk.freeUseChance && randomRoll < catPerk.freeUseChance) {
+    return {
+      vessel: 'pastries',
+      pastryId,
+      allowed: true,
+      blockedCategory: null,
+      savedByCat: true,
+      vesselEmpty: false,
+      variantEmpty: false,
+      nextState: state,
+    };
+  }
+  const nextVariants: Record<PastryId, number> = {
+    ...variants,
+    [pastryId]: Math.max(0, currentVariantCount - 1),
+  };
+  const nextTotal = sumPastryVariants(nextVariants);
+  return {
+    vessel: 'pastries',
+    pastryId,
+    allowed: true,
+    blockedCategory: null,
+    savedByCat: false,
+    vesselEmpty: nextTotal <= 0,
+    variantEmpty: nextVariants[pastryId] <= 0,
+    nextState: {
+      ...state,
+      counterPastries: nextTotal,
+      counterPastryVariants: nextVariants,
+    },
+  };
+}
+
+/**
+ * Returns 1 plated pastry back to its exact variant slot in the display case (never exceeding slot cap).
+ */
+export function restoreCounterPastryVariant(
+  state: BetaInventoryState,
+  pastryId: PastryId
+): BetaInventoryState {
+  if (!state.enabled) return state;
+  const variants = getCounterPastryVariants(state);
+  const nextCount = Math.min(
+    PASTRY_VARIANT_SLOT_CAPS[pastryId],
+    (variants[pastryId] ?? 0) + 1
+  );
+  const nextVariants: Record<PastryId, number> = {
+    ...variants,
+    [pastryId]: nextCount,
+  };
+  return {
+    ...state,
+    counterPastries: sumPastryVariants(nextVariants),
+    counterPastryVariants: nextVariants,
+  };
 }
 
 export interface CounterVesselConsumeResult extends StockConsumptionResult {
@@ -1331,7 +1614,15 @@ export function getCounterVesselsNeedingRefill(
     if (id === 'beans') continue;
     const spec = COUNTER_VESSEL_SPECS[id];
     const level = getCounterVesselLevel(state, id);
-    if (level === 0 || level <= 2 || (activeStation === spec.station && level < spec.capacity)) {
+    const hasDepletedPastryVariant =
+      id === 'pastries' &&
+      PASTRY_CASE_VARIANT_ORDER.some((pid) => getCounterPastryVariantCount(state, pid) <= 0);
+    if (
+      level === 0 ||
+      level <= 2 ||
+      hasDepletedPastryVariant ||
+      (activeStation === spec.station && level < spec.capacity)
+    ) {
       results.push(id);
     }
   }
@@ -1376,6 +1667,7 @@ export function redeemFreeFullRestockVoucher(
     counterTea: COUNTER_VESSEL_MAX,
     counterSyrup: COUNTER_VESSEL_MAX,
     counterPastries: COUNTER_VESSEL_MAX,
+    counterPastryVariants: { ...PASTRY_VARIANT_SLOT_CAPS },
     totalRestocksCompleted: state.totalRestocksCompleted + 1,
   };
 }
@@ -1682,6 +1974,11 @@ export function migrateBetaInventoryRecord(
     typeof raw === 'number' && Number.isFinite(raw)
       ? Math.max(0, Math.min(COUNTER_VESSEL_MAX, Math.round(raw)))
       : Math.min(COUNTER_VESSEL_MAX, backingStock);
+  const migratedCounterPastries = migrateVessel(parsed.counterPastries, stock.pastries);
+  const migratedPastryVariants = normalizePastryVariants(
+    parsed.counterPastryVariants,
+    migratedCounterPastries
+  );
   return {
     enabled: Boolean(parsed.enabled),
     initializedOnce: Boolean(parsed.initializedOnce),
@@ -1691,7 +1988,8 @@ export function migrateBetaInventoryRecord(
     counterMilk: migrateVessel(parsed.counterMilk, stock.milk),
     counterTea: migrateVessel(parsed.counterTea, stock.syrup),
     counterSyrup: migrateVessel(parsed.counterSyrup, stock.syrup),
-    counterPastries: migrateVessel(parsed.counterPastries, stock.pastries),
+    counterPastries: sumPastryVariants(migratedPastryVariants),
+    counterPastryVariants: migratedPastryVariants,
     storageUpgrades: upgrades,
     pendingDelivery: parsed.pendingDelivery ?? null,
     awaitingCrateUnpack: parsed.awaitingCrateUnpack ?? null,

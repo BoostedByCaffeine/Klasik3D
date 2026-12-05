@@ -217,11 +217,11 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
               )}
             </button>
 
-            {/* Sleek Monochrome Settings Popover (Viewport-Clamped & Touch-Scrollable on Mobile) */}
+            {/* Sleek Monochrome Settings Popover (Safari-Clamped & Touch-Scrollable on Mobile) */}
             {settingsOpen && !isEnteringCafe && (
               <div
                 data-testid="title-settings-popover"
-                className="absolute right-0 top-11 sm:top-12 w-[275px] sm:w-[300px] max-h-[calc(var(--app-vh,100dvh)-var(--safe-top,0px)-var(--safe-bottom,0px)-4.5rem)] flex flex-col overflow-hidden rounded-2xl bg-[#09090B]/94 backdrop-blur-xl border border-white/15 shadow-[0_24px_56px_-12px_rgba(0,0,0,0.88)] text-[#E4E4E7] z-30"
+                className="absolute right-0 top-11 sm:top-12 w-[275px] sm:w-[300px] max-h-[calc(var(--stage-h,100dvh)-var(--safe-top,0px)-var(--safe-bottom,0px)-4.25rem)] flex flex-col overflow-hidden rounded-2xl bg-[#09090B]/95 backdrop-blur-md border border-white/15 shadow-[0_24px_56px_-12px_rgba(0,0,0,0.88)] text-[#E4E4E7] z-30"
               >
                 <div className="flex items-center justify-between border-b border-white/10 px-3.5 pt-3 pb-2 shrink-0">
                   <span className="text-[10px] font-semibold tracking-[0.22em] uppercase text-[#A1A1AA]">
@@ -237,7 +237,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
                     ref={settingsScrollRef}
                     onScroll={updateSettingsFade}
                     data-testid="title-settings-scroll-body"
-                    className="flex-1 min-h-0 touch-scroll-y px-3.5 py-2.5 space-y-2.5"
+                    className="flex-1 min-h-0 max-h-[calc(var(--stage-h,100dvh)-var(--safe-top,0px)-var(--safe-bottom,0px)-7.25rem)] touch-scroll-y px-3.5 pt-2.5 pb-6 space-y-2.5"
                   >
 
                 {/* Time of Day */}
@@ -451,13 +451,20 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
                   {settingsFade.canScrollDown && (
                     <div
                       data-testid="title-settings-scroll-hint"
-                      aria-hidden="true"
-                      className="pointer-events-none absolute inset-x-0 bottom-0 h-8 bg-gradient-to-t from-[#09090B] via-[#09090B]/85 to-transparent flex items-end justify-center pb-1"
+                      className="pointer-events-none absolute inset-x-0 bottom-0 h-9 bg-gradient-to-t from-[#09090B] via-[#09090B]/90 to-transparent flex items-end justify-center pb-1"
                     >
-                      <span className="inline-flex items-center gap-1 text-[9px] font-mono uppercase tracking-wider text-zinc-300">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const el = settingsScrollRef.current;
+                          if (el) el.scrollBy({ top: 140, behavior: 'smooth' });
+                        }}
+                        className="pointer-events-auto inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-white/10 border border-white/15 text-[9px] font-mono uppercase tracking-wider text-zinc-200 hover:bg-white/20 cursor-pointer"
+                        aria-label="Scroll settings down"
+                      >
                         <ChevronDown className="w-3 h-3" strokeWidth={2.5} />
                         <span>Scroll for more</span>
-                      </span>
+                      </button>
                     </div>
                   )}
                 </div>

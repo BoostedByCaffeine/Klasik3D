@@ -218,7 +218,7 @@ export const RecipeMenuModal: React.FC<RecipeMenuModalProps> = ({
       <div
         data-testid="pos-codex-terminal"
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-[94%] sm:max-w-4xl max-h-full h-full pos-terminal-bezel rounded-2xl overflow-hidden flex flex-col"
+        className="w-full max-w-[94%] sm:max-w-4xl max-h-[calc(var(--stage-h,100dvh)-1rem)] h-[calc(var(--stage-h,100dvh)-1rem)] pos-terminal-bezel rounded-2xl overflow-hidden flex flex-col"
       >
         {/* Top Roastery POS Header Bar */}
         <div className="px-3 sm:px-5 py-2.5 border-b border-white/12 bg-[#09090B]/95 flex items-center justify-between gap-3 shrink-0">
@@ -258,7 +258,7 @@ export const RecipeMenuModal: React.FC<RecipeMenuModalProps> = ({
           {/* Left Vertical Rail */}
           <nav
             aria-label="Drink Categories"
-            className="w-40 sm:w-52 shrink-0 border-r border-white/12 bg-[#09090B]/92 p-2 sm:p-3 flex flex-col gap-1.5 overflow-y-auto"
+            className="w-40 sm:w-52 shrink-0 border-r border-white/12 bg-[#09090B]/92 p-2 sm:p-3 flex flex-col gap-1.5 overflow-y-auto touch-scroll-y"
           >
             <div className="px-2 pb-1 text-[10px] font-mono uppercase tracking-widest text-[#71717A]">
               Roastery Menu

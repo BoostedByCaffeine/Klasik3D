@@ -87,6 +87,7 @@ import {
   InventoryCategoryId,
   canClaimEmergencyCarePack,
   getCategoryStockRatio,
+  getCounterPastryVariantCount,
   getCounterVesselLevel,
   getCounterVesselsNeedingRefill,
   getLowStockCategories,
@@ -97,6 +98,7 @@ import {
   BOTTOM_STATION_SEQUENCE,
   computeScrollFadeState,
   getAdjacentStationInSequence,
+  resolvePinnedOrderGuideMeta,
 } from '../game/hudLayout';
 
 interface HudOverlayProps {
@@ -825,7 +827,7 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
             data-testid="top-navigation-menu-drawer"
             role="dialog"
             aria-label="Cafe Menu"
-            className="pointer-events-auto absolute top-[2.6rem] sm:top-[2.85rem] right-2 w-[min(324px,calc(100vw-1rem))] sm:w-[464px] max-h-[calc(var(--app-vh,100dvh)-var(--safe-top,0px)-var(--safe-bottom,0px)-6.5rem)] glass-panel rounded-xl flex flex-col overflow-hidden z-30 shadow-2xl"
+            className="pointer-events-auto absolute top-[2.6rem] sm:top-[2.85rem] right-2 w-[min(324px,calc(var(--stage-w,100vw)-1rem))] sm:w-[464px] max-h-[calc(var(--stage-h,100dvh)-var(--safe-top,0px)-var(--safe-bottom,0px)-4.75rem)] glass-panel rounded-xl flex flex-col overflow-hidden z-30 shadow-2xl"
           >
             {/* Sticky Drawer Header */}
             <div className="shrink-0 flex items-center justify-between gap-2 px-3 py-1.5 border-b border-white/10 bg-[#09090B]/88">
@@ -849,13 +851,13 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
               </button>
             </div>
 
-            {/* Scrollable Body Wrapper with Dynamic Bottom Fade Hint */}
+            {/* Scrollable Body Wrapper with Explicit Safari Bounds & Dynamic Bottom Fade Hint */}
             <div className="relative flex-1 min-h-0 flex flex-col overflow-hidden">
               <div
                 ref={topMenuScrollRef}
                 data-testid="top-menu-scroll-body"
                 onScroll={updateTopMenuFade}
-                className="flex-1 min-h-0 touch-scroll-y p-2.5 grid grid-cols-2 sm:grid-cols-3 gap-1.5"
+                className="flex-1 min-h-0 max-h-[calc(var(--stage-h,100dvh)-var(--safe-top,0px)-var(--safe-bottom,0px)-7.5rem)] touch-scroll-y px-2.5 pt-2.5 pb-6 grid grid-cols-2 sm:grid-cols-3 gap-1.5"
               >
             {/* 1. 3-Tier Graphics Cycle (LOW -> MED -> MAX) */}
             <button
@@ -1214,13 +1216,20 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
               {topMenuFade.canScrollDown && (
                 <div
                   data-testid="top-menu-scroll-hint"
-                  aria-hidden="true"
-                  className="pointer-events-none absolute inset-x-0 bottom-0 h-9 bg-gradient-to-t from-[#09090B] via-[#09090B]/88 to-transparent flex items-end justify-center pb-1"
+                  className="pointer-events-none absolute inset-x-0 bottom-0 h-9 bg-gradient-to-t from-[#09090B] via-[#09090B]/90 to-transparent flex items-end justify-center pb-1"
                 >
-                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-white/10 border border-white/15 text-[9px] font-mono font-semibold text-zinc-200">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const el = topMenuScrollRef.current;
+                      if (el) el.scrollBy({ top: 150, behavior: 'smooth' });
+                    }}
+                    className="pointer-events-auto inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-white/10 border border-white/15 text-[9px] font-mono font-semibold text-zinc-200 hover:bg-white/20 cursor-pointer"
+                    aria-label="Scroll Cafe Menu down"
+                  >
                     <ChevronDown className="w-3 h-3 animate-bounce" strokeWidth={2.4} />
                     <span>Scroll for more</span>
-                  </span>
+                  </button>
                 </div>
               )}
             </div>
@@ -1614,9 +1623,29 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
               );
 
               const steps = buildStepPipeline(pinnedBookRecipe);
-              const completedCount = steps.filter((s) =>
+              const linkedPastrySpec = linkedOrder?.requestedPastry
+                ? getPastryById(linkedOrder.requestedPastry)
+                : null;
+              const guideMeta = resolvePinnedOrderGuideMeta({
+                recipeNeedsIce: pinnedBookRecipe.needsIce,
+                requestedPastryId: linkedPastrySpec?.id ?? null,
+                requestedPastryName: linkedPastrySpec?.name ?? null,
+                requestedPastryPrice: linkedPastrySpec?.price ?? 0,
+                preparedPastryId: gameState.preparedPastry ?? null,
+              });
+              const linkedPastryVariantEmpty = Boolean(
+                betaEnabled &&
+                  betaInventory &&
+                  linkedPastrySpec &&
+                  getCounterPastryVariantCount(betaInventory, linkedPastrySpec.id) <= 0
+              );
+              const completedDrinkSteps = steps.filter((s) =>
                 isStepChipCompleted(s, gameState.currentCup, pinnedBookRecipe)
               ).length;
+              const totalGuideSteps =
+                Math.max(1, steps.length - 1) + (linkedPastrySpec ? 1 : 0);
+              const completedGuideSteps =
+                completedDrinkSteps + (linkedPastrySpec && guideMeta.isPastryPlated ? 1 : 0);
               const nextIncompleteIdx = steps.findIndex(
                 (s) => !isStepChipCompleted(s, gameState.currentCup, pinnedBookRecipe)
               );
@@ -1637,7 +1666,36 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
                       title="Expand Pinned Recipe Steps"
                     >
                       <Pin className="w-3 h-3 text-[#E4E4E7] shrink-0" strokeWidth={2.4} />
-                      <span className="max-w-[140px] truncate">{pinnedBookRecipe.name}</span>
+                      <span
+                        data-testid="pinned-recipe-pill-temp"
+                        className={`inline-flex items-center gap-0.5 px-1 py-0 rounded text-[9px] font-mono font-bold uppercase border shrink-0 ${
+                          guideMeta.temperature === 'iced'
+                            ? 'bg-[#BAE6FD]/20 border-[#BAE6FD]/55 text-[#BAE6FD]'
+                            : 'bg-amber-400/20 border-amber-300/55 text-amber-200'
+                        }`}
+                      >
+                        {guideMeta.temperature === 'iced' ? (
+                          <Snowflake className="w-2.5 h-2.5 shrink-0" strokeWidth={2.4} />
+                        ) : (
+                          <Flame className="w-2.5 h-2.5 shrink-0" strokeWidth={2.4} />
+                        )}
+                        <span>{guideMeta.temperatureLabel}</span>
+                      </span>
+                      <span className="max-w-[125px] truncate">{pinnedBookRecipe.name}</span>
+                      {linkedPastrySpec && (
+                        <span
+                          data-testid="pinned-recipe-pill-pastry"
+                          className={`inline-flex items-center gap-0.5 px-1 py-0 rounded text-[9px] font-bold border shrink-0 ${
+                            guideMeta.isPastryPlated
+                              ? 'bg-[#34D399]/20 border-[#34D399]/55 text-[#34D399]'
+                              : 'bg-amber-400/20 border-amber-300/60 text-amber-200'
+                          }`}
+                          title={`Pastry: ${linkedPastrySpec.name}`}
+                        >
+                          <Croissant className="w-2.5 h-2.5 shrink-0" strokeWidth={2.3} />
+                          <span className="max-w-[68px] truncate">{linkedPastrySpec.name}</span>
+                        </span>
+                      )}
                       {linkedOrder && linkedOrder.orderAccepted && (
                         <span
                           className={`text-[10px] font-mono tabular-nums font-bold ${
@@ -1654,7 +1712,7 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
                         </span>
                       )}
                       <span className="text-[10px] font-mono text-[#E4E4E7] font-bold">
-                        {completedCount}/{steps.length - 1}
+                        {completedGuideSteps}/{totalGuideSteps}
                       </span>
                       <ChevronDown className="w-3 h-3 text-[#A1A1AA] shrink-0" strokeWidth={2.4} />
                     </button>
@@ -1675,13 +1733,28 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
               return (
                 <div
                   data-testid="pinned-recipe-card"
-                  className={`pointer-events-auto glass-panel rounded-xl px-3 py-2 w-[245px] sm:w-[278px] border space-y-1.5 ${
+                  className={`pointer-events-auto glass-panel rounded-xl px-3 py-2 w-[252px] sm:w-[288px] border space-y-1.5 ${
                     isUrgent ? 'border-[#F87171]/75' : 'border-white/20'
                   }`}
                 >
                   <div className="flex items-center justify-between gap-2 border-b border-white/10 pb-1">
                     <div className="flex items-center gap-1.5 min-w-0">
                       <Pin className="w-3.5 h-3.5 text-[#E4E4E7] shrink-0" strokeWidth={2.3} />
+                      <span
+                        data-testid="pinned-recipe-temp-badge"
+                        className={`inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-md border text-[9px] font-mono font-extrabold uppercase tracking-wide shrink-0 ${
+                          guideMeta.temperature === 'iced'
+                            ? 'bg-[#BAE6FD]/22 border-[#BAE6FD]/60 text-[#BAE6FD]'
+                            : 'bg-amber-400/22 border-amber-300/60 text-amber-200'
+                        }`}
+                      >
+                        {guideMeta.temperature === 'iced' ? (
+                          <Snowflake className="w-2.5 h-2.5 shrink-0" strokeWidth={2.5} />
+                        ) : (
+                          <Flame className="w-2.5 h-2.5 shrink-0" strokeWidth={2.5} />
+                        )}
+                        <span>{guideMeta.temperatureLabel}</span>
+                      </span>
                       <span className="text-xs font-bold text-white truncate glass-text-crisp">
                         {pinnedBookRecipe.name}
                       </span>
@@ -1798,6 +1871,45 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
                       );
                     })}
                   </div>
+                  {linkedPastrySpec && (
+                    <button
+                      type="button"
+                      data-testid="pinned-recipe-pastry-row"
+                      onClick={() => onSelectStation(1)}
+                      className={`w-full px-2 py-1 rounded-lg border text-[10px] font-semibold flex items-center justify-between gap-1.5 cursor-pointer transition-colors ${
+                        guideMeta.isPastryPlated
+                          ? 'bg-[#34D399]/18 border-[#34D399]/50 text-[#34D399]'
+                          : linkedPastryVariantEmpty
+                          ? 'bg-[#F87171]/16 border-[#F87171]/55 text-[#FCA5A5]'
+                          : 'bg-amber-400/18 hover:bg-amber-400/26 border-amber-300/60 text-amber-100'
+                      }`}
+                      title={
+                        guideMeta.isPastryPlated
+                          ? `${linkedPastrySpec.name} plated and ready to serve!`
+                          : linkedPastryVariantEmpty
+                          ? `${linkedPastrySpec.name} is empty in display case — tap to visit Pastry Case & refill`
+                          : `Tap to jump to Station 1 Pastry Case & grab ${linkedPastrySpec.name}`
+                      }
+                    >
+                      <span className="inline-flex items-center gap-1 min-w-0">
+                        {guideMeta.isPastryPlated ? (
+                          <Check className="w-3 h-3 shrink-0" strokeWidth={2.8} />
+                        ) : (
+                          <Croissant className="w-3 h-3 shrink-0 text-amber-300" strokeWidth={2.3} />
+                        )}
+                        <span className="truncate">
+                          Pastry: {linkedPastrySpec.name}
+                        </span>
+                      </span>
+                      <span className="font-mono text-[9px] font-bold shrink-0">
+                        {guideMeta.isPastryPlated
+                          ? 'Plated'
+                          : linkedPastryVariantEmpty
+                          ? 'Empty · St. 1'
+                          : `+$${linkedPastrySpec.price} · St. 1`}
+                      </span>
+                    </button>
+                  )}
                   {linkedOrder && linkedOrder.orderAccepted && !isZenMode && !isLiloActive && (
                     <div className="w-full h-1 rounded-full bg-[#27272A] overflow-hidden">
                       <div
@@ -1946,7 +2058,7 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
             aria-label="Play Fullscreen on iOS"
             className="pointer-events-auto fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-3"
           >
-            <div className="w-full max-w-[360px] max-h-[calc(var(--app-vh,100dvh)-1.5rem)] flex flex-col overflow-hidden rounded-2xl glass-modal border border-white/20 text-white shadow-2xl">
+            <div className="w-full max-w-[360px] max-h-[calc(var(--stage-h,100dvh)-1.5rem)] flex flex-col overflow-hidden rounded-2xl glass-modal border border-white/20 text-white shadow-2xl">
               <div className="flex items-center justify-between gap-2 px-3.5 py-2.5 border-b border-white/10 shrink-0">
                 <div className="flex items-center gap-2 min-w-0">
                   <Smartphone className="w-4 h-4 text-[#E4E4E7] shrink-0" strokeWidth={2.2} />
@@ -2286,20 +2398,32 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
               {PASTRY_CATALOG.map((pastry) => {
                 const isSelected = gameState.preparedPastry === pastry.id;
                 const isRequested = pinnedOrder?.requestedPastry === pastry.id;
+                const variantCount =
+                  betaEnabled && betaInventory
+                    ? getCounterPastryVariantCount(betaInventory, pastry.id)
+                    : null;
+                const isDepleted = variantCount !== null && variantCount <= 0;
                 return (
                   <button
                     key={pastry.id}
                     type="button"
                     data-testid={`btn-pastry-${pastry.id}`}
+                    data-depleted={isDepleted ? 'true' : 'false'}
                     onClick={() => onGrabPastry(pastry.id)}
                     className={`px-1.5 sm:px-2 py-1 rounded-md border text-[10px] sm:text-xs font-semibold whitespace-nowrap flex items-center gap-1 cursor-pointer transition-transform ${
-                      isSelected
+                      isDepleted
+                        ? 'bg-amber-500/12 border-amber-400/50 text-amber-200 opacity-80'
+                        : isSelected
                         ? 'bg-[#34D399]/18 border-[#34D399]/55 text-[#34D399] shadow'
                         : isRequested
                         ? 'hud-platinum-pill font-bold'
                         : 'glass-btn-inner text-[#E4E4E7]'
                     }`}
-                    title={`Grab ${pastry.name} (+$${pastry.price}) — never resets coffee steps!`}
+                    title={
+                      isDepleted
+                        ? `${pastry.name} is empty in the display case — tap to refill from pantry stock`
+                        : `Grab ${pastry.name} (+$${pastry.price}) — never resets coffee steps!`
+                    }
                   >
                     {isSelected ? (
                       <Check className="w-3 h-3 shrink-0" strokeWidth={2.5} />
@@ -2307,7 +2431,11 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
                       <Croissant className="w-3 h-3 shrink-0" strokeWidth={2.2} />
                     )}
                     <span>
-                      {pastry.name} +${pastry.price}
+                      {isDepleted
+                        ? `${pastry.name} · Empty`
+                        : variantCount !== null
+                        ? `${pastry.name} (${variantCount}) +$${pastry.price}`
+                        : `${pastry.name} +$${pastry.price}`}
                     </span>
                   </button>
                 );

@@ -99,6 +99,10 @@ import { triggerBaristaHaptic, triggerChampyPurrHaptic } from './game/haptics';
 import { soundEngine } from './game/sound';
 import { spotifyManager, SpotifyVinylState } from './game/spotifyManager';
 import { detectWindowIosBrowserProfile, readWindowIosViewport } from './game/iosViewport';
+import {
+  installSafariTouchScrollAssist,
+  isSafariOrIosWebKit,
+} from './game/safariScrollAssist';
 import { getAdjacentStationInSequence } from './game/hudLayout';
 import {
   TutorialStatus,
@@ -120,15 +124,18 @@ import {
   advancePendingDelivery,
   checkoutWalkupMarket,
   claimEmergencyCarePack,
+  consumeCounterPastryVariant,
   consumeCounterVessel,
   consumeGrinderHopperBean,
   disableBetaMarketMode,
   enableBetaMarketMode,
   getBetaTipMultiplier,
+  getCounterPastryVariantCount,
   getCounterVesselLevel,
   getCounterVesselRatiosMap,
   getGrinderHopperRatio,
   getMarketTheme,
+  getPastryVariantAvailabilityMap,
   getStockRatiosMap,
   isPhysicalMarketAvailable,
   isStockFull,
@@ -138,6 +145,7 @@ import {
   redeemFreeFullRestockVoucher,
   refillCounterVesselFromStock,
   refillGrinderHopperFromStock,
+  restoreCounterPastryVariant,
   rollShiftMarketEvents,
   saveBetaInventoryToStorage,
   unpackSupplyCrate,
@@ -298,8 +306,15 @@ export default function App() {
       const rootStyle = document.documentElement.style;
       rootStyle.setProperty('--app-vw', `${vp.vw}px`);
       rootStyle.setProperty('--app-vh', `${vp.vh}px`);
+      rootStyle.setProperty('--stage-w', `${vp.effectiveWidth}px`);
+      rootStyle.setProperty('--stage-h', `${vp.effectiveHeight}px`);
       rootStyle.setProperty('--app-vtop', `${vp.offsetTop}px`);
       rootStyle.setProperty('--app-vleft', `${vp.offsetLeft}px`);
+      const isSafari = isSafariOrIosWebKit(
+        navigator.userAgent || '',
+        navigator.maxTouchPoints || 0
+      );
+      document.documentElement.classList.toggle('safari-browser', isSafari);
       setIsPortraitRotated(vp.isPortraitRotated);
       // Keep iOS Safari pinned at scroll (0, 0) so address-bar transitions never drift the canvas
       if (window.scrollX !== 0 || window.scrollY !== 0) {
@@ -316,6 +331,7 @@ export default function App() {
       settleTimerB = window.setTimeout(syncViewport, 360);
     };
 
+    const uninstallSafariScroll = installSafariTouchScrollAssist();
     syncViewport();
     window.addEventListener('resize', scheduleSync);
     window.addEventListener('orientationchange', scheduleSync);
@@ -323,6 +339,7 @@ export default function App() {
     window.visualViewport?.addEventListener('resize', scheduleSync);
     window.visualViewport?.addEventListener('scroll', syncViewport);
     return () => {
+      uninstallSafariScroll();
       if (settleTimerA !== null) window.clearTimeout(settleTimerA);
       if (settleTimerB !== null) window.clearTimeout(settleTimerB);
       window.removeEventListener('resize', scheduleSync);
@@ -368,6 +385,7 @@ export default function App() {
       counterTea: betaInventory.counterTea,
       counterSyrup: betaInventory.counterSyrup,
       counterPastries: betaInventory.counterPastries,
+      counterPastryVariants: betaInventory.counterPastryVariants,
       storageUpgrades: betaInventory.storageUpgrades,
       pendingKey: pending
         ? `${pending.startedAtMs ?? 0}:${pending.totalEtaSec}:${pending.courierLabel}`
@@ -390,6 +408,7 @@ export default function App() {
       stockRatios: getStockRatiosMap(betaInventory),
       hopperBeansRatio: getGrinderHopperRatio(betaInventory),
       counterVesselRatios: getCounterVesselRatiosMap(betaInventory),
+      pastryVariantAvailable: getPastryVariantAvailabilityMap(betaInventory),
       stockFullFlags: {
         beans: isStockFull(betaInventory, 'beans', 0, activeScenery),
         milk: isStockFull(betaInventory, 'milk', 0, activeScenery),
@@ -1222,6 +1241,10 @@ export default function App() {
     soundEngine.init();
     soundEngine.playPastryReturn();
     triggerBaristaHaptic('pin_ticket', pwaManager.getStatus().appVersion);
+    const returnedPastryId = gameStateRef.current.preparedPastry;
+    if (returnedPastryId && betaInventoryRef.current.enabled) {
+      setBetaInventory((prevInv) => restoreCounterPastryVariant(prevInv, returnedPastryId));
+    }
     setGameState((prev) => {
       const next = returnPreparedPastry(prev);
       sceneRef.current?.updateGameState(next);
@@ -1240,24 +1263,38 @@ export default function App() {
       const prev = gameStateRef.current;
       const appVersion = pwaManager.getStatus().appVersion;
 
-      // Beta Market Realistic Pastry Case Depletion: tapping an empty display case restocks trays from pantry stock!
+      // Beta Market Per-Variant Pastry Case Depletion: strictly block grabbing any variant absent from the 3D display case!
       if (betaInventoryRef.current.enabled) {
-        if (getCounterVesselLevel(betaInventoryRef.current, 'pastries') <= 0) {
-          handleRefillCounterVessel('pastries');
+        const variantCount = getCounterPastryVariantCount(betaInventoryRef.current, pastryId);
+        if (variantCount <= 0) {
+          if ((betaInventoryRef.current.stock.pastries ?? 0) > 0) {
+            handleRefillCounterVessel('pastries');
+          } else {
+            soundEngine.playEmptyStockClick();
+            triggerBaristaHaptic('blocked_or_error', appVersion);
+            setEmptyStockCategory('pastries');
+            flashAnimBanner(
+              `${spec.name} is empty in the Pastry Case & 0 stock — restock via Market or Phone!`,
+              1900,
+              false
+            );
+          }
           return;
         }
         const nextCheck = preparePastry(prev, pastryId, now);
         if (nextCheck.preparedPastry === pastryId) {
-          const vesselRes = consumeCounterVessel(
+          const variantRes = consumeCounterPastryVariant(
             betaInventoryRef.current,
-            'pastries',
+            pastryId,
             prev.equippedCatId
           );
-          if (!vesselRes.allowed) {
+          if (!variantRes.allowed) {
+            soundEngine.playEmptyStockClick();
+            triggerBaristaHaptic('blocked_or_error', appVersion);
             handleRefillCounterVessel('pastries');
             return;
           }
-          setBetaInventory(vesselRes.nextState);
+          setBetaInventory(variantRes.nextState);
           setEmptyStockCategory((cur) => (cur === 'pastries' ? null : cur));
         }
       }
@@ -1286,7 +1323,7 @@ export default function App() {
         false
       );
     },
-    [flashAnimBanner]
+    [flashAnimBanner, handleRefillCounterVessel]
   );
 
   const handleServeCustomer = useCallback(

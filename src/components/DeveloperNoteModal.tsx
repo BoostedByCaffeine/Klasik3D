@@ -33,7 +33,7 @@ export const DeveloperNoteModal: React.FC<DeveloperNoteModalProps> = ({
     >
       {/* Warm tactile archival cafe note card (zero glass-pill / sparkle AI-slop tropes) */}
       <div
-        className="relative w-full max-w-[460px] max-h-full overflow-y-auto no-scrollbar rounded-sm bg-[#F6F1E7] text-[#241E1A] shadow-[0_24px_60px_-14px_rgba(0,0,0,0.72)] border border-[#D8CEBC] p-2 sm:p-2.5"
+        className="relative w-full max-w-[460px] max-h-[calc(var(--stage-h,100dvh)-1.5rem)] touch-scroll-y rounded-sm bg-[#F6F1E7] text-[#241E1A] shadow-[0_24px_60px_-14px_rgba(0,0,0,0.72)] border border-[#D8CEBC] p-2 sm:p-2.5"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="border border-[#DFD6C5] px-5 py-5 sm:px-7 sm:py-6 space-y-5">

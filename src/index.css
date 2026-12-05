@@ -8,6 +8,8 @@
     --font-mono: 'JetBrains Mono', monospace;
     --app-vw: 100dvw;
     --app-vh: 100dvh;
+    --stage-w: 100dvw;
+    --stage-h: 100dvh;
     --app-vtop: 0px;
     --app-vleft: 0px;
     --safe-top: env(safe-area-inset-top, 0px);
@@ -151,19 +153,25 @@
   background-color: #09090B;
 }
 
-/* Native touch-pan scrolling for Android Chrome, Capacitor APK WebViews, iOS Safari & PWAs */
+/* Native & WebKit-safe touch-pan scrolling for Safari, iOS, Android Chrome, Capacitor APK WebViews & PWAs */
 .touch-scroll-y,
 .overflow-y-auto {
+  overflow-y: auto;
   overscroll-behavior-y: contain;
   touch-action: pan-y;
   -webkit-overflow-scrolling: touch;
+  min-height: 0;
+  transform: translateZ(0);
 }
 
 .touch-scroll-x,
 .overflow-x-auto {
+  overflow-x: auto;
   overscroll-behavior-x: contain;
   touch-action: pan-x;
   -webkit-overflow-scrolling: touch;
+  min-width: 0;
+  transform: translateZ(0);
 }
 
 .touch-scroll-y {
@@ -174,6 +182,25 @@
 .touch-scroll-x {
   overflow-x: auto;
   min-width: 0;
+}
+
+/* Safari & iOS WebKit Responsiveness Polish: prevent backdrop-filter scroll lock & double-tap delay */
+.safari-browser button,
+.safari-browser [role='button'] {
+  touch-action: manipulation;
+}
+
+.safari-browser .glass-panel,
+.safari-browser .glass-modal {
+  backdrop-filter: blur(10px) saturate(115%);
+  -webkit-backdrop-filter: blur(10px) saturate(115%);
+  contain: none;
+}
+
+.safari-browser .touch-scroll-y,
+.safari-browser .overflow-y-auto {
+  -webkit-overflow-scrolling: touch;
+  will-change: scroll-position;
 }
 
 /* Safe-area padding helper applied ONLY to HUD/Title controls so notches, Dynamic Island & gesture bars stay clear */
@@ -358,7 +385,6 @@
       inset 0 1px 0 rgba(255, 255, 255, 0.12),
       inset 0 -1px 0 rgba(0, 0, 0, 0.40);
     transform: translateZ(0);
-    contain: layout style paint;
   }
 
   .glass-pill {

@@ -150,7 +150,7 @@ export const OutdoorOverlookOverlay: React.FC<OutdoorOverlookOverlayProps> = ({
     if (betaEnabled && marketTheme.accessType === 'online_only') {
       return `Online-only supply zone · Order on your Barista Phone (${marketTheme.courierDetailLabel})`;
     }
-    return 'Drag to look · Pinch / scroll to zoom';
+    return 'Drag 360° to pan & look · Pinch / scroll to zoom';
   })();
 
   if (photoModeHidden) {

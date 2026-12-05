@@ -53,3 +53,44 @@ export function computeScrollFadeState(
   const canScrollDown = isScrollable && safeScroll - (safeTop + safeClient) > thresholdPx;
   return { isScrollable, canScrollUp, canScrollDown };
 }
+
+export interface PinnedOrderGuideMeta {
+  temperature: 'iced' | 'hot';
+  temperatureLabel: 'ICED' | 'HOT';
+  requestedPastryId: string | null;
+  requestedPastryName: string | null;
+  requestedPastryPrice: number;
+  isPastryPlated: boolean;
+}
+
+/**
+ * Pure metadata resolver for the floating Pinned Customer Order Guide modal so both the expanded
+ * card and minimized pill always surface an unmistakable Hot/Iced indicator and requested pastry row.
+ */
+export function resolvePinnedOrderGuideMeta(params: {
+  recipeNeedsIce: boolean;
+  requestedPastryId?: string | null;
+  requestedPastryName?: string | null;
+  requestedPastryPrice?: number;
+  preparedPastryId?: string | null;
+}): PinnedOrderGuideMeta {
+  const temperature: 'iced' | 'hot' = params.recipeNeedsIce ? 'iced' : 'hot';
+  const requestedPastryId = params.requestedPastryId ?? null;
+  const requestedPastryName = requestedPastryId ? params.requestedPastryName ?? null : null;
+  const requestedPastryPrice =
+    requestedPastryId && typeof params.requestedPastryPrice === 'number'
+      ? Math.max(0, params.requestedPastryPrice)
+      : 0;
+  const isPastryPlated = Boolean(
+    requestedPastryId && params.preparedPastryId && params.preparedPastryId === requestedPastryId
+  );
+  return {
+    temperature,
+    temperatureLabel: temperature === 'iced' ? 'ICED' : 'HOT',
+    requestedPastryId,
+    requestedPastryName,
+    requestedPastryPrice,
+    isPastryPlated,
+  };
+}
+

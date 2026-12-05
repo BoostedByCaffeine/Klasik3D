@@ -4011,7 +4011,7 @@ export function serveCurrentCupToCustomer(
         assignedSeat !== null
           ? dineInStaySeconds
           : targetCustomer.isDeliveryRider
-          ? 16
+          ? 28
           : isTakeoutOrder
           ? 9.5
           : 5.5,
@@ -5299,7 +5299,7 @@ export function advanceSimulationTick(
           orderTimeRemainingSec: 0,
           expired: true,
           state: 'departing',
-          seatedTimer: cust.isDeliveryRider ? 16 : 7.5,
+          seatedTimer: cust.isDeliveryRider ? 28 : 7.5,
         });
       } else {
         nextCustomers.push({

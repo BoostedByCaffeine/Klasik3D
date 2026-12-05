@@ -221,20 +221,34 @@ export class OutdoorOverlookController {
 
   public onDrag(dx: number, dy: number): void {
     if (!this.active) return;
+    // Smooth continuous 360° free look/pan across ALL outdoor vantages & enclosed indoor market stores
+    this.targetYawOffset = this.targetYawOffset - dx * 0.0056;
     if (this.isFull360IndoorRoom()) {
-      // Unclamped full 360° horizontal inspection inside enclosed indoor stores!
-      this.targetYawOffset = this.targetYawOffset - dx * 0.0056;
       this.targetPitchOffset = THREE.MathUtils.clamp(this.targetPitchOffset - dy * 0.0042, -0.58, 0.72);
     } else {
-      // ±150° panoramic yaw (~2.61 rad), -35° (-0.61 rad) to +45° (+0.78 rad) pitch
-      this.targetYawOffset = THREE.MathUtils.clamp(this.targetYawOffset - dx * 0.0052, -2.6, 2.6);
-      this.targetPitchOffset = THREE.MathUtils.clamp(this.targetPitchOffset - dy * 0.0042, -0.61, 0.78);
+      this.targetPitchOffset = THREE.MathUtils.clamp(this.targetPitchOffset - dy * 0.0044, -0.61, 0.78);
     }
   }
 
   public onZoom(deltaFov: number): void {
     if (!this.active) return;
     this.targetFov = THREE.MathUtils.clamp(this.targetFov + deltaFov, 30, 68);
+  }
+
+  public getYawOffset(): number {
+    return this.yawOffset;
+  }
+
+  public getTargetYawOffset(): number {
+    return this.targetYawOffset;
+  }
+
+  public getPitchOffset(): number {
+    return this.pitchOffset;
+  }
+
+  public getFov(): number {
+    return this.camera.fov;
   }
 
   public update(dt: number): void {
@@ -255,3 +269,118 @@ export class OutdoorOverlookController {
     }
   }
 }
+
+export type OutdoorTouchGestureResult =
+  | { kind: 'none' }
+  | { kind: 'drag'; dx: number; dy: number }
+  | { kind: 'zoom'; deltaFov: number };
+
+/**
+ * Pure, leak-free multi-touch gesture tracker for mobile outdoor camera navigation.
+ * Solves Safari / Android `pointercancel` leaks (which previously trapped single-finger drags in
+ * permanent 2-finger pinch mode), handles portrait-rotated coordinate transforms, and re-anchors
+ * cleanly when transitioning from a 2-finger pinch back to a 1-finger 360° pan.
+ */
+export class OutdoorTouchGestureTracker {
+  private readonly pointers = new Map<number, { x: number; y: number }>();
+  private primaryPointerId: number | null = null;
+  private lastPrimaryX = 0;
+  private lastPrimaryY = 0;
+  private lastPinchDist = 0;
+
+  public get activeCount(): number {
+    return this.pointers.size;
+  }
+
+  public get isDraggingSingle(): boolean {
+    return this.pointers.size === 1 && this.primaryPointerId !== null;
+  }
+
+  public onPointerDown(pointerId: number, x: number, y: number): void {
+    this.pointers.set(pointerId, { x, y });
+    if (this.pointers.size === 1) {
+      this.primaryPointerId = pointerId;
+      this.lastPrimaryX = x;
+      this.lastPrimaryY = y;
+      this.lastPinchDist = 0;
+    } else if (this.pointers.size >= 2) {
+      const pts = Array.from(this.pointers.values());
+      this.lastPinchDist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
+    }
+  }
+
+  public onPointerMove(
+    pointerId: number,
+    x: number,
+    y: number,
+    isPortraitRotated = false
+  ): OutdoorTouchGestureResult {
+    if (!this.pointers.has(pointerId)) {
+      return { kind: 'none' };
+    }
+    this.pointers.set(pointerId, { x, y });
+
+    if (this.pointers.size >= 2) {
+      const pts = Array.from(this.pointers.values());
+      const dist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
+      const deltaFov = this.lastPinchDist > 0 ? (this.lastPinchDist - dist) * 0.08 : 0;
+      this.lastPinchDist = dist;
+      return deltaFov !== 0 ? { kind: 'zoom', deltaFov } : { kind: 'none' };
+    }
+
+    if (this.primaryPointerId === null || !this.pointers.has(this.primaryPointerId)) {
+      this.primaryPointerId = pointerId;
+      this.lastPrimaryX = x;
+      this.lastPrimaryY = y;
+      return { kind: 'none' };
+    }
+
+    if (pointerId !== this.primaryPointerId) {
+      return { kind: 'none' };
+    }
+
+    const rawDx = x - this.lastPrimaryX;
+    const rawDy = y - this.lastPrimaryY;
+    this.lastPrimaryX = x;
+    this.lastPrimaryY = y;
+
+    if (rawDx === 0 && rawDy === 0) {
+      return { kind: 'none' };
+    }
+
+    const dx = isPortraitRotated ? rawDy : rawDx;
+    const dy = isPortraitRotated ? -rawDx : rawDy;
+    return { kind: 'drag', dx, dy };
+  }
+
+  public onPointerEnd(pointerId: number): void {
+    this.pointers.delete(pointerId);
+    if (this.pointers.size >= 2) {
+      const pts = Array.from(this.pointers.values());
+      this.lastPinchDist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
+      return;
+    }
+    this.lastPinchDist = 0;
+    if (this.pointers.size === 1) {
+      // Seamlessly promote remaining finger to primary drag anchor with zero camera jump
+      const [remainingId, pos] = this.pointers.entries().next().value as [
+        number,
+        { x: number; y: number }
+      ];
+      this.primaryPointerId = remainingId;
+      this.lastPrimaryX = pos.x;
+      this.lastPrimaryY = pos.y;
+    } else {
+      this.primaryPointerId = null;
+    }
+  }
+
+  public reset(): void {
+    this.pointers.clear();
+    this.primaryPointerId = null;
+    this.lastPrimaryX = 0;
+    this.lastPrimaryY = 0;
+    this.lastPinchDist = 0;
+  }
+}
+

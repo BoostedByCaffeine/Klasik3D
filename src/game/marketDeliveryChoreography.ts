@@ -208,7 +208,7 @@ export interface DeliveryArrivalState {
 
 const START_X = -15.8;
 const PARK_X = 1.65;
-const EXIT_X = 16.5;
+const EXIT_X = 24.0;
 const CURB_Z = -8.65;
 
 /**
@@ -768,3 +768,130 @@ export function sampleCourierWorldTrajectory(
   }
   return result;
 }
+
+export interface CourierDepartureEpilogueState {
+  active: boolean;
+  progress: number;
+  lastActiveProgress: number | null;
+  totalEtaSec: number;
+}
+
+export function createCourierDepartureEpilogueState(): CourierDepartureEpilogueState {
+  return {
+    active: false,
+    progress: 0,
+    lastActiveProgress: null,
+    totalEtaSec: 22,
+  };
+}
+
+/**
+ * Pure departure epilogue controller for online supply couriers.
+ * Prevents the courier + vehicle from abruptly vanishing when `pendingDelivery` flips to null
+ * at the moment `etaSec` hits 0 (e.g., while still walking back, remounting, or riding away).
+ * Continues advancing visualProgress smoothly from its last active value to 1.0 (well past EXIT_X)
+ * before hiding the courier group.
+ */
+export function advanceCourierVisualProgress(
+  epilogue: CourierDepartureEpilogueState,
+  liveProgress: number | null,
+  dt: number,
+  liveTotalEtaSec?: number | null
+): {
+  nextEpilogue: CourierDepartureEpilogueState;
+  visualProgress: number | null;
+} {
+  const safeDt = Number.isFinite(dt) && dt > 0 ? Math.min(0.25, dt) : 0;
+
+  if (liveProgress !== null) {
+    const clamped = clamp01(liveProgress);
+    const eta =
+      typeof liveTotalEtaSec === 'number' && liveTotalEtaSec > 0
+        ? liveTotalEtaSec
+        : epilogue.totalEtaSec > 0
+        ? epilogue.totalEtaSec
+        : 22;
+    return {
+      nextEpilogue: {
+        active: false,
+        progress: clamped,
+        lastActiveProgress: clamped,
+        totalEtaSec: eta,
+      },
+      visualProgress: clamped,
+    };
+  }
+
+  // Live delivery just cleared: if the courier was still mid-return or mid-departure, run epilogue to 1.0!
+  if (!epilogue.active && epilogue.lastActiveProgress !== null) {
+    if (epilogue.lastActiveProgress >= 0.45 && epilogue.lastActiveProgress < 0.998) {
+      const rate = 1 / Math.max(10, epilogue.totalEtaSec || 22);
+      const nextP = clamp01(epilogue.lastActiveProgress + safeDt * rate);
+      if (nextP < 0.998) {
+        return {
+          nextEpilogue: {
+            active: true,
+            progress: nextP,
+            lastActiveProgress: null,
+            totalEtaSec: epilogue.totalEtaSec || 22,
+          },
+          visualProgress: nextP,
+        };
+      }
+    }
+    return {
+      nextEpilogue: {
+        active: false,
+        progress: 0,
+        lastActiveProgress: null,
+        totalEtaSec: epilogue.totalEtaSec || 22,
+      },
+      visualProgress: null,
+    };
+  }
+
+  if (epilogue.active) {
+    const rate = 1 / Math.max(10, epilogue.totalEtaSec || 22);
+    const nextP = clamp01(epilogue.progress + safeDt * rate);
+    if (nextP >= 0.998) {
+      return {
+        nextEpilogue: {
+          active: false,
+          progress: 0,
+          lastActiveProgress: null,
+          totalEtaSec: epilogue.totalEtaSec || 22,
+        },
+        visualProgress: null,
+      };
+    }
+    return {
+      nextEpilogue: {
+        active: true,
+        progress: nextP,
+        lastActiveProgress: null,
+        totalEtaSec: epilogue.totalEtaSec || 22,
+      },
+      visualProgress: nextP,
+    };
+  }
+
+  return {
+    nextEpilogue: epilogue,
+    visualProgress: null,
+  };
+}
+
+/**
+ * Pure retention guard for customer Delivery Riders: keeps a rider's 3D actor alive
+ * even if their game-state `seatedTimer` expires slightly early, so they stay visibly
+ * mounted on their scooter/bicycle/hoverbike all the way off-screen until the vehicle disposes.
+ */
+export function shouldRetainDepartingRiderActor(
+  actorId: string,
+  activeCustomerIds: ReadonlySet<string>,
+  deliveryScooters: ReadonlyArray<{ customerId: string; phase: string }>
+): boolean {
+  if (activeCustomerIds.has(actorId)) return true;
+  return deliveryScooters.some((sc) => sc.customerId === actorId);
+}
+
