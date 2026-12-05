@@ -744,7 +744,6 @@ export class KlasikCafeScene3D {
   private latteArtTexture!: THREE.CanvasTexture;
   private floatingBadgeTexture!: THREE.CanvasTexture;
   private pickupSpeechTexture!: THREE.CanvasTexture;
-  private stepHaloTexture!: THREE.CanvasTexture;
   private miataLicenseTexture!: THREE.CanvasTexture;
   private posScreenTexture!: THREE.CanvasTexture;
   private roadAsphaltTexture!: THREE.CanvasTexture;
@@ -913,10 +912,7 @@ export class KlasikCafeScene3D {
   private upgradeMiataStageGroup!: THREE.Group;
   private upgradeGuildCharterGroup!: THREE.Group;
 
-  // Diegetic Step Halo Ring & Floating 3D Inverted Triangle Next-Step Beacon (Guided Mode only)
-  private stepHaloGroup!: THREE.Group;
-  private stepHaloGlowMat!: THREE.MeshBasicMaterial;
-  private stepHaloRingMat!: THREE.MeshBasicMaterial;
+  // Floating 3D Inverted Triangle Next-Step Beacon (Guided Mode only — overhead arrow, zero bottom rings)
   private stepTriangleGroup!: THREE.Group;
   private stepTriangleCoreMat!: THREE.MeshStandardMaterial;
   private stepTriangleGlowMat!: THREE.MeshBasicMaterial;
@@ -947,8 +943,6 @@ export class KlasikCafeScene3D {
   private activeCupIceGroup!: THREE.Group;
   private ghostCupMesh!: THREE.Mesh;
   private bellRippleRingMesh!: THREE.Mesh;
-  private serveReadyHaloMesh!: THREE.Mesh;
-  private serveReadyHaloMat!: THREE.MeshBasicMaterial;
   private isServeCupClickable = false;
 
   // Phase 5: Pressurized Glass Rinser Water Spray & Barista Trash Chute
@@ -959,15 +953,12 @@ export class KlasikCafeScene3D {
 
   // Phase 6: Overhauled Pastry Display Case & Staged Prepared Pastry (Mini Plate / Kraft Bag)
   private pastryCaseItemGroups: Map<PastryId, THREE.Group> = new Map();
-  private pastryCaseHaloMats: Map<PastryId, THREE.MeshBasicMaterial> = new Map();
   private pastryCaseBeaconGroups: Map<PastryId, THREE.Group> = new Map();
   private cupOrganizerSlots: CupOrganizerSlotRig[] = [];
   private preparedPastryStageGroup!: THREE.Group;
   private preparedPlateGroup!: THREE.Group;
   private preparedBagGroup!: THREE.Group;
   private preparedPlatePastryMeshes!: Record<PastryId, THREE.Group>;
-  private pastryReturnRingMesh!: THREE.Mesh;
-  private pastryReturnRingMat!: THREE.MeshBasicMaterial;
   private pastryReturnAnim: {
     active: boolean;
     elapsed: number;
@@ -3836,54 +3827,8 @@ export class KlasikCafeScene3D {
     this.scene.add(archGroup);
   }
 
-  // Creates the Subtle Warm Halo Ring (RingGeometry + soft radial glow CanvasTexture) for next-step guidance
+  // Creates the Floating 3D Inverted Triangle Next-Step Beacon (overhead guidance without counter-surface rings)
   private buildStepHaloHighlight() {
-    const canvas = document.createElement('canvas');
-    canvas.width = 256;
-    canvas.height = 256;
-    const ctx = canvas.getContext('2d');
-    if (ctx) {
-      const grad = ctx.createRadialGradient(128, 128, 18, 128, 128, 122);
-      grad.addColorStop(0, 'rgba(251, 191, 36, 0.55)');
-      grad.addColorStop(0.55, 'rgba(217, 119, 6, 0.32)');
-      grad.addColorStop(0.85, 'rgba(245, 158, 11, 0.12)');
-      grad.addColorStop(1, 'rgba(245, 158, 11, 0.0)');
-      ctx.fillStyle = grad;
-      ctx.fillRect(0, 0, 256, 256);
-    }
-    this.stepHaloTexture = new THREE.CanvasTexture(canvas);
-    this.stepHaloTexture.colorSpace = THREE.SRGBColorSpace;
-
-    this.stepHaloGroup = new THREE.Group();
-    this.stepHaloGlowMat = new THREE.MeshBasicMaterial({
-      map: this.stepHaloTexture,
-      transparent: true,
-      opacity: 0.35,
-      depthWrite: false,
-      side: THREE.DoubleSide,
-    });
-    const glowPlane = new THREE.Mesh(new THREE.PlaneGeometry(0.34, 0.34), this.stepHaloGlowMat);
-    glowPlane.rotation.x = -Math.PI / 2;
-    this.stepHaloGroup.add(glowPlane);
-
-    this.stepHaloRingMat = new THREE.MeshBasicMaterial({
-      color: 0xfbbf24,
-      transparent: true,
-      opacity: 0.38,
-      depthWrite: false,
-      side: THREE.DoubleSide,
-    });
-    const thinRing = new THREE.Mesh(
-      new THREE.RingGeometry(0.115, 0.132, 32),
-      this.stepHaloRingMat
-    );
-    thinRing.rotation.x = -Math.PI / 2;
-    thinRing.position.y = 0.001;
-    this.stepHaloGroup.add(thinRing);
-
-    this.stepHaloGroup.position.set(-0.82, 1.004, 0.22);
-    this.scene.add(this.stepHaloGroup);
-
     // Floating 3D Inverted Triangle Beacon (▼) hovering above the active next-step asset in Guided Mode
     this.stepTriangleGroup = new THREE.Group();
     this.stepTriangleCoreMat = new THREE.MeshStandardMaterial({
@@ -5483,7 +5428,6 @@ export class KlasikCafeScene3D {
     ];
 
     this.pastryCaseItemGroups.clear();
-    this.pastryCaseHaloMats.clear();
     this.pastryCaseBeaconGroups.clear();
     const hitInvisibleMat = new THREE.MeshBasicMaterial({
       transparent: true,
@@ -5508,21 +5452,6 @@ export class KlasikCafeScene3D {
         parchmentMat
       );
       slotGroup.add(trayPaper);
-
-      // Pulsing golden halo ring shown when active customer ordered this pastry!
-      const haloMat = new THREE.MeshBasicMaterial({
-        color: 0xfbbf24,
-        transparent: true,
-        opacity: 0,
-        side: THREE.DoubleSide,
-        blending: THREE.AdditiveBlending,
-        depthWrite: false,
-      });
-      const haloRing = new THREE.Mesh(new THREE.RingGeometry(0.052, 0.074, 24), haloMat);
-      haloRing.rotation.x = -Math.PI / 2;
-      haloRing.position.y = 0.006;
-      slotGroup.add(haloRing);
-      this.pastryCaseHaloMats.set(def.id, haloMat);
 
       // Sculpted 3D Pastry Mesh
       const pastryMesh = this.buildSculptedPastryMesh(def.id, 1.0);
@@ -8954,24 +8883,6 @@ export class KlasikCafeScene3D {
     this.ghostCupMesh.position.y = 0.095;
     serveTrayGroup.add(this.ghostCupMesh);
 
-    // Phase 4: Pulsing Golden-Emerald Ready-to-Serve Halo around Pickup Coaster (works in Realism Mode too!)
-    this.serveReadyHaloMat = new THREE.MeshBasicMaterial({
-      color: 0x34d399,
-      transparent: true,
-      opacity: 0,
-      side: THREE.DoubleSide,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-    });
-    this.serveReadyHaloMesh = new THREE.Mesh(
-      new THREE.RingGeometry(0.145, 0.195, 28),
-      this.serveReadyHaloMat
-    );
-    this.serveReadyHaloMesh.rotation.x = -Math.PI / 2;
-    this.serveReadyHaloMesh.position.y = 0.036;
-    this.serveReadyHaloMesh.visible = false;
-    serveTrayGroup.add(this.serveReadyHaloMesh);
-
     serveTrayGroup.name = 'counter_serve_tray';
     serveTrayGroup.position.set(SERVE_COASTER_POS.x, SERVE_COASTER_POS.y, SERVE_COASTER_POS.z);
     this.registerInteractiveTool(
@@ -9028,23 +8939,6 @@ export class KlasikCafeScene3D {
     this.preparedBagGroup = this.buildKraftPastryBagMesh(1.02);
     this.preparedBagGroup.visible = false;
     this.preparedPastryStageGroup.add(this.preparedBagGroup);
-
-    // Phase 0.4: Subtle pulsing warm amber ring highlight signaling tap-to-return-to-showcase
-    this.pastryReturnRingMat = new THREE.MeshBasicMaterial({
-      color: 0xf5a623,
-      transparent: true,
-      opacity: 0.65,
-      side: THREE.DoubleSide,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-    });
-    this.pastryReturnRingMesh = new THREE.Mesh(
-      new THREE.RingGeometry(0.086, 0.114, 28),
-      this.pastryReturnRingMat
-    );
-    this.pastryReturnRingMesh.rotation.x = -Math.PI / 2;
-    this.pastryReturnRingMesh.position.y = 0.004;
-    this.preparedPastryStageGroup.add(this.pastryReturnRingMesh);
 
     // Phase A.1: Aligned unobstructed touch collider centered directly over the Pastry Serving Plate
     const plateHit = new THREE.Mesh(
@@ -13745,9 +13639,6 @@ export class KlasikCafeScene3D {
           ).ready
       );
     this.isServeCupClickable = readyToServe;
-    if (this.serveReadyHaloMesh) {
-      this.serveReadyHaloMesh.visible = readyToServe;
-    }
 
     // Phase 1.3 & 6: Stage prepared Pastry beside Serve Coaster on Mini Porcelain Plate (dine-in) or Kraft Paper Bag (takeout/delivery)!
     if (this.preparedPastryStageGroup && this.preparedPlateGroup && this.preparedBagGroup) {
@@ -15149,13 +15040,7 @@ export class KlasikCafeScene3D {
     this.updateDynamicCupShaderLiquid(dt);
     this.updateBaristaStepChoreography(dt);
 
-    // 1b. Phase 0.4 & 1.3 Clickable Serving Pastry Plate Reverse-Arc Return + Subtle Pulsing Amber Ring
-    if (this.pastryReturnRingMesh && this.pastryReturnRingMat && this.preparedPastryStageGroup?.visible) {
-      const pulse = 0.5 + 0.5 * Math.sin(this.elapsed * 4.2);
-      this.pastryReturnRingMat.opacity = 0.35 + pulse * 0.42;
-      const ringScale = 0.96 + pulse * 0.08;
-      this.pastryReturnRingMesh.scale.setScalar(ringScale);
-    }
+    // 1b. Clickable Serving Pastry Plate Reverse-Arc Return
     if (this.pastryReturnAnim.active && this.preparedPastryStageGroup) {
       this.pastryReturnAnim.elapsed += dt;
       const u = Math.min(1, this.pastryReturnAnim.elapsed / this.pastryReturnAnim.duration);
@@ -15568,46 +15453,28 @@ export class KlasikCafeScene3D {
       ? `syrup-${effectiveSyrup}`
       : nextStep.toolKey;
 
-    // Pulse golden-emerald Serve-Ready Halo around clickable cup (visible even in Realism Mode!)
-    if (this.serveReadyHaloMesh && this.serveReadyHaloMat) {
-      if (this.isServeCupClickable) {
-        const pulse = 0.5 + 0.5 * Math.sin(this.elapsed * 5.2);
-        this.serveReadyHaloMesh.visible = true;
-        this.serveReadyHaloMat.opacity = 0.36 + pulse * 0.42;
-        this.serveReadyHaloMat.color.setHex(pulse > 0.5 ? 0x34d399 : 0xfbbf24);
-        this.serveReadyHaloMesh.scale.setScalar(0.94 + pulse * 0.14);
-      } else {
-        this.serveReadyHaloMesh.visible = false;
-      }
-    }
-
-    // Pulse Pastry Display Case shelf halos AND elevated 3D golden diamond beacons when customer requests a pastry
+    // Pulse Pastry Display Case elevated 3D golden diamond beacons when customer requests a pastry
     const neededPastry =
       this.gameState.phase === 'playing' &&
       pinnedOrder?.requestedPastry &&
       this.gameState.preparedPastry !== pinnedOrder.requestedPastry
         ? pinnedOrder.requestedPastry
         : null;
-    for (const [pid, hMat] of this.pastryCaseHaloMats.entries()) {
+    for (const [pid, beacon] of this.pastryCaseBeaconGroups.entries()) {
       const isNeeded = pid === neededPastry && !this.gameState.realismMode;
-      const beacon = this.pastryCaseBeaconGroups.get(pid);
       if (isNeeded) {
         const pulse = 0.5 + 0.5 * Math.sin(this.elapsed * 4.8);
-        hMat.opacity = 0.42 + pulse * 0.46;
-        if (beacon) {
-          beacon.visible = true;
-          beacon.position.y = 0.098 + Math.sin(this.elapsed * 5.2) * 0.016;
-          beacon.rotation.y = this.elapsed * 2.4;
-          const bScale = 0.94 + pulse * 0.16;
-          beacon.scale.setScalar(bScale);
-        }
+        beacon.visible = true;
+        beacon.position.y = 0.098 + Math.sin(this.elapsed * 5.2) * 0.016;
+        beacon.rotation.y = this.elapsed * 2.4;
+        const bScale = 0.94 + pulse * 0.16;
+        beacon.scale.setScalar(bScale);
       } else {
-        hMat.opacity = 0.0;
-        if (beacon) beacon.visible = false;
+        beacon.visible = false;
       }
     }
 
-    // Pulse Station 3 Matte-Black Cup Organizer slot halo & overhead golden diamond beacon
+    // Pulse Station 3 Matte-Black Cup Organizer overhead golden diamond beacon
     // (brighter & faster when anti-stuck auto-jump prompt is active!)
     const hasAcceptedCupOrder = Boolean(pinnedOrder && pinnedOrder.orderAccepted);
     const needsCupPick =
@@ -15627,14 +15494,11 @@ export class KlasikCafeScene3D {
       if (isTargetSlot) {
         const speed = isUrgentCupPulse ? 8.2 : 4.4;
         const pulse = 0.5 + 0.5 * Math.sin(this.elapsed * speed);
-        slot.haloMat.opacity = (isUrgentCupPulse ? 0.55 : 0.34) + pulse * 0.42;
-        slot.haloMat.color.setHex(isUrgentCupPulse ? 0xf59e0b : 0xfcd34d);
         slot.beaconGroup.visible = true;
         slot.beaconGroup.position.y = 0.285 + Math.sin(this.elapsed * speed) * 0.018;
         slot.beaconGroup.rotation.y = this.elapsed * (isUrgentCupPulse ? 3.8 : 2.2);
         slot.beaconGroup.scale.setScalar(1.0 + pulse * (isUrgentCupPulse ? 0.3 : 0.16));
       } else {
-        slot.haloMat.opacity = 0.0;
         slot.beaconGroup.visible = false;
       }
     }
@@ -15806,7 +15670,7 @@ export class KlasikCafeScene3D {
       'syrup-caramel': [1.78, 1.39, 0.18],
       'syrup-chocolate': [1.9, 1.39, 0.18],
       'syrup-matcha': [1.96, 1.2, 0.38],
-      serve: [-1.32, 1.26, 0.34],
+      serve: [SERVE_COASTER_POS.x, 1.26, SERVE_COASTER_POS.z],
     };
 
     const showGuidedBeacon =
@@ -15816,9 +15680,10 @@ export class KlasikCafeScene3D {
       Boolean(recommendedToolKey && haloCoords[recommendedToolKey]);
 
     if (
-      this.stepHaloGroup &&
-      this.stepHaloGlowMat &&
-      this.stepHaloRingMat &&
+      this.stepTriangleGroup &&
+      this.stepTriangleCoreMat &&
+      this.stepTriangleGlowMat &&
+      this.stepTriangleRingMat &&
       showGuidedBeacon &&
       recommendedToolKey
     ) {
@@ -15826,46 +15691,30 @@ export class KlasikCafeScene3D {
       const isRinseError = Boolean(nextStep.isError);
       const pulseSpeed = isRinseError ? 7.2 : 4.6;
       const pulseWave = Math.sin(this.elapsed * pulseSpeed) * 0.5 + 0.5;
+      const bobY = Math.sin(this.elapsed * (isRinseError ? 7.8 : 5.2)) * 0.026;
 
-      this.stepHaloGroup.visible = true;
-      this.stepHaloGroup.position.set(hx, 1.005, hz);
-      this.stepHaloRingMat.color.setHex(isRinseError ? 0xf43f5e : 0xfbbf24);
-      this.stepHaloGlowMat.opacity = 0.44 + pulseWave * 0.38;
-      this.stepHaloRingMat.opacity = 0.58 + pulseWave * 0.34;
-      const haloScale = 1.06 + pulseWave * 0.14;
-      this.stepHaloGroup.scale.setScalar(haloScale);
+      this.stepTriangleGroup.visible = true;
+      this.stepTriangleGroup.position.set(hx, topY + 0.105 + bobY, hz);
+      this.stepTriangleGroup.rotation.y = this.elapsed * (isRinseError ? 3.2 : 2.1);
+      const triScale = 1.0 + pulseWave * 0.1;
+      this.stepTriangleGroup.scale.setScalar(triScale);
 
-      if (
-        this.stepTriangleGroup &&
-        this.stepTriangleCoreMat &&
-        this.stepTriangleGlowMat &&
-        this.stepTriangleRingMat
-      ) {
-        const bobY = Math.sin(this.elapsed * (isRinseError ? 7.8 : 5.2)) * 0.026;
-        this.stepTriangleGroup.visible = true;
-        this.stepTriangleGroup.position.set(hx, topY + 0.105 + bobY, hz);
-        this.stepTriangleGroup.rotation.y = this.elapsed * (isRinseError ? 3.2 : 2.1);
-        const triScale = 1.0 + pulseWave * 0.1;
-        this.stepTriangleGroup.scale.setScalar(triScale);
-
-        if (isRinseError) {
-          this.stepTriangleCoreMat.color.setHex(0xfb7185);
-          this.stepTriangleCoreMat.emissive.setHex(0xf43f5e);
-          this.stepTriangleCoreMat.emissiveIntensity = 1.45 + pulseWave * 0.55;
-          this.stepTriangleGlowMat.color.setHex(0xf43f5e);
-          this.stepTriangleGlowMat.opacity = 0.36 + pulseWave * 0.28;
-          this.stepTriangleRingMat.color.setHex(0xfecdd3);
-        } else {
-          this.stepTriangleCoreMat.color.setHex(0xf59e0b);
-          this.stepTriangleCoreMat.emissive.setHex(0xd97706);
-          this.stepTriangleCoreMat.emissiveIntensity = 1.05 + pulseWave * 0.48;
-          this.stepTriangleGlowMat.color.setHex(0xf59e0b);
-          this.stepTriangleGlowMat.opacity = 0.28 + pulseWave * 0.24;
-          this.stepTriangleRingMat.color.setHex(0xfde047);
-        }
+      if (isRinseError) {
+        this.stepTriangleCoreMat.color.setHex(0xfb7185);
+        this.stepTriangleCoreMat.emissive.setHex(0xf43f5e);
+        this.stepTriangleCoreMat.emissiveIntensity = 1.45 + pulseWave * 0.55;
+        this.stepTriangleGlowMat.color.setHex(0xf43f5e);
+        this.stepTriangleGlowMat.opacity = 0.36 + pulseWave * 0.28;
+        this.stepTriangleRingMat.color.setHex(0xfecdd3);
+      } else {
+        this.stepTriangleCoreMat.color.setHex(0xf59e0b);
+        this.stepTriangleCoreMat.emissive.setHex(0xd97706);
+        this.stepTriangleCoreMat.emissiveIntensity = 1.05 + pulseWave * 0.48;
+        this.stepTriangleGlowMat.color.setHex(0xf59e0b);
+        this.stepTriangleGlowMat.opacity = 0.28 + pulseWave * 0.24;
+        this.stepTriangleRingMat.color.setHex(0xfde047);
       }
     } else {
-      if (this.stepHaloGroup) this.stepHaloGroup.visible = false;
       if (this.stepTriangleGroup) this.stepTriangleGroup.visible = false;
     }
 
@@ -17733,15 +17582,12 @@ export class KlasikCafeScene3D {
     this.latteArtTexture?.dispose();
     this.floatingBadgeTexture?.dispose();
     this.pickupSpeechTexture?.dispose();
-    this.stepHaloTexture?.dispose();
     this.miataLicenseTexture?.dispose();
     this.posScreenTexture?.dispose();
     this.roadAsphaltTexture?.dispose();
     this.windowRainTexture?.dispose();
     this.ticketTextures.forEach((t) => t.dispose());
     this.ticketGlowMats.forEach((m) => m.dispose());
-    this.serveReadyHaloMat?.dispose();
-    this.pastryCaseHaloMats.forEach((m) => m.dispose());
     this.interiorDecorRig?.dispose();
     this.disposeAllDeliveryScooters();
     this.counterAudioProps?.dispose();

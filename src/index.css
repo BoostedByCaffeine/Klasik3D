@@ -67,7 +67,7 @@
     color: #F4F4F5;
     overflow: hidden;
     overscroll-behavior: none;
-    touch-action: none;
+    touch-action: manipulation;
     margin: 0;
     padding: 0;
     -webkit-user-select: none;
@@ -147,7 +147,33 @@
   width: 100%;
   height: 100%;
   overflow: hidden;
+  touch-action: none;
   background-color: #09090B;
+}
+
+/* Native touch-pan scrolling for Android Chrome, Capacitor APK WebViews, iOS Safari & PWAs */
+.touch-scroll-y,
+.overflow-y-auto {
+  overscroll-behavior-y: contain;
+  touch-action: pan-y;
+  -webkit-overflow-scrolling: touch;
+}
+
+.touch-scroll-x,
+.overflow-x-auto {
+  overscroll-behavior-x: contain;
+  touch-action: pan-x;
+  -webkit-overflow-scrolling: touch;
+}
+
+.touch-scroll-y {
+  overflow-y: auto;
+  min-height: 0;
+}
+
+.touch-scroll-x {
+  overflow-x: auto;
+  min-width: 0;
 }
 
 /* Safe-area padding helper applied ONLY to HUD/Title controls so notches, Dynamic Island & gesture bars stay clear */

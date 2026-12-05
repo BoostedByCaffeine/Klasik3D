@@ -99,6 +99,7 @@ import { triggerBaristaHaptic, triggerChampyPurrHaptic } from './game/haptics';
 import { soundEngine } from './game/sound';
 import { spotifyManager, SpotifyVinylState } from './game/spotifyManager';
 import { readWindowIosViewport } from './game/iosViewport';
+import { getAdjacentStationInSequence } from './game/hudLayout';
 import {
   TutorialStatus,
   markDeveloperNoteSeen,
@@ -2179,12 +2180,10 @@ export default function App() {
       else if (e.code === 'Digit7') handleSelectStation(7);
       else if (e.code === 'KeyA' || e.code === 'ArrowLeft') {
         const cur = gameStateRef.current.activeStation;
-        const prevSt = (cur > 1 ? cur - 1 : 7) as BaristaStationId;
-        handleSelectStation(prevSt);
+        handleSelectStation(getAdjacentStationInSequence(cur, -1));
       } else if (e.code === 'KeyD' || e.code === 'ArrowRight') {
         const cur = gameStateRef.current.activeStation;
-        const nextSt = (cur < 7 ? cur + 1 : 1) as BaristaStationId;
-        handleSelectStation(nextSt);
+        handleSelectStation(getAdjacentStationInSequence(cur, 1));
       } else if (e.code === 'Space') {
         if (gameStateRef.current.realismMode || activeModal) return;
         e.preventDefault();

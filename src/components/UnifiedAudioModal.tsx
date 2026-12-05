@@ -104,7 +104,7 @@ export const UnifiedAudioModal: React.FC<UnifiedAudioModalProps> = ({
       aria-labelledby="unified-audio-title"
       data-testid="unified-audio-modal"
     >
-      <div className="w-full max-w-2xl rounded-2xl bg-[#09090B]/94 border border-white/15 shadow-[0_24px_60px_-12px_rgba(0,0,0,0.9)] backdrop-blur-xl p-3 sm:p-4 flex flex-col gap-2.5 max-h-full text-white">
+      <div className="w-full max-w-2xl rounded-2xl bg-[#09090B]/94 border border-white/15 shadow-[0_24px_60px_-12px_rgba(0,0,0,0.9)] backdrop-blur-xl p-3 sm:p-4 flex flex-col gap-2.5 max-h-full overflow-hidden text-white">
         {/* Header + Mode Selector */}
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-2 shrink-0">
           <div className="flex items-center gap-2 min-w-0">

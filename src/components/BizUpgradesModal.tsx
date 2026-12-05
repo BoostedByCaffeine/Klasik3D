@@ -184,7 +184,7 @@ export const BizUpgradesModal: React.FC<BizUpgradesModalProps> = ({
       aria-modal="true"
       aria-labelledby="upgrades-modal-title"
     >
-      <div className="w-full max-w-3xl glass-modal rounded-2xl p-3.5 sm:p-5 space-y-3 max-h-full flex flex-col">
+      <div className="w-full max-w-3xl glass-modal rounded-2xl p-3 sm:p-5 space-y-2.5 sm:space-y-3 max-h-full flex flex-col overflow-hidden">
         {/* Header */}
         <div className="flex items-center justify-between border-b border-white/12 pb-2.5 shrink-0 gap-2">
           <div>
@@ -216,7 +216,7 @@ export const BizUpgradesModal: React.FC<BizUpgradesModalProps> = ({
         </div>
 
         {/* Navigation Tabs (Offline Lucide Icons — wraps cleanly so all 7 tabs stay visible) */}
-        <div className="flex flex-wrap items-center gap-1.5 pb-1 shrink-0">
+        <div className="flex items-center gap-1.5 pb-1 shrink-0 overflow-x-auto no-scrollbar sm:flex-wrap touch-scroll-x">
           {(
             [
               { id: 'upgrades', label: `Upgrades (${upgrades.length})`, Icon: Zap },
@@ -266,7 +266,7 @@ export const BizUpgradesModal: React.FC<BizUpgradesModalProps> = ({
 
         {/* Tab 1: 14 Shop Upgrades */}
         {activeTab === 'upgrades' && (
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 overflow-y-auto pr-1">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 flex-1 min-h-0 touch-scroll-y pr-1">
             {upgrades.map((upg) => {
               const canAfford = cash >= upg.cost && !upg.purchased;
               return (
@@ -396,7 +396,7 @@ export const BizUpgradesModal: React.FC<BizUpgradesModalProps> = ({
 
         {/* Tab 1.5: 9 Outdoor Sceneries with Single-Context 3D Mini-Dioramas */}
         {activeTab === 'sceneries' && (
-          <div className="space-y-2.5 overflow-y-auto pr-1" data-testid="sceneries-shop-panel">
+          <div className="space-y-2.5 flex-1 min-h-0 touch-scroll-y pr-1" data-testid="sceneries-shop-panel">
             <div className="p-2.5 rounded-xl bg-[#18181B]/85 border border-white/12 flex flex-wrap items-center justify-between gap-2">
               <div className="text-[11px] text-white">
                 <span className="font-bold text-white">9 Living 3D Outdoor Views</span>
@@ -551,7 +551,7 @@ export const BizUpgradesModal: React.FC<BizUpgradesModalProps> = ({
 
         {/* Tab 1.6: 6 Weather-Reactive Cultural Patron Outfits with Single-Context 3D Previews */}
         {activeTab === 'patron_outfits' && (
-          <div className="space-y-2.5 overflow-y-auto pr-1" data-testid="patron-outfits-panel">
+          <div className="space-y-2.5 flex-1 min-h-0 touch-scroll-y pr-1" data-testid="patron-outfits-panel">
             <div className="p-2.5 rounded-xl bg-[#18181B]/85 border border-white/12 flex flex-wrap items-center justify-between gap-2">
               <div className="flex flex-wrap items-center gap-1.5">
                 <button
@@ -795,7 +795,7 @@ export const BizUpgradesModal: React.FC<BizUpgradesModalProps> = ({
 
         {/* Tab 2: Golden Espresso Machine ($50k Gross Income -> 2x Sale Income) & Equipment Skins */}
         {activeTab === 'equipment_skins' && (
-          <div className="space-y-3 overflow-y-auto pr-1">
+          <div className="space-y-3 flex-1 min-h-0 touch-scroll-y pr-1">
             {/* Hero Golden Espresso Machine Milestone Banner */}
             <div className="p-3.5 rounded-xl bg-gradient-to-r from-[#18181B] via-[#27272A]/80 to-[#18181B] border border-white/30 space-y-2">
               <div className="flex flex-wrap items-center justify-between gap-2">
@@ -938,7 +938,7 @@ export const BizUpgradesModal: React.FC<BizUpgradesModalProps> = ({
 
         {/* Tab 3: Customer Outfit & Style Skin Packs */}
         {activeTab === 'customer_skins' && (
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 overflow-y-auto pr-1">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 flex-1 min-h-0 touch-scroll-y pr-1">
             {customerSkinPacks.map((pack) => {
               const isEquipped = activeCustomerSkinPack === pack.id;
               const canAfford = pack.unlocked || cash >= pack.cost;
@@ -1180,7 +1180,7 @@ export const BizUpgradesModal: React.FC<BizUpgradesModalProps> = ({
           };
 
           return (
-            <div className="space-y-3 overflow-y-auto pr-1" data-testid="cafe-cats-panel">
+            <div className="space-y-3 flex-1 min-h-0 touch-scroll-y pr-1" data-testid="cafe-cats-panel">
               <div className="p-2.5 rounded-xl bg-[#18181B]/85 border border-white/12 flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
                   <Sparkles className="w-4 h-4 text-[#E4E4E7] shrink-0" strokeWidth={2.2} />
@@ -1248,7 +1248,7 @@ export const BizUpgradesModal: React.FC<BizUpgradesModalProps> = ({
             const vouchers = welcomeTrack.freeRestockVouchers ?? 0;
 
             return (
-              <div className="space-y-2.5 overflow-y-auto pr-1" data-testid="welcome-track-panel">
+              <div className="space-y-2.5 flex-1 min-h-0 touch-scroll-y pr-1" data-testid="welcome-track-panel">
                 <div className="p-2.5 rounded-xl bg-[#18181B]/90 border border-amber-400/25 flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-2">
                     <Crown className="w-4 h-4 text-amber-300 shrink-0" strokeWidth={2.2} />
@@ -1395,7 +1395,7 @@ export const BizUpgradesModal: React.FC<BizUpgradesModalProps> = ({
           }
 
           return (
-            <div className="space-y-2.5 overflow-y-auto pr-1" data-testid="daily-login-panel">
+            <div className="space-y-2.5 flex-1 min-h-0 touch-scroll-y pr-1" data-testid="daily-login-panel">
               <div className="p-2.5 rounded-xl bg-[#18181B]/85 border border-white/12 flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
                   <Gift className="w-4 h-4 text-[#E4E4E7] shrink-0" strokeWidth={2.2} />

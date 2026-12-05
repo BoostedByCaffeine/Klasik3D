@@ -60,7 +60,7 @@ export const CookieJarPasswordModal: React.FC<CookieJarPasswordModalProps> = ({
       onClick={onClose}
     >
       <div
-        className="relative w-full max-w-[348px] rounded-sm bg-[#F6F1E7] text-[#241E1A] shadow-[0_24px_60px_-14px_rgba(0,0,0,0.78)] border border-[#D8CEBC] p-2"
+        className="relative w-full max-w-[348px] max-h-full touch-scroll-y rounded-sm bg-[#F6F1E7] text-[#241E1A] shadow-[0_24px_60px_-14px_rgba(0,0,0,0.78)] border border-[#D8CEBC] p-2"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="border border-[#DFD6C5] px-5 py-4 sm:px-6 sm:py-5 space-y-4">

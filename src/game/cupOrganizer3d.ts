@@ -6,7 +6,6 @@ export interface CupOrganizerSlotRig {
   vessel: CupVesselType;
   label: string;
   slotGroup: THREE.Group;
-  haloMat: THREE.MeshBasicMaterial;
   beaconGroup: THREE.Group;
 }
 
@@ -55,7 +54,7 @@ function createSlotLabelTexture(text: string): THREE.CanvasTexture | null {
  * - Stepped satin-black acrylic chassis with 5 vertical divider walls & U-shaped front access cutouts
  * - 4 rear vertical cup columns (Hot Mug, Iced Glass, Hot To-Go, Iced To-Go)
  * - 4 front lid/coaster/straw bays visible cleanly through each U-cutout
- * - Per-slot pulsing golden halo + overhead chevron beacon for anti-stuck Station 3 guidance
+ * - Per-slot overhead chevron beacon for anti-stuck Station 3 guidance
  */
 export function buildMatteBlackCupOrganizer3D(): CupOrganizer3DRig {
   const root = new THREE.Group();
@@ -401,20 +400,6 @@ export function buildMatteBlackCupOrganizer3D(): CupOrganizer3DRig {
       }
     }
 
-    // Per-slot pulsing golden selection halo (sits around the top rim of the slot when highlighted)
-    const haloMat = new THREE.MeshBasicMaterial({
-      color: 0xfbbf24,
-      transparent: true,
-      opacity: 0,
-      side: THREE.DoubleSide,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-    });
-    const haloRing = new THREE.Mesh(new THREE.RingGeometry(0.036, 0.049, 24), haloMat);
-    haloRing.rotation.x = -Math.PI / 2;
-    haloRing.position.set(0, 0.215, cupRearZ);
-    slotGroup.add(haloRing);
-
     // Bobbing golden diamond chevron beacon overhead (visible when this slot is the active order's cup!)
     const beaconGroup = new THREE.Group();
     const diamond = new THREE.Mesh(
@@ -441,7 +426,6 @@ export function buildMatteBlackCupOrganizer3D(): CupOrganizer3DRig {
       vessel: cfg.vessel,
       label: cfg.label,
       slotGroup,
-      haloMat,
       beaconGroup,
     });
   });

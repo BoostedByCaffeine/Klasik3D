@@ -48,7 +48,7 @@ export const ShiftQuotaPromptModal: React.FC<ShiftQuotaPromptModalProps> = ({
       aria-modal="true"
       aria-labelledby="shift-quota-title"
     >
-      <div className="w-full max-w-md rounded-2xl bg-[#0B0C10]/95 border border-emerald-400/40 shadow-2xl p-5 space-y-4 text-zinc-100">
+      <div className="w-full max-w-md max-h-full touch-scroll-y rounded-2xl bg-[#0B0C10]/95 border border-emerald-400/40 shadow-2xl p-4 sm:p-5 space-y-3.5 sm:space-y-4 text-zinc-100">
         <div className="flex items-start gap-3">
           <div className="w-10 h-10 rounded-xl bg-emerald-500/18 border border-emerald-400/45 flex items-center justify-center text-emerald-300 shrink-0">
             <Award className="w-5 h-5" strokeWidth={2.2} />
@@ -144,7 +144,7 @@ export const ShiftSummaryModal: React.FC<ShiftSummaryModalProps> = ({
       aria-modal="true"
       aria-labelledby="shift-summary-title"
     >
-      <div className="w-full max-w-md rounded-2xl bg-[#0B0C10]/96 border border-white/18 shadow-2xl p-5 space-y-4 text-zinc-100">
+      <div className="w-full max-w-md max-h-full touch-scroll-y rounded-2xl bg-[#0B0C10]/96 border border-white/18 shadow-2xl p-4 sm:p-5 space-y-3.5 sm:space-y-4 text-zinc-100">
         <div className="flex items-start justify-between gap-3 border-b border-white/10 pb-3">
           <div>
             <div className="text-[10px] font-mono uppercase tracking-wider text-amber-300 font-bold flex items-center gap-1.5">

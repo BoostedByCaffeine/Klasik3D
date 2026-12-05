@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowRight,
@@ -89,6 +89,11 @@ import {
 } from '../game/marketInventory';
 import { DailyGoalProgressBar } from './DailyGoalProgressBar';
 import { buildStepPipeline, isStepChipCompleted } from './RecipeMenuModal';
+import {
+  BOTTOM_STATION_SEQUENCE,
+  computeScrollFadeState,
+  getAdjacentStationInSequence,
+} from '../game/hudLayout';
 
 interface HudOverlayProps {
   gameState: KlasikGameState;
@@ -217,6 +222,52 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
   const [topMenuOpen, setTopMenuOpen] = useState(false);
   const [confirmBetaToggle, setConfirmBetaToggle] = useState(false);
   const [isCupPromptPulsing, setIsCupPromptPulsing] = useState(false);
+  const [isCompactMobile, setIsCompactMobile] = useState(() =>
+    typeof window !== 'undefined' ? window.innerHeight <= 540 || window.innerWidth < 768 : false
+  );
+  const [sidenavExpanded, setSidenavExpanded] = useState(true);
+  const topMenuScrollRef = useRef<HTMLDivElement | null>(null);
+  const [topMenuFade, setTopMenuFade] = useState({
+    isScrollable: false,
+    canScrollUp: false,
+    canScrollDown: false,
+  });
+
+  const updateTopMenuFade = useCallback(() => {
+    const el = topMenuScrollRef.current;
+    if (!el) return;
+    setTopMenuFade(computeScrollFadeState(el.scrollTop, el.clientHeight, el.scrollHeight));
+  }, []);
+
+  useEffect(() => {
+    const onResize = () => {
+      const compact = window.innerHeight <= 540 || window.innerWidth < 768;
+      setIsCompactMobile(compact);
+      if (!compact) setSidenavExpanded(true);
+      updateTopMenuFade();
+    };
+    window.addEventListener('resize', onResize);
+    window.addEventListener('orientationchange', onResize);
+    return () => {
+      window.removeEventListener('resize', onResize);
+      window.removeEventListener('orientationchange', onResize);
+    };
+  }, [updateTopMenuFade]);
+
+  useEffect(() => {
+    if (!topMenuOpen) return;
+    const raf = window.requestAnimationFrame(updateTopMenuFade);
+    const el = topMenuScrollRef.current;
+    const ro =
+      typeof ResizeObserver !== 'undefined' && el
+        ? new ResizeObserver(() => updateTopMenuFade())
+        : null;
+    if (ro && el) ro.observe(el);
+    return () => {
+      window.cancelAnimationFrame(raf);
+      ro?.disconnect();
+    };
+  }, [topMenuOpen, confirmBetaToggle, betaInventory?.enabled, updateTopMenuFade]);
 
   useEffect(() => {
     const until = gameState.cupPromptPulseUntilMs ?? 0;
@@ -332,17 +383,11 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
     STATION_TABS.find((s) => s.id === gameState.activeStation) || STATION_TABS[2];
 
   const handlePrevStation = () => {
-    const prevSt = (
-      gameState.activeStation > 1 ? gameState.activeStation - 1 : 7
-    ) as BaristaStationId;
-    onSelectStation(prevSt);
+    onSelectStation(getAdjacentStationInSequence(gameState.activeStation, -1));
   };
 
   const handleNextStation = () => {
-    const nextSt = (
-      gameState.activeStation < 7 ? gameState.activeStation + 1 : 1
-    ) as BaristaStationId;
-    onSelectStation(nextSt);
+    onSelectStation(getAdjacentStationInSequence(gameState.activeStation, 1));
   };
 
   const handleToggleGraphics = () => {
@@ -761,12 +806,44 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
           </div>
         </div>
 
-        {/* Consolidated Top Navigation Menu Drawer */}
+        {/* Consolidated Top Navigation Menu Drawer (Viewport-clamped + native Android/iOS touch scroll + fade hint) */}
         {topMenuOpen && (
           <div
             data-testid="top-navigation-menu-drawer"
-            className="pointer-events-auto self-end mr-2 mt-1 w-[320px] sm:w-[460px] glass-panel rounded-xl p-2.5 grid grid-cols-2 sm:grid-cols-3 gap-1.5 z-30"
+            role="dialog"
+            aria-label="Cafe Menu"
+            className="pointer-events-auto absolute top-[2.6rem] sm:top-[2.85rem] right-2 w-[min(324px,calc(100vw-1rem))] sm:w-[464px] max-h-[calc(var(--app-vh,100dvh)-var(--safe-top,0px)-var(--safe-bottom,0px)-6.5rem)] glass-panel rounded-xl flex flex-col overflow-hidden z-30 shadow-2xl"
           >
+            {/* Sticky Drawer Header */}
+            <div className="shrink-0 flex items-center justify-between gap-2 px-3 py-1.5 border-b border-white/10 bg-[#09090B]/88">
+              <div className="flex items-center gap-1.5 min-w-0">
+                <Menu className="w-3.5 h-3.5 text-[#E4E4E7] shrink-0" strokeWidth={2.2} />
+                <span className="text-[11px] font-bold uppercase tracking-wider text-white truncate">
+                  Cafe Menu
+                </span>
+              </div>
+              <button
+                type="button"
+                data-testid="btn-close-top-menu"
+                onClick={() => {
+                  setTopMenuOpen(false);
+                  setConfirmBetaToggle(false);
+                }}
+                className="w-6 h-6 rounded-md bg-white/10 hover:bg-white/20 text-[#E4E4E7] hover:text-white flex items-center justify-center cursor-pointer shrink-0"
+                aria-label="Close Cafe Menu"
+              >
+                <X className="w-3.5 h-3.5" strokeWidth={2.4} />
+              </button>
+            </div>
+
+            {/* Scrollable Body Wrapper with Dynamic Bottom Fade Hint */}
+            <div className="relative flex-1 min-h-0 flex flex-col overflow-hidden">
+              <div
+                ref={topMenuScrollRef}
+                data-testid="top-menu-scroll-body"
+                onScroll={updateTopMenuFade}
+                className="flex-1 min-h-0 touch-scroll-y p-2.5 grid grid-cols-2 sm:grid-cols-3 gap-1.5"
+              >
             {/* 1. 3-Tier Graphics Cycle (LOW -> MED -> MAX) */}
             <button
               type="button"
@@ -1106,9 +1183,24 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
               </span>
             </button>
 
-            <div className="col-span-2 sm:col-span-3 pt-1 mt-0.5 border-t border-white/10 flex items-center justify-between px-1 text-[10px] font-mono text-[#71717A]">
-              <span>Klasik 3D · BoostedByCaffeine Studios</span>
-              <span data-testid="hud-menu-version-badge">{formatAppVersionBadge()}</span>
+                <div className="col-span-2 sm:col-span-3 pt-1 mt-0.5 border-t border-white/10 flex items-center justify-between px-1 text-[10px] font-mono text-[#71717A]">
+                  <span>Klasik 3D · BoostedByCaffeine Studios</span>
+                  <span data-testid="hud-menu-version-badge">{formatAppVersionBadge()}</span>
+                </div>
+              </div>
+
+              {topMenuFade.canScrollDown && (
+                <div
+                  data-testid="top-menu-scroll-hint"
+                  aria-hidden="true"
+                  className="pointer-events-none absolute inset-x-0 bottom-0 h-9 bg-gradient-to-t from-[#09090B] via-[#09090B]/88 to-transparent flex items-end justify-center pb-1"
+                >
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-white/10 border border-white/15 text-[9px] font-mono font-semibold text-zinc-200">
+                    <ChevronDown className="w-3 h-3 animate-bounce" strokeWidth={2.4} />
+                    <span>Scroll for more</span>
+                  </span>
+                </div>
+              )}
             </div>
           </div>
         )}
@@ -1662,6 +1754,131 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
         </div>
       </div>
 
+      {/* 1.5. VERTICAL LEFT SIDENAV RAIL (Forms L-Shape above Bottom Station Nav: Cats, Outside, Audio, Phone) */}
+      <div
+        className="flex-1 min-h-0 relative w-full pointer-events-none flex items-end justify-start pb-1.5"
+        style={{ paddingLeft: 'max(0.4rem, var(--safe-left, 0px))' }}
+      >
+        <div className="pointer-events-none flex items-center gap-1">
+          {(!isCompactMobile || sidenavExpanded) && (
+            <nav
+              data-testid="hud-left-sidenav"
+              aria-label="Cafe Quick Utilities"
+              className="pointer-events-auto glass-panel rounded-2xl p-1 flex flex-col items-center gap-1 shadow-xl"
+            >
+              {/* 1. Cats */}
+              <button
+                type="button"
+                data-testid="btn-open-cat-station"
+                onClick={onOpenCatStation}
+                className="relative w-[46px] sm:w-[50px] py-1.5 px-1 rounded-xl border bg-[#09090B]/80 hover:bg-[#18181B]/95 border-white/14 hover:border-white/35 text-[#A1A1AA] hover:text-white flex flex-col items-center justify-center gap-0.5 cursor-pointer transition-all shrink-0"
+                title={`Visit ${equippedCat.name} · Pet, Comb, Feed Treats & Customize Wardrobe`}
+                aria-label={`Open Cat Station (${equippedCat.name})`}
+              >
+                <Cat className="w-3.5 h-3.5 shrink-0" strokeWidth={2.2} />
+                <span className="text-[8.5px] sm:text-[9px] font-bold uppercase tracking-wider leading-none">
+                  Cats
+                </span>
+                {hasUnseenCatUnlock && (
+                  <span
+                    data-testid="cat-unlock-badge-dot"
+                    className="w-2 h-2 rounded-full bg-white border border-[#09090B] absolute -top-0.5 -right-0.5"
+                    aria-label="New cat or cosmetic unlocked"
+                  />
+                )}
+              </button>
+
+              {/* 2. Outside */}
+              <button
+                type="button"
+                data-testid="btn-open-go-outside"
+                onClick={onOpenGoOutside}
+                className="relative w-[46px] sm:w-[50px] py-1.5 px-1 rounded-xl border bg-[#09090B]/80 hover:bg-[#18181B]/95 border-white/14 hover:border-white/35 text-[#A1A1AA] hover:text-white flex flex-col items-center justify-center gap-0.5 cursor-pointer transition-all shrink-0"
+                title="Step Outside to Scenic Overlook (Mood Paused)"
+                aria-label="Go Outside Scenic Overlook"
+              >
+                <DoorOpen className="w-3.5 h-3.5 shrink-0" strokeWidth={2.2} />
+                <span className="text-[8.5px] sm:text-[9px] font-bold uppercase tracking-wider leading-none">
+                  Outside
+                </span>
+              </button>
+
+              {/* 3. Audio (Station 7) */}
+              <button
+                type="button"
+                data-testid="pill-station-7"
+                onClick={() => onSelectStation(7)}
+                className={`relative w-[46px] sm:w-[50px] py-1.5 px-1 rounded-xl border flex flex-col items-center justify-center gap-0.5 cursor-pointer transition-transform shrink-0 ${
+                  gameState.activeStation === 7
+                    ? 'hud-platinum-pill'
+                    : 'bg-[#09090B]/80 hover:bg-[#18181B]/95 border-white/14 hover:border-white/35 text-[#A1A1AA] hover:text-white'
+                }`}
+                title="Audio Deck (Station 7)"
+                aria-label="Audio Station"
+                aria-pressed={gameState.activeStation === 7}
+              >
+                <Disc3
+                  className={`w-3.5 h-3.5 shrink-0 ${
+                    audioSnapshot.isPlaying ? 'animate-spin' : ''
+                  }`}
+                  strokeWidth={2.2}
+                />
+                <span className="text-[8.5px] sm:text-[9px] font-bold uppercase tracking-wider leading-none">
+                  Audio
+                </span>
+              </button>
+
+              {/* 4. Phone (Beta Market Supply Phone) */}
+              {betaEnabled && (
+                <button
+                  type="button"
+                  data-testid="pill-station-phone"
+                  onClick={() => onOpenSupplierApp?.(lowStockCats[0] ?? null)}
+                  className={`relative w-[46px] sm:w-[50px] py-1.5 px-1 rounded-xl border flex flex-col items-center justify-center gap-0.5 cursor-pointer transition-all shrink-0 ${
+                    crateWaiting
+                      ? 'bg-emerald-500/20 hover:bg-emerald-500/30 border-emerald-400/50 text-emerald-200'
+                      : lowStockCats.length > 0
+                      ? 'bg-amber-500/18 hover:bg-amber-500/28 border-amber-400/50 text-amber-200'
+                      : 'bg-[#09090B]/80 hover:bg-[#18181B]/95 border-white/14 hover:border-white/35 text-[#A1A1AA] hover:text-white'
+                  }`}
+                  title="Open Barista Supply Phone Station (Online Orders)"
+                  aria-label="Supply Phone Station"
+                >
+                  <Smartphone className="w-3.5 h-3.5 shrink-0" strokeWidth={2.2} />
+                  <span className="text-[8.5px] sm:text-[9px] font-bold uppercase tracking-wider leading-none">
+                    Phone
+                  </span>
+                </button>
+              )}
+            </nav>
+          )}
+
+          {/* Mobile Collapsible Rail Toggle */}
+          {isCompactMobile && (
+            <button
+              type="button"
+              data-testid="btn-toggle-hud-sidenav"
+              aria-expanded={sidenavExpanded}
+              aria-label={sidenavExpanded ? 'Collapse Quick Utilities' : 'Expand Quick Utilities'}
+              title={sidenavExpanded ? 'Hide Side Rail' : 'Show Cats, Outside, Audio & Phone'}
+              onClick={() => setSidenavExpanded((prev) => !prev)}
+              className={`pointer-events-auto glass-panel rounded-xl border border-white/20 text-[#E4E4E7] hover:text-white flex items-center justify-center cursor-pointer transition-all shadow-lg ${
+                sidenavExpanded ? 'w-6 h-10' : 'px-1.5 h-10 gap-0.5'
+              }`}
+            >
+              {sidenavExpanded ? (
+                <ChevronLeft className="w-3.5 h-3.5 shrink-0" strokeWidth={2.4} />
+              ) : (
+                <>
+                  <ChevronRight className="w-3.5 h-3.5 shrink-0" strokeWidth={2.4} />
+                  <span className="text-[9px] font-bold uppercase tracking-wider">Rail</span>
+                </>
+              )}
+            </button>
+          )}
+        </div>
+      </div>
+
       {/* 2. BOTTOM DOCK WRAPPER (Dedicated Station 3 Cup Selector & Swap Banner anchored cleanly above bottom bar) */}
       <div className="w-full flex flex-col items-center shrink-0 pointer-events-none">
         {/* Dedicated Cup Station Selector Strip (shown on Station 3 or when swapping a mismatched cup) */}
@@ -1781,39 +1998,44 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
         <div
           className="pointer-events-auto min-h-9 sm:min-h-10 w-full glass-panel !rounded-none !border-x-0 !border-b-0 hud-bottom-safe flex items-center justify-between gap-2 overflow-x-auto no-scrollbar shrink-0"
         >
-        {/* Left Side: Direct-Access Icon + Label Station Pill Bar (Brushed Platinum Active Pill) */}
+        {/* Left Side: Ordered 6-Station Bottom Nav (Orders -> Pastry -> Cup -> Brew -> Milk -> Serve) forming L-shape with Left Sidenav */}
         <div
           data-testid="station-switcher-pill"
-          className="inline-flex items-center gap-1 overflow-x-auto no-scrollbar py-0.5 shrink-0"
+          className={`inline-flex items-center gap-1 overflow-x-auto no-scrollbar touch-scroll-x py-0.5 shrink-0 transition-[margin] duration-150 ${
+            !isCompactMobile || sidenavExpanded ? 'ml-[54px] sm:ml-[60px]' : 'ml-0'
+          }`}
           role="group"
-          aria-label="Barista Stations & Cafe Views"
+          aria-label="Barista Stations"
         >
-          {(
-            [
-              { id: 1 as BaristaStationId, label: 'Pastry', Icon: Croissant, testId: 'pill-station-1' },
-              { id: 2 as BaristaStationId, label: 'Orders', Icon: ReceiptText, testId: 'pill-station-2' },
-              { id: 3 as BaristaStationId, label: 'Cups', Icon: CupSoda, testId: 'pill-station-3' },
-              { id: 4 as BaristaStationId, label: 'Brew', Icon: Coffee, testId: 'pill-station-4' },
-              { id: 5 as BaristaStationId, label: 'Milk', Icon: Milk, testId: 'pill-station-5' },
-              { id: 6 as BaristaStationId, label: 'Serve', Icon: Bell, testId: 'pill-station-6' },
-            ] as const
-          ).map((st) => {
-            const Icon = st.Icon;
-            const isActive = gameState.activeStation === st.id;
+          {BOTTOM_STATION_SEQUENCE.map((stationId) => {
+            const stationMeta =
+              stationId === 2
+                ? { id: 2 as BaristaStationId, label: 'Orders', Icon: ReceiptText, testId: 'pill-station-2' }
+                : stationId === 1
+                ? { id: 1 as BaristaStationId, label: 'Pastry', Icon: Croissant, testId: 'pill-station-1' }
+                : stationId === 3
+                ? { id: 3 as BaristaStationId, label: 'Cup', Icon: CupSoda, testId: 'pill-station-3' }
+                : stationId === 4
+                ? { id: 4 as BaristaStationId, label: 'Brew', Icon: Coffee, testId: 'pill-station-4' }
+                : stationId === 5
+                ? { id: 5 as BaristaStationId, label: 'Milk', Icon: Milk, testId: 'pill-station-5' }
+                : { id: 6 as BaristaStationId, label: 'Serve', Icon: Bell, testId: 'pill-station-6' };
+            const Icon = stationMeta.Icon;
+            const isActive = gameState.activeStation === stationMeta.id;
             const isRecommended =
               !isRealismMode &&
               Boolean(targetRecipe) &&
-              nextStep.station === st.id &&
+              nextStep.station === stationMeta.id &&
               !isActive;
             const isCupAttention =
-              st.id === 3 && isCupPromptPulsing && !cup.selectedVessel;
+              stationMeta.id === 3 && isCupPromptPulsing && !cup.selectedVessel;
             return (
               <button
-                key={st.id}
+                key={stationMeta.id}
                 type="button"
-                data-testid={st.testId}
-                onClick={() => onSelectStation(st.id)}
-                className={`relative min-w-[44px] sm:min-w-[48px] px-1.5 py-1 rounded-xl border flex flex-col items-center justify-center gap-0.5 cursor-pointer transition-transform shrink-0 ${
+                data-testid={stationMeta.testId}
+                onClick={() => onSelectStation(stationMeta.id)}
+                className={`relative min-w-[44px] sm:min-w-[50px] px-1.5 py-1 rounded-xl border flex flex-col items-center justify-center gap-0.5 cursor-pointer transition-transform shrink-0 ${
                   isCupAttention
                     ? 'bg-amber-400/25 border-amber-300 text-amber-100 ring-2 ring-amber-400/80 animate-pulse'
                     : isActive
@@ -1822,13 +2044,13 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
                     ? 'bg-white/[0.12] hover:bg-white/[0.18] border-white/45 text-white'
                     : 'bg-[#09090B]/78 hover:bg-[#18181B]/92 border-white/14 text-[#A1A1AA] hover:text-white'
                 }`}
-                title={`${st.label} (Station ${st.id})`}
-                aria-label={`${st.label} Station`}
+                title={`${stationMeta.label} (Station ${stationMeta.id})`}
+                aria-label={`${stationMeta.label} Station`}
                 aria-pressed={isActive}
               >
                 <Icon className="w-3.5 h-3.5 shrink-0" strokeWidth={2.2} />
                 <span className="text-[8.5px] sm:text-[9px] font-bold uppercase tracking-wider leading-none">
-                  {st.label}
+                  {stationMeta.label}
                 </span>
                 {isRecommended && (
                   <span
@@ -1839,91 +2061,6 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
               </button>
             );
           })}
-
-          {/* Direct Cat Station Pill */}
-          <button
-            type="button"
-            data-testid="btn-open-cat-station"
-            onClick={onOpenCatStation}
-            className="relative min-w-[44px] sm:min-w-[48px] px-1.5 py-1 rounded-xl border bg-[#09090B]/78 hover:bg-[#18181B]/92 border-white/14 hover:border-white/35 text-[#A1A1AA] hover:text-white flex flex-col items-center justify-center gap-0.5 cursor-pointer transition-all shrink-0"
-            title={`Visit ${equippedCat.name} · Pet, Comb, Feed Treats & Customize Wardrobe`}
-            aria-label={`Open Cat Station (${equippedCat.name})`}
-          >
-            <Cat className="w-3.5 h-3.5 shrink-0" strokeWidth={2.2} />
-            <span className="text-[8.5px] sm:text-[9px] font-bold uppercase tracking-wider leading-none">
-              Cats
-            </span>
-            {hasUnseenCatUnlock && (
-              <span
-                data-testid="cat-unlock-badge-dot"
-                className="w-2 h-2 rounded-full bg-white border border-[#09090B] absolute -top-0.5 -right-0.5"
-                aria-label="New cat or cosmetic unlocked"
-              />
-            )}
-          </button>
-
-          {/* Direct Go Outside Scenic Overlook Pill */}
-          <button
-            type="button"
-            data-testid="btn-open-go-outside"
-            onClick={onOpenGoOutside}
-            className="relative min-w-[44px] sm:min-w-[50px] px-1.5 py-1 rounded-xl border bg-[#09090B]/78 hover:bg-[#18181B]/92 border-white/14 hover:border-white/35 text-[#A1A1AA] hover:text-white flex flex-col items-center justify-center gap-0.5 cursor-pointer transition-all shrink-0"
-            title="Step Outside to Scenic Overlook (Mood Paused)"
-            aria-label="Go Outside Scenic Overlook"
-          >
-            <DoorOpen className="w-3.5 h-3.5 shrink-0" strokeWidth={2.2} />
-            <span className="text-[8.5px] sm:text-[9px] font-bold uppercase tracking-wider leading-none">
-              Outside
-            </span>
-          </button>
-
-          {/* Direct Audio Deck (Station 7) Pill */}
-          <button
-            type="button"
-            data-testid="pill-station-7"
-            onClick={() => onSelectStation(7)}
-            className={`relative min-w-[44px] sm:min-w-[48px] px-1.5 py-1 rounded-xl border flex flex-col items-center justify-center gap-0.5 cursor-pointer transition-transform shrink-0 ${
-              gameState.activeStation === 7
-                ? 'hud-platinum-pill'
-                : 'bg-[#09090B]/78 hover:bg-[#18181B]/92 border-white/14 text-[#A1A1AA] hover:text-white'
-            }`}
-            title="Audio Deck (Station 7)"
-            aria-label="Audio Station"
-            aria-pressed={gameState.activeStation === 7}
-          >
-            <Disc3
-              className={`w-3.5 h-3.5 shrink-0 ${
-                audioSnapshot.isPlaying ? 'animate-spin' : ''
-              }`}
-              strokeWidth={2.2}
-            />
-            <span className="text-[8.5px] sm:text-[9px] font-bold uppercase tracking-wider leading-none">
-              Audio
-            </span>
-          </button>
-
-          {/* Dedicated Barista Supply Phone Station Pill (Lined up with Audio Gadgets in Beta Mode) */}
-          {betaEnabled && (
-            <button
-              type="button"
-              data-testid="pill-station-phone"
-              onClick={() => onOpenSupplierApp?.(lowStockCats[0] ?? null)}
-              className={`relative min-w-[44px] sm:min-w-[50px] px-1.5 py-1 rounded-xl border flex flex-col items-center justify-center gap-0.5 cursor-pointer transition-all shrink-0 ${
-                crateWaiting
-                  ? 'bg-emerald-500/20 hover:bg-emerald-500/30 border-emerald-400/50 text-emerald-200'
-                  : lowStockCats.length > 0
-                  ? 'bg-amber-500/18 hover:bg-amber-500/28 border-amber-400/50 text-amber-200'
-                  : 'bg-[#09090B]/78 hover:bg-[#18181B]/92 border-white/14 hover:border-white/35 text-[#A1A1AA] hover:text-white'
-              }`}
-              title="Open Barista Supply Phone Station (Online Orders)"
-              aria-label="Supply Phone Station"
-            >
-              <Smartphone className="w-3.5 h-3.5 shrink-0" strokeWidth={2.2} />
-              <span className="text-[8.5px] sm:text-[9px] font-bold uppercase tracking-wider leading-none">
-                Phone
-              </span>
-            </button>
-          )}
         </div>
 
         {/* Center: Guided One-Tap Next Step Shortcut OR Realism Mode Diegetic Indicator */}
