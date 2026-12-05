@@ -26,6 +26,10 @@ interface WalkupMarketBarProps {
   onCheckout: () => void;
   freeRestockVouchers?: number;
   onRedeemFreeRestockVoucher?: () => void;
+  collapsed?: boolean;
+  onCollapsedChange?: (next: boolean) => void;
+  hideCollapsedPill?: boolean;
+  compact?: boolean;
 }
 
 /**
@@ -43,8 +47,17 @@ export const WalkupMarketBar: React.FC<WalkupMarketBarProps> = ({
   onCheckout,
   freeRestockVouchers = 0,
   onRedeemFreeRestockVoucher,
+  collapsed: controlledCollapsed,
+  onCollapsedChange,
+  hideCollapsedPill = false,
+  compact = false,
 }) => {
-  const [collapsed, setCollapsed] = useState(false);
+  const [internalCollapsed, setInternalCollapsed] = useState(false);
+  const collapsed = controlledCollapsed !== undefined ? controlledCollapsed : internalCollapsed;
+  const setCollapsed = (next: boolean) => {
+    if (onCollapsedChange) onCollapsedChange(next);
+    else setInternalCollapsed(next);
+  };
   const theme = getMarketTheme(activeScenery);
   const quote = quoteMarketCart(
     cart,
@@ -56,6 +69,7 @@ export const WalkupMarketBar: React.FC<WalkupMarketBarProps> = ({
   const canCheckout = quote.totalPacks > 0 && cash >= quote.totalCost;
 
   if (collapsed) {
+    if (hideCollapsedPill) return null;
     return (
       <div className="pointer-events-auto flex items-center gap-2">
         <button
@@ -79,7 +93,9 @@ export const WalkupMarketBar: React.FC<WalkupMarketBarProps> = ({
   return (
     <div
       data-testid="walkup-market-bar"
-      className="pointer-events-auto w-full max-w-3xl rounded-2xl bg-[#09090B]/92 border border-white/15 px-3 py-2 shadow-2xl space-y-2"
+      className={`pointer-events-auto w-full max-w-3xl bg-[#09090B]/92 border border-white/15 shadow-2xl ${
+        compact ? 'rounded-xl px-2.5 py-1.5 space-y-1.5' : 'rounded-2xl px-3 py-2 space-y-2'
+      }`}
     >
       {/* Slim Header Line: Stall Name · 0% Delivery Fee · Regional Perk · Cash & Collapse */}
       <div className="flex items-center justify-between gap-2 text-[11px]">
@@ -87,10 +103,14 @@ export const WalkupMarketBar: React.FC<WalkupMarketBarProps> = ({
           <span className="font-bold text-white whitespace-nowrap">{theme.stallName}</span>
           <span className="text-zinc-600">·</span>
           <span className="text-emerald-300 font-medium whitespace-nowrap">0% Fee</span>
-          <span className="hidden sm:inline text-zinc-600">·</span>
-          <span className="hidden sm:inline truncate text-zinc-400">
-            {theme.regionalPerkLabel}
-          </span>
+          {!compact && (
+            <>
+              <span className="hidden sm:inline text-zinc-600">·</span>
+              <span className="hidden sm:inline truncate text-zinc-400">
+                {theme.regionalPerkLabel}
+              </span>
+            </>
+          )}
         </div>
 
         <div className="flex items-center gap-2 shrink-0">

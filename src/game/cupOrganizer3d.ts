@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import type { CupVesselType } from './rules';
-import { CUP_ORGANIZER_POS } from './baristaChoreography';
+import { CUP_ORGANIZER_POS, CUP_ORGANIZER_ROTATION_Y } from './baristaChoreography';
 
 export interface CupOrganizerSlotRig {
   vessel: CupVesselType;
@@ -61,6 +61,7 @@ export function buildMatteBlackCupOrganizer3D(): CupOrganizer3DRig {
   const root = new THREE.Group();
   root.name = 'counter_cup_organizer';
   root.position.set(CUP_ORGANIZER_POS.x, CUP_ORGANIZER_POS.y, CUP_ORGANIZER_POS.z);
+  root.rotation.y = CUP_ORGANIZER_ROTATION_Y;
 
   const W = CUP_ORGANIZER_DIMS.width;
   const D = CUP_ORGANIZER_DIMS.depth;

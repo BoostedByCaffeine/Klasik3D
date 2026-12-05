@@ -519,6 +519,16 @@ function addCounterOverhaul(
   const fascia = new THREE.Mesh(new THREE.BoxGeometry(6.78, 0.86, 0.03), fasciaMat);
   fascia.position.set(-0.525, 0.48, -0.265);
   group.add(baristaEdge, customerEdge, fascia);
+
+  // Matching West L-Shaped Cup Station Return Wing surface inlay & beveled edges (x: -3.98..-3.22, z: +1.18..+2.52)
+  const wingSurface = new THREE.Mesh(new THREE.BoxGeometry(0.76, 0.004, 1.35), topMat);
+  wingSurface.position.set(-3.60, 1.002, 1.85);
+  wingSurface.receiveShadow = true;
+  const wingInnerEdge = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.048, 1.36), trimMat);
+  wingInnerEdge.position.set(-3.21, 0.968, 1.85);
+  const wingSouthEdge = new THREE.Mesh(new THREE.BoxGeometry(0.78, 0.048, 0.03), trimMat);
+  wingSouthEdge.position.set(-3.60, 0.968, 2.53);
+  group.add(wingSurface, wingInnerEdge, wingSouthEdge);
 }
 
 /**

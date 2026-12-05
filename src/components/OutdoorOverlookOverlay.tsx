@@ -1,7 +1,9 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   ArrowLeft,
   Camera,
+  ChevronDown,
+  ChevronUp,
   CloudSnow,
   Compass,
   Eye,
@@ -28,6 +30,7 @@ import {
   MarketCart,
   getMarketTheme,
   isPhysicalMarketAvailable,
+  quoteMarketCart,
 } from '../game/marketInventory';
 import { WalkupMarketBar } from './WalkupMarketBar';
 
@@ -69,6 +72,31 @@ export const OutdoorOverlookOverlay: React.FC<OutdoorOverlookOverlayProps> = ({
   onBackInside,
 }) => {
   const [photoModeHidden, setPhotoModeHidden] = useState(false);
+  const [isCompactMobile, setIsCompactMobile] = useState<boolean>(() =>
+    typeof window !== 'undefined'
+      ? window.innerHeight <= 540 || window.innerWidth < 768
+      : false
+  );
+  const [cartCollapsed, setCartCollapsed] = useState<boolean>(() =>
+    typeof window !== 'undefined'
+      ? window.innerHeight <= 540 || window.innerWidth < 768
+      : false
+  );
+
+  useEffect(() => {
+    const onResize = () => {
+      const compact = window.innerHeight <= 540 || window.innerWidth < 768;
+      setIsCompactMobile((prev) => {
+        if (prev !== compact) {
+          setCartCollapsed(compact);
+        }
+        return compact;
+      });
+    };
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
+
   const scenerySpec = getScenerySpec(activeScenery);
   const alwaysWinter = isAlwaysWinterScenery(activeScenery);
   const betaEnabled = Boolean(betaInventory?.enabled);
@@ -80,6 +108,25 @@ export const OutdoorOverlookOverlay: React.FC<OutdoorOverlookOverlayProps> = ({
     betaEnabled &&
     activeVantage === 'market' &&
     marketTheme.accessType === 'indoor_store';
+  const showWalkupMarketControls = Boolean(
+    betaEnabled &&
+      activeVantage === 'market' &&
+      physicalMarketOpen &&
+      betaInventory &&
+      onAddWalkupPack &&
+      onClearWalkupCart &&
+      onCheckoutWalkupCart
+  );
+  const walkupQuote =
+    showWalkupMarketControls && betaInventory
+      ? quoteMarketCart(
+          walkupCart,
+          'walkup',
+          activeScenery,
+          equippedCatId,
+          betaInventory.flashSaleCategory
+        )
+      : null;
 
   const renderVantageIcon = (key: OutdoorVantageKey) => {
     if (key === 'porch') return <Home className="w-3.5 h-3.5 shrink-0" strokeWidth={2.2} />;
@@ -128,8 +175,11 @@ export const OutdoorOverlookOverlay: React.FC<OutdoorOverlookOverlayProps> = ({
 
   return (
     <div
-      className="absolute inset-0 z-30 pointer-events-none hud-safe-frame flex flex-col justify-between p-2.5 sm:p-4 overflow-hidden"
+      className={`absolute inset-0 z-30 pointer-events-none hud-safe-frame flex flex-col justify-between overflow-hidden ${
+        isCompactMobile ? 'p-2' : 'p-2.5 sm:p-4'
+      }`}
       data-testid="outdoor-overlook-overlay"
+      data-compact-mobile={isCompactMobile ? 'true' : 'false'}
     >
       {/* TOP BAR: Back Inside (+ Exit Store when inside Grocery) | Scenery Header | Mood Paused + Hide HUD */}
       <div className="flex items-start justify-between gap-2 pointer-events-none">
@@ -138,7 +188,7 @@ export const OutdoorOverlookOverlay: React.FC<OutdoorOverlookOverlayProps> = ({
             type="button"
             data-testid="btn-outdoor-back-inside"
             onClick={onBackInside}
-            className="px-3 py-1.5 rounded-xl bg-[#09090B]/88 hover:bg-[#18181B]/95 border border-white/15 hover:border-white/35 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer shadow-lg transition-colors whitespace-nowrap"
+            className="px-3 py-1.5 rounded-xl bg-[#09090B]/92 hover:bg-[#18181B] border border-white/15 hover:border-white/35 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer shadow-lg transition-colors whitespace-nowrap"
           >
             <ArrowLeft className="w-3.5 h-3.5 text-[#E4E4E7] shrink-0" strokeWidth={2.4} />
             <span>Back Inside</span>
@@ -149,7 +199,7 @@ export const OutdoorOverlookOverlay: React.FC<OutdoorOverlookOverlayProps> = ({
               type="button"
               data-testid="btn-outdoor-exit-store"
               onClick={() => onSelectVantage('porch')}
-              className="px-3 py-1.5 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/45 text-amber-200 text-xs font-bold flex items-center gap-1.5 cursor-pointer shadow-lg transition-colors whitespace-nowrap"
+              className="px-3 py-1.5 rounded-xl bg-[#09090B]/92 hover:bg-[#18181B] border border-amber-400/60 text-amber-300 hover:text-amber-200 text-xs font-bold flex items-center gap-1.5 cursor-pointer shadow-lg transition-colors whitespace-nowrap"
             >
               <Store className="w-3.5 h-3.5 shrink-0" strokeWidth={2.2} />
               <span>Exit Store</span>
@@ -160,7 +210,9 @@ export const OutdoorOverlookOverlay: React.FC<OutdoorOverlookOverlayProps> = ({
         {/* Active Scenery Header */}
         <div
           data-testid="outdoor-scenery-badge"
-          className="pointer-events-auto px-3.5 py-1.5 rounded-2xl bg-[#09090B]/86 border border-white/15 shadow-lg text-center max-w-[46%] sm:max-w-md"
+          className={`pointer-events-auto bg-[#09090B]/88 border border-white/15 shadow-lg text-center max-w-[44%] sm:max-w-md ${
+            isCompactMobile ? 'px-3 py-1 rounded-xl' : 'px-3.5 py-1.5 rounded-2xl'
+          }`}
         >
           <div className="flex items-center justify-center gap-1.5 text-xs sm:text-sm font-bold text-white glass-text-crisp truncate">
             <Compass className="w-3.5 h-3.5 text-[#E4E4E7] shrink-0" strokeWidth={2.2} />
@@ -174,20 +226,22 @@ export const OutdoorOverlookOverlay: React.FC<OutdoorOverlookOverlayProps> = ({
               </span>
             )}
           </div>
-          <div className="text-[10px] text-[#A1A1AA] truncate">
-            {isInsideMarketStore
-              ? `${marketTheme.vendorName} · ${marketTheme.vendorRoleLabel} · 0% Walk-In Fee`
-              : `${scenerySpec.subtitle} · ${scenerySpec.badgeText}${
-                  !alwaysWinter && climateState === 'winter' ? ' · Winter' : ''
-                }`}
-          </div>
+          {!isCompactMobile && (
+            <div className="text-[10px] text-[#A1A1AA] truncate">
+              {isInsideMarketStore
+                ? `${marketTheme.vendorName} · ${marketTheme.vendorRoleLabel} · 0% Walk-In Fee`
+                : `${scenerySpec.subtitle} · ${scenerySpec.badgeText}${
+                    !alwaysWinter && climateState === 'winter' ? ' · Winter' : ''
+                  }`}
+            </div>
+          )}
         </div>
 
         {/* Right Controls: Mood Paused + Hide HUD */}
         <div className="pointer-events-auto flex items-center gap-1.5 shrink-0">
           <span
             data-testid="outdoor-mood-paused-badge"
-            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-[#09090B]/86 border border-white/15 text-[10px] sm:text-[11px] font-mono font-semibold text-white shadow whitespace-nowrap"
+            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-[#09090B]/90 border border-white/15 text-[10px] sm:text-[11px] font-mono font-semibold text-white shadow whitespace-nowrap"
             title={
               waitingOrdersCount > 0
                 ? `${waitingOrdersCount} customer(s) waiting safely inside — mood timers paused`
@@ -201,7 +255,7 @@ export const OutdoorOverlookOverlay: React.FC<OutdoorOverlookOverlayProps> = ({
             type="button"
             data-testid="btn-outdoor-hide-hud"
             onClick={() => setPhotoModeHidden(true)}
-            className="px-2.5 py-1.5 rounded-xl bg-[#09090B]/88 hover:bg-[#18181B]/95 border border-white/15 hover:border-white/35 text-white text-xs font-semibold flex items-center gap-1.5 cursor-pointer shadow-lg transition-colors whitespace-nowrap"
+            className="px-2.5 py-1.5 rounded-xl bg-[#09090B]/92 hover:bg-[#18181B] border border-white/15 hover:border-white/35 text-white text-xs font-semibold flex items-center gap-1.5 cursor-pointer shadow-lg transition-colors whitespace-nowrap"
             title="Hide HUD for clean panoramic photo view"
           >
             <Camera className="w-3.5 h-3.5 text-[#E4E4E7] shrink-0" strokeWidth={2.2} />
@@ -211,35 +265,37 @@ export const OutdoorOverlookOverlay: React.FC<OutdoorOverlookOverlayProps> = ({
         </div>
       </div>
 
-      {/* BOTTOM BAR: Walk-Up Market Cart Dock (when at Physical Market) + Vantage Switcher */}
+      {/* BOTTOM BAR: Expanded Walk-Up Cart (when open) + Slim Single-Row Vantage & Cart Dock */}
       <div className="flex flex-col items-center gap-1.5 pointer-events-none">
-        {betaEnabled &&
-          activeVantage === 'market' &&
-          physicalMarketOpen &&
-          betaInventory &&
-          onAddWalkupPack &&
-          onClearWalkupCart &&
-          onCheckoutWalkupCart && (
-            <WalkupMarketBar
-              betaInventory={betaInventory}
-              cash={cash}
-              activeScenery={activeScenery}
-              equippedCatId={equippedCatId}
-              cart={walkupCart}
-              onAddPack={onAddWalkupPack}
-              onClearCart={onClearWalkupCart}
-              onCheckout={onCheckoutWalkupCart}
-              freeRestockVouchers={freeRestockVouchers}
-              onRedeemFreeRestockVoucher={onRedeemFreeRestockVoucher}
-            />
-          )}
+        {showWalkupMarketControls && betaInventory && onAddWalkupPack && onClearWalkupCart && onCheckoutWalkupCart && (
+          <WalkupMarketBar
+            betaInventory={betaInventory}
+            cash={cash}
+            activeScenery={activeScenery}
+            equippedCatId={equippedCatId}
+            cart={walkupCart}
+            onAddPack={onAddWalkupPack}
+            onClearCart={onClearWalkupCart}
+            onCheckout={onCheckoutWalkupCart}
+            freeRestockVouchers={freeRestockVouchers}
+            onRedeemFreeRestockVoucher={onRedeemFreeRestockVoucher}
+            collapsed={cartCollapsed}
+            onCollapsedChange={setCartCollapsed}
+            hideCollapsedPill={isCompactMobile}
+            compact={isCompactMobile}
+          />
+        )}
 
-        <div className="px-3 py-0.5 rounded-full bg-[#09090B]/85 border border-white/12 text-[10px] text-[#D4D4D8] text-center">
-          {hintText}
-        </div>
+        {!isCompactMobile && (
+          <div className="px-3 py-0.5 rounded-full bg-[#09090B]/85 border border-white/12 text-[10px] text-[#D4D4D8] text-center">
+            {hintText}
+          </div>
+        )}
 
         <div
-          className="pointer-events-auto flex items-center gap-1.5 p-1.5 rounded-2xl bg-[#09090B]/90 border border-white/15 shadow-2xl overflow-x-auto max-w-full no-scrollbar"
+          className={`pointer-events-auto flex items-center gap-1.5 rounded-2xl bg-[#09090B]/92 border border-white/15 shadow-2xl overflow-x-auto max-w-full no-scrollbar ${
+            isCompactMobile ? 'p-1' : 'p-1.5'
+          }`}
           role="group"
           aria-label="Outdoor Scenic Vantage Spots"
         >
@@ -257,7 +313,9 @@ export const OutdoorOverlookOverlay: React.FC<OutdoorOverlookOverlayProps> = ({
                 type="button"
                 data-testid={`btn-vantage-${vantage.key}`}
                 onClick={() => onSelectVantage(vantage.key)}
-                className={`px-3 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-transform whitespace-nowrap shrink-0 ${
+                className={`rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-transform whitespace-nowrap shrink-0 ${
+                  isCompactMobile ? 'px-2.5 py-1.5' : 'px-3 py-1.5'
+                } ${
                   active
                     ? 'hud-platinum-pill'
                     : vantage.key === 'market'
@@ -270,6 +328,36 @@ export const OutdoorOverlookOverlay: React.FC<OutdoorOverlookOverlayProps> = ({
               </button>
             );
           })}
+
+          {isCompactMobile && showWalkupMarketControls && (
+            <>
+              <span aria-hidden="true" className="w-px h-5 bg-white/15 shrink-0" />
+              <button
+                type="button"
+                data-testid={cartCollapsed ? 'btn-expand-walkup-cart' : 'btn-collapse-walkup-cart-inline'}
+                onClick={() => setCartCollapsed((c) => !c)}
+                className={`px-2.5 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap shrink-0 ${
+                  !cartCollapsed
+                    ? 'bg-amber-500 text-zinc-950'
+                    : walkupQuote && walkupQuote.totalPacks > 0
+                    ? 'bg-amber-500/20 border border-amber-400/55 text-amber-200'
+                    : 'bg-white/[0.08] hover:bg-white/[0.15] border border-white/15 text-white'
+                }`}
+              >
+                <ShoppingBag className="w-3.5 h-3.5 shrink-0" strokeWidth={2.2} />
+                <span className="tabular-nums">
+                  {walkupQuote && walkupQuote.totalPacks > 0
+                    ? `Cart (${walkupQuote.totalPacks}) · $${walkupQuote.totalCost}`
+                    : 'Cart'}
+                </span>
+                {cartCollapsed ? (
+                  <ChevronUp className="w-3.5 h-3.5 shrink-0" strokeWidth={2.3} />
+                ) : (
+                  <ChevronDown className="w-3.5 h-3.5 shrink-0" strokeWidth={2.3} />
+                )}
+              </button>
+            </>
+          )}
         </div>
       </div>
     </div>

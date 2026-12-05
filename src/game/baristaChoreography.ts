@@ -174,10 +174,18 @@ export const MILK_POUR_HOVER_POS: Readonly<Vec3Like> = { x: 1.03, y: 1.255, z: 0
 export const ACTIVE_CUP_STATION4_POS: Readonly<Vec3Like> = { x: 1.18, y: 1.01, z: 0.38 };
 export const ACTIVE_CUP_ESPRESSO_POS: Readonly<Vec3Like> = { x: -0.16, y: 1.055, z: 0.30 };
 
-// Dedicated Station 3 matte-black 4-slot tiered cup & lid organizer (barista side)
-// and shifted Station 6 serve coaster & brass bell (customer pickup side) — zero overlap!
-export const CUP_ORGANIZER_POS: Readonly<Vec3Like> = { x: -1.39, y: 1.0, z: 0.48 };
-export const SERVE_COASTER_POS: Readonly<Vec3Like> = { x: -1.42, y: 1.0, z: 0.00 };
+// Dedicated Station 3 matte-black 4-slot tiered cup & lid organizer on the West L-Shaped Side Return Wing
+// (rotated +90 deg around Y so front cutouts face +X toward the barista walkway — 100% clear of Serve Area!)
+export const CUP_ORGANIZER_POS: Readonly<Vec3Like> = { x: -3.56, y: 1.0, z: 1.86 };
+export const CUP_ORGANIZER_ROTATION_Y = Math.PI * 0.5;
+export const CUP_WING_SLAB_BOUNDS = {
+  minX: -3.98,
+  maxX: -3.22,
+  minZ: 1.18,
+  maxZ: 2.52,
+} as const;
+// Station 6 Serve Coaster & Brass Bell sit completely unobstructed front-and-center on the main counter
+export const SERVE_COASTER_POS: Readonly<Vec3Like> = { x: -1.40, y: 1.0, z: 0.26 };
 
 // Front-right beside the cup on a clear walnut wooden coaster so Realism Mode clicks never collide with the cup
 export const TEA_POT_REST_POS: Readonly<Vec3Like> = { x: 1.44, y: 1.0, z: 0.42 };
@@ -587,22 +595,26 @@ export interface CounterEquipmentFootprint {
   maxZ: number;
 }
 
-export const PREPARED_PASTRY_STAGE_POS: Readonly<Vec3Like> = { x: -1.08, y: 1.0, z: -0.11 };
+export const PREPARED_PASTRY_STAGE_POS: Readonly<Vec3Like> = { x: -1.18, y: 1.0, z: -0.02 };
 
 /**
- * Authoritative countertop equipment AABB footprint registry around the new Station 3 Cup Organizer,
- * ensuring zero 3D collision between the Pastry Case, Serve Coaster & Bell, Staged Pastry Plate,
- * Cup Organizer, Knock Box, Bean Dosing Vials, and Burr Grinder.
+ * Authoritative countertop equipment AABB footprint registry covering the main barista bar
+ * AND the dedicated West L-Shaped Cup Station Wing, guaranteeing zero 3D collision and
+ * a 100% unobstructed Serve Area sightline.
  */
 export const BARISTA_COUNTER_EQUIPMENT_FOOTPRINTS: readonly CounterEquipmentFootprint[] = [
+  // Cat Perch on far-left main counter at (-2.90, 1.0, 0.24), r=0.255
+  { id: 'cat_perch', minX: -3.16, maxX: -2.64, minZ: -0.02, maxZ: 0.50 },
+  // POS Register at (-2.35, 1.0, 0.26), w=0.40, d=0.36
+  { id: 'pos_register', minX: -2.55, maxX: -2.15, minZ: 0.08, maxZ: 0.44 },
   // Glass Pastry Display Case centered at (-1.90, 1.0, 0.16), w=0.48, d=0.34
   { id: 'pastry_case', minX: -2.14, maxX: -1.66, minZ: -0.01, maxZ: 0.33 },
-  // Serve Coaster + Brass Bell centered at SERVE_COASTER_POS (-1.42, 1.0, 0.00), coaster r=0.145 + bell at +0.18x/+0.08z (r=0.045)
-  { id: 'serve_coaster_and_bell', minX: -1.57, maxX: -1.20, minZ: -0.15, maxZ: 0.15 },
-  // Staged Prepared Pastry Plate / Kraft Bag at PREPARED_PASTRY_STAGE_POS (-1.08, 1.0, -0.11), r=0.085
-  { id: 'prepared_pastry_stage', minX: -1.165, maxX: -0.995, minZ: -0.195, maxZ: -0.025 },
-  // Matte-Black 4-Slot Tiered Cup & Lid Organizer at CUP_ORGANIZER_POS (-1.39, 1.0, 0.48), w=0.42, d=0.22
-  { id: 'cup_organizer', minX: -1.60, maxX: -1.18, minZ: 0.37, maxZ: 0.59 },
+  // Serve Coaster + Brass Bell centered at SERVE_COASTER_POS (-1.40, 1.0, 0.26), coaster r=0.145 + bell at (+0.18x, +0.08z)
+  { id: 'serve_coaster_and_bell', minX: -1.55, maxX: -1.175, minZ: 0.115, maxZ: 0.405 },
+  // Staged Prepared Pastry Plate / Kraft Bag at PREPARED_PASTRY_STAGE_POS (-1.18, 1.0, -0.02), r=0.085
+  { id: 'prepared_pastry_stage', minX: -1.265, maxX: -1.095, minZ: -0.105, maxZ: 0.065 },
+  // Matte-Black 4-Slot Tiered Cup & Lid Organizer on dedicated L-Shaped Side Wing at (-3.56, 1.0, 1.86), rotated +90 deg (X depth=0.22, Z width=0.42)
+  { id: 'cup_organizer', minX: -3.67, maxX: -3.45, minZ: 1.65, maxZ: 2.07 },
   // Espresso Knock Box at (-0.98, 1.0, 0.36), w=0.18, d=0.20
   { id: 'knock_box', minX: -1.07, maxX: -0.89, minZ: 0.26, maxZ: 0.46 },
   // Bean Dosing Vial Rack at (-0.96, 1.0, 0.15), w=0.18, d=0.12
@@ -640,6 +652,55 @@ export function auditBaristaCounterEquipmentCollisions(
     passed: violations.length === 0,
     violations,
     minObservedGapM,
+  };
+}
+
+/**
+ * Verifies that NO other counter equipment AABB sits between the Station 6 (Serve) camera
+ * and the Serving Coaster, guaranteeing a 100% unobstructed sightline when serving orders.
+ */
+export function checkServeSightlineClearance(
+  cameraXZ: { x: number; z: number },
+  serveTargetXZ: { x: number; z: number } = { x: SERVE_COASTER_POS.x, z: SERVE_COASTER_POS.z },
+  footprints: readonly CounterEquipmentFootprint[] = BARISTA_COUNTER_EQUIPMENT_FOOTPRINTS
+): {
+  clear: boolean;
+  blockingIds: string[];
+} {
+  const blockingIds: string[] = [];
+  const dx = serveTargetXZ.x - cameraXZ.x;
+  const dz = serveTargetXZ.z - cameraXZ.z;
+
+  for (const fp of footprints) {
+    if (fp.id === 'serve_coaster_and_bell' || fp.id === 'prepared_pastry_stage') continue;
+    // Slab intersection test on segment t in [0, 0.95] with small visual padding (0.04m)
+    const pad = 0.04;
+    let tMin = 0;
+    let tMax = 0.95;
+
+    const testAxis = (origin: number, dir: number, minB: number, maxB: number): boolean => {
+      if (Math.abs(dir) < 1e-6) {
+        return origin >= minB && origin <= maxB;
+      }
+      let t1 = (minB - origin) / dir;
+      let t2 = (maxB - origin) / dir;
+      if (t1 > t2) [t1, t2] = [t2, t1];
+      tMin = Math.max(tMin, t1);
+      tMax = Math.min(tMax, t2);
+      return tMin <= tMax;
+    };
+
+    if (
+      testAxis(cameraXZ.x, dx, fp.minX - pad, fp.maxX + pad) &&
+      testAxis(cameraXZ.z, dz, fp.minZ - pad, fp.maxZ + pad)
+    ) {
+      blockingIds.push(fp.id);
+    }
+  }
+
+  return {
+    clear: blockingIds.length === 0,
+    blockingIds,
   };
 }
 

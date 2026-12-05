@@ -5,12 +5,16 @@ import {
   ACTIVE_CUP_STATION4_POS,
   BARISTA_COUNTER_EQUIPMENT_FOOTPRINTS,
   CUP_ORGANIZER_POS,
+  CUP_ORGANIZER_ROTATION_Y,
+  CUP_WING_SLAB_BOUNDS,
   ICE_COMPARTMENT_POS,
   MILK_PITCHER_REST_POS,
   POST_PULL_HANDOFF_DURATION_SEC,
+  SERVE_COASTER_POS,
   TEA_POT_REST_POS,
   auditBaristaCounterEquipmentCollisions,
   checkIceCompartmentClearance,
+  checkServeSightlineClearance,
   checkTeaPotClickClearance,
   evaluateMilkPourPose,
   evaluateTeaSteepPose,
@@ -298,23 +302,41 @@ test('Favela Boombox Special NPC cycles walk_in -> place -> dancing -> pickup ->
   assert.equal(lc.phase, 'walk_in', 'Lifecycle should wrap cleanly back to walk_in after cooldown');
 });
 
-test('Dedicated Cup Station 3D matte-black 4-slot organizer has zero counter equipment collisions and fits cleanly in its footprint', () => {
+test('Dedicated Cup Station 3D matte-black 4-slot organizer sits on West L-Wing with zero counter collisions and 100% unobstructed Serve sightline', () => {
   const audit = auditBaristaCounterEquipmentCollisions(BARISTA_COUNTER_EQUIPMENT_FOOTPRINTS, 0.009);
   assert.equal(audit.passed, true, `Expected zero counter overlaps, got: ${audit.violations.join('; ')}`);
   assert.deepEqual(audit.violations, []);
   assert.ok(audit.minObservedGapM >= 0.009, `Expected strictly positive clearance between all counter equipment, got ${audit.minObservedGapM.toFixed(4)}m`);
 
   const orgFp = BARISTA_COUNTER_EQUIPMENT_FOOTPRINTS.find((f) => f.id === 'cup_organizer')!;
+  // Must sit strictly inside the dedicated West L-Shaped Side Return Wing slab with generous margin
+  assert.ok(
+    orgFp.minX >= CUP_WING_SLAB_BOUNDS.minX + 0.15 && orgFp.maxX <= CUP_WING_SLAB_BOUNDS.maxX - 0.15,
+    `cup_organizer X [${orgFp.minX}, ${orgFp.maxX}] must sit comfortably inside L-wing X bounds`
+  );
+  assert.ok(
+    orgFp.minZ >= CUP_WING_SLAB_BOUNDS.minZ + 0.20 && orgFp.maxZ <= CUP_WING_SLAB_BOUNDS.maxZ - 0.20,
+    `cup_organizer Z [${orgFp.minZ}, ${orgFp.maxZ}] must sit comfortably inside L-wing Z bounds`
+  );
+
   for (const other of BARISTA_COUNTER_EQUIPMENT_FOOTPRINTS) {
     if (other.id === 'cup_organizer') continue;
     const gapX = Math.max(orgFp.minX - other.maxX, other.minX - orgFp.maxX);
     const gapZ = Math.max(orgFp.minZ - other.maxZ, other.minZ - orgFp.maxZ);
     const sep = Math.max(gapX, gapZ);
-    assert.ok(sep >= 0.06 - 1e-6, `cup_organizer must have >=6cm clearance from ${other.id} (got ${sep.toFixed(4)}m)`);
+    assert.ok(sep >= 0.9, `cup_organizer on L-wing must sit >=0.9m away from main counter ${other.id} (got ${sep.toFixed(3)}m)`);
   }
 
+  // Station 6 (Serve) camera sightline to Serve Coaster & Brass Bell must be 100% clear!
+  const sightline = checkServeSightlineClearance(
+    { x: -1.34, z: 1.72 },
+    { x: SERVE_COASTER_POS.x, z: SERVE_COASTER_POS.z }
+  );
+  assert.equal(sightline.clear, true, `Expected unobstructed Serve sightline, blocked by: ${sightline.blockingIds.join(', ')}`);
+  assert.deepEqual(sightline.blockingIds, []);
+
   const organizer = buildMatteBlackCupOrganizer3D();
-  organizer.root.position.set(CUP_ORGANIZER_POS.x, CUP_ORGANIZER_POS.y, CUP_ORGANIZER_POS.z);
+  assert.equal(organizer.root.rotation.y, CUP_ORGANIZER_ROTATION_Y);
   organizer.root.updateMatrixWorld(true);
 
   assert.equal(organizer.slots.length, 4, 'Cup organizer must expose all 4 vessel slots');
@@ -324,10 +346,11 @@ test('Dedicated Cup Station 3D matte-black 4-slot organizer has zero counter equ
   );
 
   const box = new THREE.Box3().setFromObject(organizer.root);
-  const declared = BARISTA_COUNTER_EQUIPMENT_FOOTPRINTS.find((f) => f.id === 'cup_organizer');
-  assert.ok(declared, 'BARISTA_COUNTER_EQUIPMENT_FOOTPRINTS must declare cup_organizer');
-  assert.ok(box.min.x >= declared!.minX - 0.02 && box.max.x <= declared!.maxX + 0.02, `Organizer X bounds [${box.min.x.toFixed(3)}, ${box.max.x.toFixed(3)}] exceed declared footprint`);
-  assert.ok(box.min.z >= declared!.minZ - 0.02 && box.max.z <= declared!.maxZ + 0.02, `Organizer Z bounds [${box.min.z.toFixed(3)}, ${box.max.z.toFixed(3)}] exceed declared footprint`);
+  assert.ok(box.min.x >= orgFp.minX - 0.02 && box.max.x <= orgFp.maxX + 0.02, `Organizer X bounds [${box.min.x.toFixed(3)}, ${box.max.x.toFixed(3)}] exceed declared footprint`);
+  assert.ok(box.min.z >= orgFp.minZ - 0.02 && box.max.z <= orgFp.maxZ + 0.02, `Organizer Z bounds [${box.min.z.toFixed(3)}, ${box.max.z.toFixed(3)}] exceed declared footprint`);
+  assert.ok(
+    Math.hypot(organizer.root.position.x - CUP_ORGANIZER_POS.x, organizer.root.position.z - CUP_ORGANIZER_POS.z) < 1e-4
+  );
 });
 
 

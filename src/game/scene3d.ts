@@ -220,9 +220,9 @@ const STATION_CAMERAS: Record<BaristaStationId, StationCameraPreset> = {
     look: new THREE.Vector3(-1.68, 1.22, -1.42),
   },
   3: {
-    // Dedicated Cup Station: Crisp close-up of the Matte-Black 4-Slot Tiered Cup & Lid Organizer
-    pos: new THREE.Vector3(-1.39, 1.50, 1.38),
-    look: new THREE.Vector3(-1.39, 1.13, 0.47),
+    // Dedicated Cup Station (West L-Shaped Side Return Wing): Clean close-up of Matte-Black 4-Slot Cup Organizer
+    pos: new THREE.Vector3(-2.62, 1.50, 1.86),
+    look: new THREE.Vector3(-3.56, 1.13, 1.86),
   },
   4: {
     // Espresso: Knock Box, Grinder, Tamper, Dual-Boiler Machine, Separated Rinser & Trash Chute
@@ -235,9 +235,9 @@ const STATION_CAMERAS: Record<BaristaStationId, StationCameraPreset> = {
     look: new THREE.Vector3(1.44, 1.18, 0.14),
   },
   6: {
-    // Serve: Elevated Walnut Pickup Coaster, Brass Bell, Staged Pastry Plate/Bag, Lounge & Miata
-    pos: new THREE.Vector3(-1.34, 1.64, 1.82),
-    look: new THREE.Vector3(-1.34, 1.16, -1.55),
+    // Serve: Unobstructed Walnut Pickup Coaster, Brass Bell, Staged Pastry Plate/Bag, Lounge & Miata
+    pos: new THREE.Vector3(-1.34, 1.62, 1.72),
+    look: new THREE.Vector3(-1.34, 1.14, -0.85),
   },
   7: {
     // Vinyl, Supply Phone Dock & Side Bar Counter Hand-Off Shelf
@@ -3089,6 +3089,49 @@ export class KlasikCafeScene3D {
     const brassTrim = new THREE.Mesh(new THREE.BoxGeometry(6.93, 0.022, 1.5), brassMat);
     brassTrim.position.set(-0.525, 0.935, 0.44);
     archGroup.add(brassTrim);
+
+    // 3b. Dedicated West L-Shaped Side Counter Wing for Station 3 (Cups) — joins main bar cleanly at x = -3.98..-3.22, z = +1.18..+2.52
+    const cupWingGroup = new THREE.Group();
+    cupWingGroup.name = 'cup_station_l_wing';
+
+    const wingBody = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.94, 1.30), counterBaseMat);
+    wingBody.position.set(-3.60, 0.47, 1.83);
+    wingBody.castShadow = true;
+    wingBody.receiveShadow = true;
+    cupWingGroup.add(wingBody);
+
+    const wingKickplate = new THREE.Mesh(new THREE.BoxGeometry(0.72, 0.075, 1.34), brassMat);
+    wingKickplate.position.set(-3.60, 0.038, 1.83);
+    cupWingGroup.add(wingKickplate);
+
+    // Fluted timber vertical slats along inner barista-facing (+X) & outer (-X) wing fascia
+    for (let s = 0; s < 6; s++) {
+      const sz = 1.28 + s * 0.21;
+      const innerSlat = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.84, 0.11), this.counterWoodMat);
+      innerSlat.position.set(-3.255, 0.48, sz);
+      const outerSlat = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.84, 0.11), this.counterWoodMat);
+      outerSlat.position.set(-3.945, 0.48, sz);
+      cupWingGroup.add(innerSlat, outerSlat);
+    }
+
+    const wingTop = new THREE.Mesh(new THREE.BoxGeometry(0.76, 0.06, 1.34), this.counterWoodMat);
+    wingTop.position.set(-3.60, 0.97, 1.85);
+    wingTop.castShadow = true;
+    wingTop.receiveShadow = true;
+    cupWingGroup.add(wingTop);
+
+    const wingBrassTrim = new THREE.Mesh(new THREE.BoxGeometry(0.78, 0.022, 1.36), brassMat);
+    wingBrassTrim.position.set(-3.60, 0.935, 1.85);
+    cupWingGroup.add(wingBrassTrim);
+
+    // Sleek walnut & brass outer lip along the west edge of the Cup Wing so cups sit framed like a real cafe bar
+    const wingBackLip = new THREE.Mesh(new THREE.BoxGeometry(0.036, 0.055, 1.32), this.counterWoodMat);
+    wingBackLip.position.set(-3.962, 1.028, 1.85);
+    const wingBackBrass = new THREE.Mesh(new THREE.BoxGeometry(0.012, 0.014, 1.32), brassMat);
+    wingBackBrass.position.set(-3.942, 1.052, 1.85);
+    cupWingGroup.add(wingBackLip, wingBackBrass);
+
+    archGroup.add(cupWingGroup);
 
     // 4. Solid Architectural Left & Right Showroom Walls (x = -5.6 and x = +5.6)
     const leftWallUpper = new THREE.Mesh(new THREE.BoxGeometry(0.32, 3.1, 10.6), warmPlasterMat);
