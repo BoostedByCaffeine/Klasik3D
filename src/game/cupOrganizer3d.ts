@@ -7,11 +7,37 @@ export interface CupOrganizerSlotRig {
   label: string;
   slotGroup: THREE.Group;
   beaconGroup: THREE.Group;
+  /** Stacked rear cup units ordered bottom-to-top so depletion visibly drains the stack. */
+  cupStackItems: THREE.Object3D[];
+  /** Front lid/saucer units ordered bottom-to-top so lids drain proportionally with cups. */
+  lidStackItems: THREE.Object3D[];
 }
 
 export interface CupOrganizer3DRig {
   root: THREE.Group;
   slots: CupOrganizerSlotRig[];
+}
+
+/**
+ * Visually scales the stacked cups & lids inside all 4 organizer columns from 0 (empty) to 1 (full).
+ */
+export function setCupOrganizerFillRatio(
+  slots: CupOrganizerSlotRig[],
+  fillRatio: number
+): void {
+  const r = Math.max(0, Math.min(1, fillRatio));
+  for (const slot of slots) {
+    const cupCount = slot.cupStackItems.length;
+    const visibleCups = r <= 0.001 ? 0 : Math.max(1, Math.ceil(r * cupCount));
+    for (let i = 0; i < cupCount; i++) {
+      slot.cupStackItems[i].visible = i < visibleCups;
+    }
+    const lidCount = slot.lidStackItems.length;
+    const visibleLids = r <= 0.001 ? 0 : Math.max(1, Math.ceil(r * lidCount));
+    for (let i = 0; i < lidCount; i++) {
+      slot.lidStackItems[i].visible = i < visibleLids;
+    }
+  }
 }
 
 export const CUP_ORGANIZER_DIMS = {
@@ -268,17 +294,21 @@ export function buildMatteBlackCupOrganizer3D(): CupOrganizer3DRig {
       slotGroup.add(tagMesh);
     }
 
+    const cupStackItems: THREE.Object3D[] = [];
+    const lidStackItems: THREE.Object3D[] = [];
+
     // Rear vertical cup column + Front lid/accessory column per vessel type
     if (cfg.vessel === 'hot-mug') {
       // 3 stacked ceramic mugs with handles in rear bay
       for (let c = 0; c < 3; c++) {
+        const mugUnit = new THREE.Group();
         const mugY = 0.016 + c * 0.056;
         const mugBody = new THREE.Mesh(
           new THREE.CylinderGeometry(0.036, 0.031, 0.058, 16),
           ceramicMat
         );
         mugBody.position.set(0, mugY + 0.029, cupRearZ);
-        slotGroup.add(mugBody);
+        mugUnit.add(mugBody);
 
         const mugRim = new THREE.Mesh(
           new THREE.TorusGeometry(0.0355, 0.0022, 6, 16),
@@ -286,7 +316,7 @@ export function buildMatteBlackCupOrganizer3D(): CupOrganizer3DRig {
         );
         mugRim.rotation.x = Math.PI / 2;
         mugRim.position.set(0, mugY + 0.058, cupRearZ);
-        slotGroup.add(mugRim);
+        mugUnit.add(mugRim);
 
         const handle = new THREE.Mesh(
           new THREE.TorusGeometry(0.014, 0.0036, 6, 12, Math.PI),
@@ -294,7 +324,9 @@ export function buildMatteBlackCupOrganizer3D(): CupOrganizer3DRig {
         );
         handle.rotation.z = -Math.PI / 2;
         handle.position.set(0.035, mugY + 0.03, cupRearZ);
-        slotGroup.add(handle);
+        mugUnit.add(handle);
+        slotGroup.add(mugUnit);
+        cupStackItems.push(mugUnit);
       }
       // Front bay: 5 stacked ceramic saucers / espresso coasters visible through U-slot
       for (let s = 0; s < 5; s++) {
@@ -304,6 +336,7 @@ export function buildMatteBlackCupOrganizer3D(): CupOrganizer3DRig {
         );
         saucer.position.set(0, 0.018 + s * 0.013, lidFrontZ);
         slotGroup.add(saucer);
+        lidStackItems.push(saucer);
       }
     } else if (cfg.vessel === 'iced-glass') {
       // 4 nested crystal iced glasses in rear bay
@@ -315,6 +348,7 @@ export function buildMatteBlackCupOrganizer3D(): CupOrganizer3DRig {
         );
         glassMesh.position.set(0, 0.014 + glassH * 0.5 + c * 0.028, cupRearZ);
         slotGroup.add(glassMesh);
+        cupStackItems.push(glassMesh);
       }
       // Front bay: neat coasters + metal cold drink stirrers peeking up
       for (let s = 0; s < 5; s++) {
@@ -324,6 +358,7 @@ export function buildMatteBlackCupOrganizer3D(): CupOrganizer3DRig {
         );
         coaster.position.set(0, 0.017 + s * 0.011, lidFrontZ);
         slotGroup.add(coaster);
+        lidStackItems.push(coaster);
       }
       for (let st = -1; st <= 1; st++) {
         const stirrer = new THREE.Mesh(
@@ -337,21 +372,25 @@ export function buildMatteBlackCupOrganizer3D(): CupOrganizer3DRig {
     } else if (cfg.vessel === 'hot-takeout') {
       // 5 nested inverted paper takeaway cups with kraft sleeves in rear bay
       for (let c = 0; c < 5; c++) {
+        const cupUnit = new THREE.Group();
         const yBase = 0.014 + c * 0.024;
         const cup = new THREE.Mesh(
           new THREE.CylinderGeometry(0.029, 0.038, 0.086, 16),
           paperCupMat
         );
         cup.position.set(0, yBase + 0.043, cupRearZ);
-        slotGroup.add(cup);
+        cupUnit.add(cup);
+        if (c === 4) {
+          const topSleeve = new THREE.Mesh(
+            new THREE.CylinderGeometry(0.0345, 0.0372, 0.038, 16),
+            kraftSleeveMat
+          );
+          topSleeve.position.set(0, yBase + 0.042, cupRearZ);
+          cupUnit.add(topSleeve);
+        }
+        slotGroup.add(cupUnit);
+        cupStackItems.push(cupUnit);
       }
-      // Top-cup visible kraft coffee sleeve
-      const topSleeve = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.0345, 0.0372, 0.038, 16),
-        kraftSleeveMat
-      );
-      topSleeve.position.set(0, 0.014 + 4 * 0.024 + 0.042, cupRearZ);
-      slotGroup.add(topSleeve);
 
       // Front bay: 7 stacked black & white hot travel sip lids visible through the U-slot!
       for (let l = 0; l < 7; l++) {
@@ -361,6 +400,7 @@ export function buildMatteBlackCupOrganizer3D(): CupOrganizer3DRig {
         );
         lid.position.set(0, 0.017 + l * 0.0105, lidFrontZ);
         slotGroup.add(lid);
+        lidStackItems.push(lid);
       }
     } else {
       // iced-takeout: 5 nested inverted crystal-clear iced to-go cups
@@ -372,22 +412,28 @@ export function buildMatteBlackCupOrganizer3D(): CupOrganizer3DRig {
         );
         cup.position.set(0, yBase + 0.046, cupRearZ);
         slotGroup.add(cup);
+        cupStackItems.push(cup);
       }
       // Front bay: 6 stacked clear dome lids + emerald green straws tucked cleanly behind them
       for (let l = 0; l < 6; l++) {
+        const lidUnit = new THREE.Group();
         const domeRim = new THREE.Mesh(
           new THREE.CylinderGeometry(0.038, 0.039, 0.007, 16),
           clearColdCupMat
         );
         domeRim.position.set(0, 0.017 + l * 0.011, lidFrontZ);
-        slotGroup.add(domeRim);
+        lidUnit.add(domeRim);
+        if (l === 5) {
+          const topDome = new THREE.Mesh(
+            new THREE.SphereGeometry(0.036, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.5),
+            clearColdCupMat
+          );
+          topDome.position.set(0, 0.017 + 5 * 0.011 + 0.003, lidFrontZ);
+          lidUnit.add(topDome);
+        }
+        slotGroup.add(lidUnit);
+        lidStackItems.push(lidUnit);
       }
-      const topDome = new THREE.Mesh(
-        new THREE.SphereGeometry(0.036, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.5),
-        clearColdCupMat
-      );
-      topDome.position.set(0, 0.017 + 5 * 0.011 + 0.003, lidFrontZ);
-      slotGroup.add(topDome);
 
       for (let st = -1; st <= 1; st++) {
         const straw = new THREE.Mesh(
@@ -427,6 +473,8 @@ export function buildMatteBlackCupOrganizer3D(): CupOrganizer3DRig {
       label: cfg.label,
       slotGroup,
       beaconGroup,
+      cupStackItems,
+      lidStackItems,
     });
   });
 

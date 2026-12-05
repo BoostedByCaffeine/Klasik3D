@@ -80,11 +80,15 @@ import { AppRuntimeVersion } from '../pwa/pwaManager';
 import { formatAppVersionBadge } from '../game/appVersion';
 import {
   BetaInventoryState,
+  COUNTER_VESSEL_SPECS,
+  CounterVesselId,
   GRINDER_HOPPER_MAX,
   INVENTORY_CATEGORIES,
   InventoryCategoryId,
   canClaimEmergencyCarePack,
   getCategoryStockRatio,
+  getCounterVesselLevel,
+  getCounterVesselsNeedingRefill,
   getLowStockCategories,
 } from '../game/marketInventory';
 import { DailyGoalProgressBar } from './DailyGoalProgressBar';
@@ -151,6 +155,8 @@ interface HudOverlayProps {
   onUnpackSupplyCrate?: () => void;
   onClaimEmergencyCarePack?: () => void;
   onRefillGrinderHopper?: () => void;
+  onRefillCounterVessel?: (vessel: CounterVesselId) => void;
+  isIosBrowserCompact?: boolean;
   onOpenModal: (
     modal: 'recipes' | 'upgrades' | 'customize' | 'spotify' | 'pwa' | 'export' | 'devnote' | 'whatsnew'
   ) => void;
@@ -166,7 +172,7 @@ const STATION_TABS: Array<{
   { id: 2, name: 'Orders', short: '2. Orders', badge: 'St. 2: Orders' },
   { id: 3, name: 'Cups', short: '3. Cups', badge: 'St. 3: Cups' },
   { id: 4, name: 'Espresso', short: '4. Espresso', badge: 'St. 4: Espresso' },
-  { id: 5, name: 'Tea & Milk', short: '5. Tea & Milk', badge: 'St. 5: Tea & Milk' },
+  { id: 5, name: 'Tea/Milk', short: '5. Tea/Milk', badge: 'St. 5: Tea/Milk' },
   { id: 6, name: 'Serve', short: '6. Serve', badge: 'St. 6: Serve' },
   { id: 7, name: 'Vinyl', short: '7. Vinyl', badge: 'St. 7: Vinyl' },
 ];
@@ -215,11 +221,14 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
   onUnpackSupplyCrate,
   onClaimEmergencyCarePack,
   onRefillGrinderHopper,
+  onRefillCounterVessel,
+  isIosBrowserCompact = false,
   onOpenModal,
 }) => {
   const [hudHidden, setHudHidden] = useState(false);
   const [ticketsCollapsed, setTicketsCollapsed] = useState(false);
   const [topMenuOpen, setTopMenuOpen] = useState(false);
+  const [iosFullscreenGuideOpen, setIosFullscreenGuideOpen] = useState(false);
   const [confirmBetaToggle, setConfirmBetaToggle] = useState(false);
   const [isCupPromptPulsing, setIsCupPromptPulsing] = useState(false);
   const [isCompactMobile, setIsCompactMobile] = useState(() =>
@@ -292,6 +301,10 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
     (hopperBeans === 0 ||
       hopperBeans <= 3 ||
       (gameState.activeStation === 4 && hopperBeans < GRINDER_HOPPER_MAX));
+  const counterVesselsNeedingRefill =
+    betaInventory && betaEnabled && onRefillCounterVessel
+      ? getCounterVesselsNeedingRefill(betaInventory, gameState.activeStation)
+      : [];
   const canClaimCarePack =
     betaInventory && betaEnabled
       ? canClaimEmergencyCarePack(
@@ -1019,19 +1032,28 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
               </div>
             </button>
 
-            {/* 9. Fullscreen Landscape Lock */}
+            {/* 9. Fullscreen Landscape Lock (or iOS Safari Add-to-Home-Screen Fullscreen Guide) */}
             <button
               type="button"
+              data-testid="btn-menu-fullscreen"
               onClick={() => {
                 setTopMenuOpen(false);
-                onRequestFullscreenLandscape();
+                if (isIosBrowserCompact) {
+                  setIosFullscreenGuideOpen(true);
+                } else {
+                  onRequestFullscreenLandscape();
+                }
               }}
               className="glass-btn-inner px-2.5 py-2 rounded-lg text-white font-semibold text-xs text-left cursor-pointer flex items-center gap-2"
             >
               <Maximize2 className="w-4 h-4 text-[#E4E4E7] shrink-0" strokeWidth={2.2} />
               <div className="min-w-0">
-                <div className="truncate">Fullscreen</div>
-                <div className="text-[10px] text-[#A1A1AA] truncate">Landscape Lock</div>
+                <div className="truncate">
+                  {isIosBrowserCompact ? 'iOS Fullscreen' : 'Fullscreen'}
+                </div>
+                <div className="text-[10px] text-[#A1A1AA] truncate">
+                  {isIosBrowserCompact ? 'Add to Home Screen' : 'Landscape Lock'}
+                </div>
               </div>
             </button>
 
@@ -1205,8 +1227,13 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
           </div>
         )}
 
-        {/* Beta Market Contextual Strip: Crate Ready / Grinder Hopper Refill / Empty Stock Prompt / Calm Low-Stock Alert (<20%) */}
-        {betaEnabled && (crateWaiting || showHopperRefillPrompt || emptyStockCategory || lowStockCats.length > 0) && (
+        {/* Beta Market Contextual Strip: Crate Ready / Grinder Hopper & Counter Vessel Refills / Empty Stock Prompt / Calm Low-Stock Alert */}
+        {betaEnabled &&
+          (crateWaiting ||
+            showHopperRefillPrompt ||
+            counterVesselsNeedingRefill.length > 0 ||
+            emptyStockCategory ||
+            lowStockCats.length > 0) && (
           <div className="pointer-events-none flex flex-wrap items-center justify-end gap-1.5 px-2.5 mt-1">
             {crateWaiting && onUnpackSupplyCrate && (
               <button
@@ -1239,6 +1266,44 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
                 </span>
               </button>
             )}
+
+            {betaInventory &&
+              onRefillCounterVessel &&
+              counterVesselsNeedingRefill.map((vesselId) => {
+                const spec = COUNTER_VESSEL_SPECS[vesselId];
+                const level = getCounterVesselLevel(betaInventory, vesselId);
+                const isEmpty = level === 0;
+                const VesselIcon =
+                  vesselId === 'cups'
+                    ? CupSoda
+                    : vesselId === 'milk'
+                    ? Milk
+                    : vesselId === 'tea'
+                    ? Leaf
+                    : vesselId === 'pastries'
+                    ? Croissant
+                    : Sparkles;
+                return (
+                  <button
+                    key={vesselId}
+                    type="button"
+                    data-testid={`btn-hud-refill-${vesselId}`}
+                    onClick={() => onRefillCounterVessel(vesselId)}
+                    className={`pointer-events-auto px-2.5 py-1 rounded-lg text-[11px] font-bold flex items-center gap-1.5 shadow-lg cursor-pointer whitespace-nowrap transition-colors ${
+                      isEmpty
+                        ? 'bg-amber-400 hover:bg-amber-300 text-zinc-950 border border-amber-200/80'
+                        : 'bg-[#141418]/95 hover:bg-[#1f1c18] text-amber-200 border border-amber-400/50'
+                    }`}
+                  >
+                    <VesselIcon className="w-3.5 h-3.5 shrink-0" strokeWidth={2.3} />
+                    <span className="tabular-nums">
+                      {isEmpty
+                        ? `${spec.label} Empty · Tap to Refill (0/${spec.capacity})`
+                        : `${spec.label} ${level}/${spec.capacity} · Refill`}
+                    </span>
+                  </button>
+                );
+              })}
 
             {emptyStockCategory && (
               <div
@@ -1853,30 +1918,81 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
             </nav>
           )}
 
-          {/* Mobile Collapsible Rail Toggle */}
+          {/* Mobile Collapsible Quick-Utility Chevron Tab (Icon-Only) */}
           {isCompactMobile && (
             <button
               type="button"
               data-testid="btn-toggle-hud-sidenav"
               aria-expanded={sidenavExpanded}
               aria-label={sidenavExpanded ? 'Collapse Quick Utilities' : 'Expand Quick Utilities'}
-              title={sidenavExpanded ? 'Hide Side Rail' : 'Show Cats, Outside, Audio & Phone'}
+              title={sidenavExpanded ? 'Hide Quick Utilities' : 'Show Cats, Outside, Audio & Phone'}
               onClick={() => setSidenavExpanded((prev) => !prev)}
-              className={`pointer-events-auto glass-panel rounded-xl border border-white/20 text-[#E4E4E7] hover:text-white flex items-center justify-center cursor-pointer transition-all shadow-lg ${
-                sidenavExpanded ? 'w-6 h-10' : 'px-1.5 h-10 gap-0.5'
-              }`}
+              className="pointer-events-auto glass-panel w-7 h-10 rounded-xl border border-white/20 text-[#E4E4E7] hover:text-white flex items-center justify-center cursor-pointer transition-all shadow-lg"
             >
               {sidenavExpanded ? (
-                <ChevronLeft className="w-3.5 h-3.5 shrink-0" strokeWidth={2.4} />
+                <ChevronLeft className="w-3.5 h-3.5 shrink-0" strokeWidth={2.5} />
               ) : (
-                <>
-                  <ChevronRight className="w-3.5 h-3.5 shrink-0" strokeWidth={2.4} />
-                  <span className="text-[9px] font-bold uppercase tracking-wider">Rail</span>
-                </>
+                <ChevronRight className="w-3.5 h-3.5 shrink-0" strokeWidth={2.5} />
               )}
             </button>
           )}
         </div>
+
+        {/* iOS Safari Edge-to-Edge Fullscreen Guide Modal */}
+        {iosFullscreenGuideOpen && (
+          <div
+            data-testid="ios-fullscreen-guide-modal"
+            role="dialog"
+            aria-label="Play Fullscreen on iOS"
+            className="pointer-events-auto fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-3"
+          >
+            <div className="w-full max-w-[360px] max-h-[calc(var(--app-vh,100dvh)-1.5rem)] flex flex-col overflow-hidden rounded-2xl glass-modal border border-white/20 text-white shadow-2xl">
+              <div className="flex items-center justify-between gap-2 px-3.5 py-2.5 border-b border-white/10 shrink-0">
+                <div className="flex items-center gap-2 min-w-0">
+                  <Smartphone className="w-4 h-4 text-[#E4E4E7] shrink-0" strokeWidth={2.2} />
+                  <span className="text-xs font-bold tracking-wide truncate">
+                    Play Fullscreen on iOS
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  data-testid="btn-close-ios-fullscreen-guide"
+                  onClick={() => setIosFullscreenGuideOpen(false)}
+                  className="w-6 h-6 rounded-md bg-white/10 hover:bg-white/20 text-[#E4E4E7] hover:text-white flex items-center justify-center cursor-pointer"
+                  aria-label="Close iOS Fullscreen Guide"
+                >
+                  <X className="w-3.5 h-3.5" strokeWidth={2.4} />
+                </button>
+              </div>
+              <div className="touch-scroll-y flex-1 min-h-0 px-3.5 py-3 space-y-2.5 text-xs text-[#E4E4E7]">
+                <p className="text-[11px] text-[#A1A1AA] leading-relaxed">
+                  iOS browsers do not allow web apps to hide the address bar directly. Add Klasik 3D to your Home Screen once for true edge-to-edge fullscreen:
+                </p>
+                <ol className="space-y-1.5 text-[11px] text-white">
+                  <li className="flex items-start gap-2 px-2.5 py-1.5 rounded-lg bg-white/[0.06] border border-white/10">
+                    <span className="font-mono font-bold text-[#34D399]">1.</span>
+                    <span>Tap the Safari <strong>Share</strong> button in your browser toolbar.</span>
+                  </li>
+                  <li className="flex items-start gap-2 px-2.5 py-1.5 rounded-lg bg-white/[0.06] border border-white/10">
+                    <span className="font-mono font-bold text-[#34D399]">2.</span>
+                    <span>Scroll and tap <strong>Add to Home Screen</strong>.</span>
+                  </li>
+                  <li className="flex items-start gap-2 px-2.5 py-1.5 rounded-lg bg-white/[0.06] border border-white/10">
+                    <span className="font-mono font-bold text-[#34D399]">3.</span>
+                    <span>Launch <strong>Klasik 3D</strong> from your Home Screen icon for full-bleed landscape gameplay.</span>
+                  </li>
+                </ol>
+                <button
+                  type="button"
+                  onClick={() => setIosFullscreenGuideOpen(false)}
+                  className="w-full py-1.5 rounded-xl hud-platinum-pill text-xs font-bold cursor-pointer"
+                >
+                  Got It
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
       </div>
 
       {/* 2. BOTTOM DOCK WRAPPER (Dedicated Station 3 Cup Selector & Swap Banner anchored cleanly above bottom bar) */}
@@ -2018,7 +2134,7 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
                 : stationId === 4
                 ? { id: 4 as BaristaStationId, label: 'Brew', Icon: Coffee, testId: 'pill-station-4' }
                 : stationId === 5
-                ? { id: 5 as BaristaStationId, label: 'Milk', Icon: Milk, testId: 'pill-station-5' }
+                ? { id: 5 as BaristaStationId, label: 'Tea/Milk', Icon: Milk, testId: 'pill-station-5' }
                 : { id: 6 as BaristaStationId, label: 'Serve', Icon: Bell, testId: 'pill-station-6' };
             const Icon = stationMeta.Icon;
             const isActive = gameState.activeStation === stationMeta.id;
@@ -2035,7 +2151,7 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
                 type="button"
                 data-testid={stationMeta.testId}
                 onClick={() => onSelectStation(stationMeta.id)}
-                className={`relative min-w-[44px] sm:min-w-[50px] px-1.5 py-1 rounded-xl border flex flex-col items-center justify-center gap-0.5 cursor-pointer transition-transform shrink-0 ${
+                className={`relative min-w-[44px] sm:min-w-[52px] px-1.5 py-1 rounded-xl border flex flex-col items-center justify-center gap-0.5 cursor-pointer transition-transform shrink-0 ${
                   isCupAttention
                     ? 'bg-amber-400/25 border-amber-300 text-amber-100 ring-2 ring-amber-400/80 animate-pulse'
                     : isActive
@@ -2049,7 +2165,7 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
                 aria-pressed={isActive}
               >
                 <Icon className="w-3.5 h-3.5 shrink-0" strokeWidth={2.2} />
-                <span className="text-[8.5px] sm:text-[9px] font-bold uppercase tracking-wider leading-none">
+                <span className="text-[8.5px] sm:text-[9px] font-bold uppercase tracking-wider leading-none whitespace-nowrap">
                   {stationMeta.label}
                 </span>
                 {isRecommended && (
@@ -2250,7 +2366,7 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
                   onClick={() => onSelectStation(targetRecipe?.needsEspresso ? 4 : 5)}
                   className="hud-platinum-pill px-2 py-1 rounded-md text-[10px] sm:text-xs font-bold cursor-pointer whitespace-nowrap flex items-center gap-1"
                 >
-                  <span>{targetRecipe?.needsEspresso ? 'Espresso Bar' : 'Milk & Tea'}</span>
+                  <span>{targetRecipe?.needsEspresso ? 'Espresso Bar' : 'Tea/Milk'}</span>
                   <ArrowRight className="w-3 h-3 shrink-0" strokeWidth={2.2} />
                 </button>
               ) : (

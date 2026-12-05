@@ -1,6 +1,7 @@
-import React, { useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Cat,
+  ChevronDown,
   Clock,
   CloudRain,
   CloudSnow,
@@ -23,6 +24,7 @@ import {
   X,
 } from 'lucide-react';
 import { formatAppVersionBadge } from '../game/appVersion';
+import { computeScrollFadeState } from '../game/hudLayout';
 import {
   GameMode,
   GraphicsQuality,
@@ -93,6 +95,35 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
   onToggleBetaMarket,
 }) => {
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const settingsScrollRef = useRef<HTMLDivElement | null>(null);
+  const [settingsFade, setSettingsFade] = useState({
+    isScrollable: false,
+    canScrollUp: false,
+    canScrollDown: false,
+  });
+
+  const updateSettingsFade = useCallback(() => {
+    const el = settingsScrollRef.current;
+    if (!el) return;
+    setSettingsFade(computeScrollFadeState(el.scrollTop, el.clientHeight, el.scrollHeight));
+  }, []);
+
+  useEffect(() => {
+    if (!settingsOpen) return;
+    const raf = window.requestAnimationFrame(updateSettingsFade);
+    const el = settingsScrollRef.current;
+    const ro =
+      typeof ResizeObserver !== 'undefined' && el
+        ? new ResizeObserver(() => updateSettingsFade())
+        : null;
+    if (ro && el) ro.observe(el);
+    window.addEventListener('resize', updateSettingsFade);
+    return () => {
+      window.cancelAnimationFrame(raf);
+      ro?.disconnect();
+      window.removeEventListener('resize', updateSettingsFade);
+    };
+  }, [settingsOpen, betaMarketEnabled, updateSettingsFade]);
 
   const snowAllowed = isSnowAllowedForScenery(activeScenery);
   const alwaysWinter = isAlwaysWinterScenery(activeScenery);
@@ -186,13 +217,13 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
               )}
             </button>
 
-            {/* Sleek Monochrome Settings Popover (Preserves all Atmosphere, GFX, Zen & Save options cleanly) */}
+            {/* Sleek Monochrome Settings Popover (Viewport-Clamped & Touch-Scrollable on Mobile) */}
             {settingsOpen && !isEnteringCafe && (
               <div
                 data-testid="title-settings-popover"
-                className="absolute right-0 top-12 w-[275px] sm:w-[300px] rounded-2xl bg-[#09090B]/92 backdrop-blur-xl border border-white/15 shadow-[0_24px_56px_-12px_rgba(0,0,0,0.88)] p-3.5 space-y-3 text-[#E4E4E7] z-30"
+                className="absolute right-0 top-11 sm:top-12 w-[275px] sm:w-[300px] max-h-[calc(var(--app-vh,100dvh)-var(--safe-top,0px)-var(--safe-bottom,0px)-4.5rem)] flex flex-col overflow-hidden rounded-2xl bg-[#09090B]/94 backdrop-blur-xl border border-white/15 shadow-[0_24px_56px_-12px_rgba(0,0,0,0.88)] text-[#E4E4E7] z-30"
               >
-                <div className="flex items-center justify-between border-b border-white/10 pb-2">
+                <div className="flex items-center justify-between border-b border-white/10 px-3.5 pt-3 pb-2 shrink-0">
                   <span className="text-[10px] font-semibold tracking-[0.22em] uppercase text-[#A1A1AA]">
                     Cafe Settings
                   </span>
@@ -200,6 +231,14 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
                     {weather.replace('-', ' · ')}
                   </span>
                 </div>
+
+                <div className="relative flex-1 min-h-0 flex flex-col">
+                  <div
+                    ref={settingsScrollRef}
+                    onScroll={updateSettingsFade}
+                    data-testid="title-settings-scroll-body"
+                    className="flex-1 min-h-0 touch-scroll-y px-3.5 py-2.5 space-y-2.5"
+                  >
 
                 {/* Time of Day */}
                 <div className="space-y-1.5">
@@ -403,9 +442,24 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
                   </button>
                 </div>
 
-                <div className="pt-1 border-t border-white/10 flex items-center justify-between text-[10px] font-mono text-[#71717A]">
-                  <span>Klasik 3D</span>
-                  <span data-testid="title-version-badge">{formatAppVersionBadge()}</span>
+                    <div className="pt-1 border-t border-white/10 flex items-center justify-between text-[10px] font-mono text-[#71717A] pb-1">
+                      <span>Klasik 3D</span>
+                      <span data-testid="title-version-badge">{formatAppVersionBadge()}</span>
+                    </div>
+                  </div>
+
+                  {settingsFade.canScrollDown && (
+                    <div
+                      data-testid="title-settings-scroll-hint"
+                      aria-hidden="true"
+                      className="pointer-events-none absolute inset-x-0 bottom-0 h-8 bg-gradient-to-t from-[#09090B] via-[#09090B]/85 to-transparent flex items-end justify-center pb-1"
+                    >
+                      <span className="inline-flex items-center gap-1 text-[9px] font-mono uppercase tracking-wider text-zinc-300">
+                        <ChevronDown className="w-3 h-3" strokeWidth={2.5} />
+                        <span>Scroll for more</span>
+                      </span>
+                    </div>
+                  )}
                 </div>
               </div>
             )}

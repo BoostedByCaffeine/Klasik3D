@@ -98,7 +98,7 @@ import { KlasikCafeScene3D, StepAnimType } from './game/scene3d';
 import { triggerBaristaHaptic, triggerChampyPurrHaptic } from './game/haptics';
 import { soundEngine } from './game/sound';
 import { spotifyManager, SpotifyVinylState } from './game/spotifyManager';
-import { readWindowIosViewport } from './game/iosViewport';
+import { detectWindowIosBrowserProfile, readWindowIosViewport } from './game/iosViewport';
 import { getAdjacentStationInSequence } from './game/hudLayout';
 import {
   TutorialStatus,
@@ -110,6 +110,8 @@ import {
 } from './game/onboarding';
 import {
   BetaInventoryState,
+  COUNTER_VESSEL_SPECS,
+  CounterVesselId,
   EMERGENCY_CARE_PACK_UNITS,
   INVENTORY_CATEGORIES,
   InventoryCategoryId,
@@ -118,12 +120,13 @@ import {
   advancePendingDelivery,
   checkoutWalkupMarket,
   claimEmergencyCarePack,
+  consumeCounterVessel,
   consumeGrinderHopperBean,
-  consumeStockForCategory,
   disableBetaMarketMode,
   enableBetaMarketMode,
   getBetaTipMultiplier,
-  getCategoryForBaristaAction,
+  getCounterVesselLevel,
+  getCounterVesselRatiosMap,
   getGrinderHopperRatio,
   getMarketTheme,
   getStockRatiosMap,
@@ -133,6 +136,7 @@ import {
   placeOnlineSupplierOrder,
   purchaseStorageUpgrade,
   redeemFreeFullRestockVoucher,
+  refillCounterVesselFromStock,
   refillGrinderHopperFromStock,
   rollShiftMarketEvents,
   saveBetaInventoryToStorage,
@@ -177,6 +181,7 @@ export default function App() {
   const [isPortraitRotated, setIsPortraitRotated] = useState<boolean>(() =>
     readWindowIosViewport().isPortraitRotated
   );
+  const [iosBrowserProfile] = useState(() => detectWindowIosBrowserProfile());
   const [gameState, setGameState] = useState<KlasikGameState>(() => {
     const now = new Date();
     const saved = loadGameFromStorage();
@@ -196,7 +201,7 @@ export default function App() {
       activeStepLock: null,
     };
     if (isAutostart) {
-      return { ...withGfx, phase: 'playing', activeStation: 3 };
+      return { ...withGfx, phase: 'playing', activeStation: 2 };
     }
     return { ...withGfx, phase: 'title' };
   });
@@ -358,6 +363,11 @@ export default function App() {
       initializedOnce: betaInventory.initializedOnce,
       stock: betaInventory.stock,
       hopperBeans: betaInventory.hopperBeans,
+      counterCups: betaInventory.counterCups,
+      counterMilk: betaInventory.counterMilk,
+      counterTea: betaInventory.counterTea,
+      counterSyrup: betaInventory.counterSyrup,
+      counterPastries: betaInventory.counterPastries,
       storageUpgrades: betaInventory.storageUpgrades,
       pendingKey: pending
         ? `${pending.startedAtMs ?? 0}:${pending.totalEtaSec}:${pending.courierLabel}`
@@ -379,6 +389,7 @@ export default function App() {
       enabled: betaInventory.enabled,
       stockRatios: getStockRatiosMap(betaInventory),
       hopperBeansRatio: getGrinderHopperRatio(betaInventory),
+      counterVesselRatios: getCounterVesselRatiosMap(betaInventory),
       stockFullFlags: {
         beans: isStockFull(betaInventory, 'beans', 0, activeScenery),
         milk: isStockFull(betaInventory, 'milk', 0, activeScenery),
@@ -874,6 +885,50 @@ export default function App() {
     );
   }, [flashAnimBanner]);
 
+  // Tap-to-refill ritual for Cups, Milk Pitcher, Tea Carafe, Syrups & Pastry Case (mirrors Grinder Hopper!)
+  const handleRefillCounterVessel = useCallback(
+    (vessel: CounterVesselId) => {
+      if (vessel === 'beans') {
+        handleRefillGrinderHopper();
+        return;
+      }
+      soundEngine.init();
+      const curInv = betaInventoryRef.current;
+      if (!curInv.enabled) return;
+      const spec = COUNTER_VESSEL_SPECS[vessel];
+      const refill = refillCounterVesselFromStock(curInv, vessel);
+      if (refill.alreadyFull) {
+        flashAnimBanner(`${spec.label} is already full!`, 1200, false);
+        return;
+      }
+      if (refill.outOfStock) {
+        soundEngine.playEmptyStockClick();
+        triggerBaristaHaptic('blocked_or_error', pwaManager.getStatus().appVersion);
+        setEmptyStockCategory(spec.stockCategory);
+        flashAnimBanner(
+          `${spec.label} empty & 0 ${INVENTORY_CATEGORIES[spec.stockCategory].label} in stock — open Supplier App to restock!`,
+          1900,
+          false
+        );
+        return;
+      }
+      if (vessel === 'milk') soundEngine.playSteamHiss(0.45);
+      else if (vessel === 'tea') soundEngine.playTeaSteep(0.45);
+      else if (vessel === 'syrup') soundEngine.playSyrupOrWhisk(false);
+      else if (vessel === 'pastries') soundEngine.playPastryTong();
+      else soundEngine.playCeramicClink(1.16);
+      triggerBaristaHaptic('pin_ticket', pwaManager.getStatus().appVersion);
+      setBetaInventory(refill.nextState);
+      setEmptyStockCategory((cur) => (cur === spec.stockCategory ? null : cur));
+      flashAnimBanner(
+        `Refilled ${spec.label} (+${refill.unitsTransferred} ${spec.unitLabel} from stock)`,
+        1550,
+        false
+      );
+    },
+    [flashAnimBanner, handleRefillGrinderHopper]
+  );
+
   // Handlers stored in refs/callbacks so Three.js scene never re-initializes
   const handleSelectStation = useCallback((station: BaristaStationId) => {
     soundEngine.playCeramicClink(0.9 + station * 0.05);
@@ -1185,23 +1240,24 @@ export default function App() {
       const prev = gameStateRef.current;
       const appVersion = pwaManager.getStatus().appVersion;
 
-      // Beta Market Stock Guard: require Pastries stock > 0 before staging a pastry
+      // Beta Market Realistic Pastry Case Depletion: tapping an empty display case restocks trays from pantry stock!
       if (betaInventoryRef.current.enabled) {
-        const stockRes = consumeStockForCategory(
-          betaInventoryRef.current,
-          'pastries',
-          prev.equippedCatId
-        );
-        if (!stockRes.allowed) {
-          soundEngine.playEmptyStockClick();
-          triggerBaristaHaptic('blocked_or_error', appVersion);
-          setEmptyStockCategory('pastries');
-          flashAnimBanner('Out of Fresh Pastries — tap Supplier App to restock!', 1800, false);
+        if (getCounterVesselLevel(betaInventoryRef.current, 'pastries') <= 0) {
+          handleRefillCounterVessel('pastries');
           return;
         }
         const nextCheck = preparePastry(prev, pastryId, now);
         if (nextCheck.preparedPastry === pastryId) {
-          setBetaInventory(stockRes.nextState);
+          const vesselRes = consumeCounterVessel(
+            betaInventoryRef.current,
+            'pastries',
+            prev.equippedCatId
+          );
+          if (!vesselRes.allowed) {
+            handleRefillCounterVessel('pastries');
+            return;
+          }
+          setBetaInventory(vesselRes.nextState);
           setEmptyStockCategory((cur) => (cur === 'pastries' ? null : cur));
         }
       }
@@ -1278,23 +1334,7 @@ export default function App() {
         return;
       }
 
-      // 2.5 Beta Market Stock Guard: require Cups & Lids stock > 0 to serve an order
-      if (betaInventoryRef.current.enabled) {
-        const cupStock = consumeStockForCategory(
-          betaInventoryRef.current,
-          'cups',
-          prev.equippedCatId
-        );
-        if (!cupStock.allowed) {
-          soundEngine.playEmptyStockClick();
-          triggerBaristaHaptic('blocked_or_error', appVersion);
-          setEmptyStockCategory('cups');
-          flashAnimBanner('Out of Cups & Lids — open Supplier App to restock!', 1800, false);
-          return;
-        }
-        setBetaInventory(cupStock.nextState);
-        setEmptyStockCategory((cur) => (cur === 'cups' ? null : cur));
-      }
+      // 2.5 Cups are now consumed realistically at Station 3 (Cup Dispenser) when picking a cup!
 
       // 3. Valid Completed Drink — Two-Phase Timed Serve Lock (locks immediately, commits cleanly at completion)
       const serveDuration = getStepDurationMs(prev, 'serve_drink');
@@ -1480,13 +1520,20 @@ export default function App() {
         return;
       }
 
-      // Realistic Coffee Grinder Hopper Depletion: tapping an empty grinder pours beans from stock immediately!
+      // Realistic Countertop Vessel Depletion: tapping an empty Grinder, Milk Pitcher, Tea Carafe, or Syrup Bottle refills it from stock!
+      const stepVesselMap: Partial<Record<BaristaStepActionType, CounterVesselId>> = {
+        grind: 'beans',
+        steam_milk: 'milk',
+        steep_tea: 'tea',
+        add_syrup: 'syrup',
+      };
+      const stepVessel = stepVesselMap[resolvedStep as BaristaStepActionType] ?? null;
       if (
         betaInventoryRef.current.enabled &&
-        resolvedStep === 'grind' &&
-        betaInventoryRef.current.hopperBeans <= 0
+        stepVessel &&
+        getCounterVesselLevel(betaInventoryRef.current, stepVessel) <= 0
       ) {
-        handleRefillGrinderHopper();
+        handleRefillCounterVessel(stepVessel);
         return;
       }
 
@@ -1511,10 +1558,10 @@ export default function App() {
         return;
       }
 
-      // Beta Market Stock Guard: grind consumes from the visible glass Coffee Grinder Hopper; other steps consume counter stock
+      // Beta Market Realistic Vessel Depletion: grind/milk/tea/syrup each drain their visible 3D countertop vessel!
       let hopperEmptiedThisGrind = false;
-      if (betaInventoryRef.current.enabled) {
-        if (resolvedStep === 'grind') {
+      if (betaInventoryRef.current.enabled && stepVessel) {
+        if (stepVessel === 'beans') {
           const hopperRes = consumeGrinderHopperBean(
             betaInventoryRef.current,
             curState.equippedCatId
@@ -1526,27 +1573,18 @@ export default function App() {
           setBetaInventory(hopperRes.nextState);
           hopperEmptiedThisGrind = hopperRes.hopperEmpty;
         } else {
-          const neededCat = getCategoryForBaristaAction(resolvedStep as BaristaStepActionType);
-          if (neededCat) {
-            const stockRes = consumeStockForCategory(
-              betaInventoryRef.current,
-              neededCat,
-              curState.equippedCatId
-            );
-            if (!stockRes.allowed) {
-              soundEngine.playEmptyStockClick();
-              triggerBaristaHaptic('blocked_or_error', appVersion);
-              setEmptyStockCategory(neededCat);
-              flashAnimBanner(
-                `Out of ${INVENTORY_CATEGORIES[neededCat].label} — open Supplier App to restock!`,
-                1800,
-                false
-              );
-              return;
-            }
-            setBetaInventory(stockRes.nextState);
-            setEmptyStockCategory((cur) => (cur === neededCat ? null : cur));
+          const vesselRes = consumeCounterVessel(
+            betaInventoryRef.current,
+            stepVessel,
+            curState.equippedCatId
+          );
+          if (!vesselRes.allowed) {
+            handleRefillCounterVessel(stepVessel);
+            return;
           }
+          setBetaInventory(vesselRes.nextState);
+          const backingCat = COUNTER_VESSEL_SPECS[stepVessel].stockCategory;
+          setEmptyStockCategory((cur) => (cur === backingCat ? null : cur));
         }
       }
 
@@ -1700,13 +1738,33 @@ export default function App() {
     ]
   );
 
-  // Fix #4: Manual Step 0 Cup Vessel Selection (clickable 3D cup stacks + HUD selector strip)
+  // Fix #4: Manual Step 0 Cup Vessel Selection (clickable 3D cup stacks + HUD selector strip + realistic Cup Dispenser depletion)
   const handleSelectCupVessel = useCallback(
     (vessel: CupVesselType) => {
       soundEngine.init();
       const prev = gameStateRef.current;
+      const isFreshPick = !prev.currentCup.selectedVessel;
+      if (betaInventoryRef.current.enabled && isFreshPick) {
+        if (getCounterVesselLevel(betaInventoryRef.current, 'cups') <= 0) {
+          handleRefillCounterVessel('cups');
+          return;
+        }
+      }
       const next = selectCupVessel(prev, vessel);
       if (next.currentCup.selectedVessel !== prev.currentCup.selectedVessel) {
+        if (betaInventoryRef.current.enabled && isFreshPick) {
+          const cupRes = consumeCounterVessel(
+            betaInventoryRef.current,
+            'cups',
+            prev.equippedCatId
+          );
+          if (!cupRes.allowed) {
+            handleRefillCounterVessel('cups');
+            return;
+          }
+          setBetaInventory(cupRes.nextState);
+          setEmptyStockCategory((cur) => (cur === 'cups' ? null : cur));
+        }
         soundEngine.playCeramicClink(1.18);
         triggerBaristaHaptic('pin_ticket', pwaManager.getStatus().appVersion);
       } else {
@@ -1717,7 +1775,7 @@ export default function App() {
       sceneRef.current?.updateGameState(next);
       flashAnimBanner(next.lastActionFeedback, 1700, false);
     },
-    [flashAnimBanner]
+    [flashAnimBanner, handleRefillCounterVessel]
   );
 
   const handleSwapCupVessel = useCallback(
@@ -1864,7 +1922,7 @@ export default function App() {
           ...withWeather,
           phase: 'playing',
           mode,
-          activeStation: 3,
+          activeStation: 2,
         };
       });
     };
@@ -2329,10 +2387,11 @@ export default function App() {
   return (
     <main
       data-landscape-enforced={isPortraitRotated ? 'rotated-90' : 'native-landscape'}
+      data-ios-browser-compact={iosBrowserProfile.isIosBrowserCompact ? 'true' : 'false'}
       data-weather={gameState.weather}
       className={`bg-[#09090B] select-none ${
         isPortraitRotated ? 'klasik-root-portrait-rotated' : 'klasik-root-landscape'
-      }`}
+      } ${iosBrowserProfile.isIosBrowserCompact ? 'ios-browser-compact' : ''}`}
     >
       {/* Isolated Full-Bleed WebGL Canvas Container (hidden until splash exit fade begins) */}
       <div
@@ -2486,6 +2545,8 @@ export default function App() {
           onUnpackSupplyCrate={handleUnpackSupplyCrate}
           onClaimEmergencyCarePack={handleClaimEmergencyCarePack}
           onRefillGrinderHopper={handleRefillGrinderHopper}
+          onRefillCounterVessel={handleRefillCounterVessel}
+          isIosBrowserCompact={iosBrowserProfile.isIosBrowserCompact}
           onOpenModal={(modal) => {
             if (modal === 'upgrades') setUpgradesInitialTab('upgrades');
             if (modal === 'whatsnew') {

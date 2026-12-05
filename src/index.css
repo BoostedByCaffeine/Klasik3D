@@ -196,6 +196,32 @@
   padding-right: max(var(--safe-right, 0px), 0.5rem);
 }
 
+/* iOS Browser Compact Mode: Reclaim vertical 3D gameplay space when Safari/iOS browser chrome cannot go fullscreen */
+.ios-browser-compact .hud-top-safe {
+  padding-top: max(var(--safe-top, 0px), 0.125rem);
+  padding-bottom: 0.125rem;
+}
+
+.ios-browser-compact .hud-bottom-safe {
+  padding-top: 0.125rem;
+  padding-bottom: max(var(--safe-bottom, 0px), 0.125rem);
+}
+
+.ios-browser-compact [data-testid='hud-top-bar'] {
+  min-height: 2rem;
+}
+
+.ios-browser-compact [data-testid='station-switcher-pill'] button {
+  padding-top: 0.1875rem;
+  padding-bottom: 0.1875rem;
+}
+
+.ios-browser-compact [data-testid='hud-left-sidenav'] button {
+  padding-top: 0.25rem;
+  padding-bottom: 0.25rem;
+}
+
+
 /* Zero-gravity floating bob + gimbal tilt for the Rocket-Coffee cup assembly */
 @keyframes bbcZeroGFloat {
   0%, 100% {

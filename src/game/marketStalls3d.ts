@@ -10,7 +10,9 @@ import {
 import { ArticulatedOutdoorNpcRig, updateArticulatedNpcPose } from './outdoorNpcRig';
 import type { StaticObstacleCircle } from './npcPhysicsAndSteering';
 import {
+  NpcPositionXZ,
   SIDE_SHELF_WORLD_POS,
+  computeCourierNpcAvoidanceOffset,
   resolveDeliveryArrivalState,
   shortestAngleDelta,
 } from './marketDeliveryChoreography';
@@ -42,6 +44,7 @@ export interface MarketPropsUpdateState {
   weatherMode?: WeatherMode;
   isNight?: boolean;
   rainIntensity?: number;
+  customerNpcPositions?: readonly NpcPositionXZ[];
 }
 
 const INDOOR_ROOM_ORIGIN = new THREE.Vector3(0, -18, 0);
@@ -196,6 +199,8 @@ export class MarketProps3DRig {
   private indoorSwayingLanterns: THREE.Object3D[] = [];
   private favelaVanCurrentlyActive = false;
   private courierYawInitialized = false;
+  private courierAvoidOffsetX = 0;
+  private courierAvoidOffsetZ = 0;
 
   private phoneScreenCanvas: HTMLCanvasElement | null = null;
   private phoneScreenTexture: THREE.CanvasTexture | null = null;
@@ -2393,6 +2398,8 @@ export class MarketProps3DRig {
     this.courierGroup.visible = delivering;
     if (!delivering) {
       this.courierYawInitialized = false;
+      this.courierAvoidOffsetX = 0;
+      this.courierAvoidOffsetZ = 0;
     }
     this.doorwayTransitActive = false;
     if (delivering && smoothProgress !== null && this.activeDeliveryRig) {
@@ -2427,24 +2434,59 @@ export class MarketProps3DRig {
       rig.vehicleCrateGroup.visible = choreo.crateOnVehicle;
       rig.carryCrateGroup.visible = choreo.carryCrateInHands;
 
-      // Position & animate dismountable courier NPC (strictly seated when mounted!)
+      // Position & animate dismountable courier NPC (strictly seated when mounted, live NPC-avoiding when walking!)
       if (rig.courierNpcRig) {
+        let targetAvoidX = 0;
+        let targetAvoidZ = 0;
+        if (
+          choreo.courierDismounted &&
+          (choreo.phase === 'dismount_carry' || choreo.phase === 'returning') &&
+          state.customerNpcPositions &&
+          state.customerNpcPositions.length > 0
+        ) {
+          const baseWorldX = choreo.vehicleX + choreo.courierOffsetX;
+          const baseWorldZ = choreo.vehicleZ + choreo.courierOffsetZ;
+          const avoid = computeCourierNpcAvoidanceOffset(
+            baseWorldX,
+            baseWorldZ,
+            choreo.courierYaw,
+            state.customerNpcPositions
+          );
+          targetAvoidX = avoid.offsetX;
+          targetAvoidZ = avoid.offsetZ;
+        }
+        const damp = Math.min(1, Math.max(0.12, dt * 7.5));
+        this.courierAvoidOffsetX += (targetAvoidX - this.courierAvoidOffsetX) * damp;
+        this.courierAvoidOffsetZ += (targetAvoidZ - this.courierAvoidOffsetZ) * damp;
+
         if (choreo.courierDismounted) {
           rig.courierRoot.position.set(
-            choreo.courierOffsetX,
+            choreo.courierOffsetX + this.courierAvoidOffsetX,
             choreo.courierOffsetY,
-            choreo.courierOffsetZ
+            choreo.courierOffsetZ + this.courierAvoidOffsetZ
           );
         } else {
+          this.courierAvoidOffsetX = 0;
+          this.courierAvoidOffsetZ = 0;
           rig.courierRoot.position.copy(rig.courierMountedPos);
         }
 
-        // Smooth shortest-angle yaw damping so turns look natural and fluid
+        // Smooth shortest-angle yaw damping (with subtle lean toward sidestep when dodging NPCs)
+        const avoidMag = Math.hypot(this.courierAvoidOffsetX, this.courierAvoidOffsetZ);
+        const targetYaw =
+          choreo.courierDismounted && avoidMag > 0.14
+            ? choreo.courierYaw +
+              shortestAngleDelta(
+                choreo.courierYaw,
+                Math.atan2(this.courierAvoidOffsetX, this.courierAvoidOffsetZ)
+              ) *
+                0.28
+            : choreo.courierYaw;
         if (!this.courierYawInitialized) {
-          rig.courierRoot.rotation.y = choreo.courierYaw;
+          rig.courierRoot.rotation.y = targetYaw;
           this.courierYawInitialized = true;
         } else {
-          const deltaYaw = shortestAngleDelta(rig.courierRoot.rotation.y, choreo.courierYaw);
+          const deltaYaw = shortestAngleDelta(rig.courierRoot.rotation.y, targetYaw);
           rig.courierRoot.rotation.y += deltaYaw * Math.min(1, dt * 9.5);
         }
 

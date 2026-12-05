@@ -293,6 +293,8 @@ export interface FrontRightTeapotBuild {
   coasterGroup: THREE.Group;
   teaPotGroup: THREE.Group;
   spoutTip: THREE.Object3D;
+  teaLiquidMesh: THREE.Mesh;
+  teaLeafMesh: THREE.Mesh;
 }
 
 /**
@@ -459,7 +461,7 @@ export function buildFrontRightTeapotGroup(
   clickProxy.position.y = 0.095;
   teaPotGroup.add(clickProxy);
 
-  return { coasterGroup, teaPotGroup, spoutTip };
+  return { coasterGroup, teaPotGroup, spoutTip, teaLiquidMesh: teaLiquid, teaLeafMesh: leafCore };
 }
 
 /**

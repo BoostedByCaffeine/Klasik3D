@@ -22,8 +22,9 @@ export interface ObstacleBoxXZ {
 }
 
 /**
- * Fix #7: Solid cafe walls (excluding the front doorway gap at x in [-1.80, -0.50]) and interior
- * tables/bar obstacles used by automated trajectory clearance checks.
+ * Fix #7 + Courier Collision Steering: Solid cafe walls (excluding the front doorway gap at x in [-1.80, -0.50]),
+ * interior cedar planters, Miata showcase bay, main espresso counter, and ALL 5 lounge tables + chair footprints
+ * so the market courier never clips through furniture or gets pushed into obstacles while dodging customers.
  */
 export const CAFE_WALL_AND_FURNITURE_OBSTACLES: readonly ObstacleBoxXZ[] = [
   // Front wall west of doorway
@@ -34,14 +35,138 @@ export const CAFE_WALL_AND_FURNITURE_OBSTACLES: readonly ObstacleBoxXZ[] = [
   { id: 'east_wall', minX: 5.95, maxX: 6.45, minZ: -6.38, maxZ: 5.0 },
   // West exterior wall
   { id: 'west_wall', minX: -6.45, maxX: -5.95, minZ: -6.38, maxZ: 5.0 },
+  // Interior cedar planters along front glass facade
+  { id: 'planter_e1', minX: 0.48, maxX: 1.42, minZ: -6.22, maxZ: -5.32 },
+  { id: 'planter_e2', minX: 3.18, maxX: 4.12, minZ: -6.22, maxZ: -5.32 },
   // Miata showcase bay (west-front lounge)
   { id: 'miata_bay', minX: -5.6, maxX: -2.05, minZ: -5.2, maxZ: -1.6 },
-  // Interior guest lounge tables (right side)
-  { id: 'table_ne', minX: 1.75, maxX: 3.15, minZ: -5.1, maxZ: -3.7 },
-  { id: 'table_se', minX: 1.75, maxX: 3.15, minZ: -3.3, maxZ: -2.15 },
+  // All 5 interior guest lounge tables + left/right chair footprints
+  { id: 'table_sw', minX: -0.74, maxX: 1.04, minZ: -3.34, maxZ: -2.16 },
+  { id: 'table_se', minX: 1.52, maxX: 3.38, minZ: -3.20, maxZ: -1.90 },
+  { id: 'table_nw', minX: -0.38, maxX: 1.48, minZ: -5.28, maxZ: -4.02 },
+  { id: 'table_ne', minX: 1.84, maxX: 3.64, minZ: -5.14, maxZ: -3.96 },
+  { id: 'table_far_ne', minX: 4.02, maxX: 5.68, minZ: -5.12, maxZ: -3.98 },
   // Main espresso counter body (barista counter)
   { id: 'main_counter', minX: -2.55, maxX: 2.35, minZ: -0.35, maxZ: 1.15 },
 ];
+
+export interface NpcPositionXZ {
+  x: number;
+  z: number;
+  radius?: number;
+}
+
+export interface CourierNpcAvoidanceResult {
+  offsetX: number;
+  offsetZ: number;
+  avoidedCount: number;
+}
+
+function isPointInsideObstacle(
+  x: number,
+  z: number,
+  obstacles: readonly ObstacleBoxXZ[],
+  margin: number
+): boolean {
+  for (let i = 0; i < obstacles.length; i++) {
+    const o = obstacles[i];
+    if (
+      x >= o.minX - margin &&
+      x <= o.maxX + margin &&
+      z >= o.minZ - margin &&
+      z <= o.maxZ + margin
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Computes a smooth, obstacle-safe lateral avoidance offset so the walking delivery courier
+ * steps politely around active customer NPCs instead of ghosting through them — while guaranteeing
+ * the sidestep never pushes the courier into any table, chair, planter, counter, or wall.
+ */
+export function computeCourierNpcAvoidanceOffset(
+  courierX: number,
+  courierZ: number,
+  courierYaw: number,
+  npcs: readonly NpcPositionXZ[],
+  obstacles: readonly ObstacleBoxXZ[] = CAFE_WALL_AND_FURNITURE_OBSTACLES,
+  courierRadius = 0.34
+): CourierNpcAvoidanceResult {
+  if (npcs.length === 0) {
+    return { offsetX: 0, offsetZ: 0, avoidedCount: 0 };
+  }
+
+  const fwdX = Math.sin(courierYaw);
+  const fwdZ = Math.cos(courierYaw);
+  // Right-hand perpendicular vector relative to courier facing
+  const rightX = fwdZ;
+  const rightZ = -fwdX;
+
+  let pushX = 0;
+  let pushZ = 0;
+  let avoidedCount = 0;
+
+  for (let i = 0; i < npcs.length; i++) {
+    const npc = npcs[i];
+    const npcRadius = npc.radius ?? 0.34;
+    const clearance = courierRadius + npcRadius + 0.28; // ~0.96m personal space bubble
+    const dx = courierX - npc.x;
+    const dz = courierZ - npc.z;
+    const dist = Math.hypot(dx, dz);
+    if (dist >= clearance) continue;
+
+    avoidedCount += 1;
+    const strength = (clearance - dist) / clearance; // 0..1 smooth ramp
+
+    if (dist > 1e-4) {
+      // Blend radial push with lateral sidestep so head-on encounters glide smoothly around the NPC
+      const nx = dx / dist;
+      const nz = dz / dist;
+      const sideSign = nx * rightX + nz * rightZ >= 0 ? 1 : -1;
+      const radialWeight = 0.58;
+      const lateralWeight = 0.62;
+      pushX += (nx * radialWeight + rightX * sideSign * lateralWeight) * strength * 0.78;
+      pushZ += (nz * radialWeight + rightZ * sideSign * lateralWeight) * strength * 0.78;
+    } else {
+      // Exact overlap: step cleanly to the right perpendicular
+      pushX += rightX * 0.72;
+      pushZ += rightZ * 0.72;
+    }
+  }
+
+  if (avoidedCount === 0) {
+    return { offsetX: 0, offsetZ: 0, avoidedCount: 0 };
+  }
+
+  const maxSidestep = 0.85;
+  const mag = Math.hypot(pushX, pushZ);
+  if (mag > maxSidestep) {
+    const s = maxSidestep / mag;
+    pushX *= s;
+    pushZ *= s;
+  }
+
+  const obstacleMargin = 0.14;
+  // Verify candidate position clears all cafe furniture & walls; if blocked, try opposite side or scale back
+  if (!isPointInsideObstacle(courierX + pushX, courierZ + pushZ, obstacles, obstacleMargin)) {
+    return { offsetX: pushX, offsetZ: pushZ, avoidedCount };
+  }
+  if (!isPointInsideObstacle(courierX - pushX, courierZ - pushZ, obstacles, obstacleMargin)) {
+    return { offsetX: -pushX, offsetZ: -pushZ, avoidedCount };
+  }
+  // Try progressive damped fallback along preferred push direction
+  for (const scale of [0.65, 0.4, 0.2]) {
+    const sx = pushX * scale;
+    const sz = pushZ * scale;
+    if (!isPointInsideObstacle(courierX + sx, courierZ + sz, obstacles, obstacleMargin)) {
+      return { offsetX: sx, offsetZ: sz, avoidedCount };
+    }
+  }
+  return { offsetX: 0, offsetZ: 0, avoidedCount };
+}
 
 export interface DeliveryArrivalState {
   phase: DeliveryArrivalPhase;
@@ -87,19 +212,20 @@ const EXIT_X = 16.5;
 const CURB_Z = -8.65;
 
 /**
- * Fix #7: Anti-clipping world-space polyline from parked curbside vehicle -> sidewalk ->
- * front glass cafe doorway (-1.15, -6.20) -> open center-east interior aisle -> Side Bar Counter Hand-Off Shelf.
- * Every segment strictly avoids front glass walls, Miata showcase bay, guest lounge tables, and main counter!
+ * Fix #7 + Table/NPC-Safe Corridor: World-space polyline from parked curbside vehicle -> sidewalk ->
+ * front glass cafe doorway (-1.15, -6.20) -> wide west entry apron (-1.45) -> Center Lounge Promenade (z = -3.65)
+ * -> East Boulevard (x = 4.35) -> Side Bar Counter Hand-Off Shelf.
+ * Strictly avoids ALL 5 lounge tables & chairs, front planters, Miata bay, ordering queue, and main counter!
  */
 export const DELIVERY_COURIER_WAYPOINTS: readonly WaypointXZ[] = [
   { x: PARK_X, z: -7.85 },      // P0: Curb dismount beside parked vehicle
   { x: -1.15, z: -7.75 },       // P1: Walk west along exterior sidewalk to entrance apron
   { x: -1.15, z: -6.20 },       // P2: Pass squarely through front glass doorway (triggers door open!)
-  { x: -1.15, z: -4.85 },       // P3: Step cleanly inside front entrance mat
-  { x: 0.45, z: -4.60 },        // P4: Angle into wide open center aisle (clears Miata bay & east tables)
-  { x: 0.45, z: -1.60 },        // P5: Walk south down open aisle toward barista bar
-  { x: 3.15, z: -1.60 },        // P6: Turn east in front of bar toward east side hand-off apron
-  { x: 3.55, z: -0.20 },        // P7: Arrive right beside Side Bar Counter Hand-Off Shelf (x = 3.29, z = 0.20)
+  { x: -1.45, z: -5.25 },       // P3: Step cleanly inside front entrance apron (west of ordering queue)
+  { x: -1.45, z: -3.65 },       // P4: Walk south along open west lane between Miata bay & queue
+  { x: 4.35, z: -3.65 },        // P5: Walk east down unobstructed Center Lounge Promenade (clears all 5 tables!)
+  { x: 4.35, z: -1.25 },        // P6: Walk south down wide East Boulevard toward barista bar
+  { x: 3.60, z: -0.20 },        // P7: Arrive right beside Side Bar Counter Hand-Off Shelf (x = 3.29, z = 0.20)
 ];
 
 function clamp01(v: number): number {

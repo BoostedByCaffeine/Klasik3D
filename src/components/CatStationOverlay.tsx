@@ -1,9 +1,10 @@
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   Bell,
   Brush,
   Check,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
   Cookie,
@@ -28,6 +29,7 @@ import {
   isCatCosmeticVisibleInShop,
   normalizeCatLoadout,
 } from '../game/rules';
+import { computeScrollFadeState } from '../game/hudLayout';
 import { StudioPreviewThumb } from './StudioPreviewThumb';
 
 export type CatStationActionMode = 'pet' | 'comb' | 'treat' | 'customize';
@@ -75,6 +77,35 @@ export const CatStationOverlay: React.FC<CatStationOverlayProps> = ({
   onClose,
 }) => {
   const [wardrobeTab, setWardrobeTab] = useState<CatCosmeticSlot>('eyewear');
+  const wardrobeScrollRef = useRef<HTMLDivElement | null>(null);
+  const [wardrobeFade, setWardrobeFade] = useState({
+    isScrollable: false,
+    canScrollUp: false,
+    canScrollDown: false,
+  });
+
+  const updateWardrobeFade = useCallback(() => {
+    const el = wardrobeScrollRef.current;
+    if (!el) return;
+    setWardrobeFade(computeScrollFadeState(el.scrollTop, el.clientHeight, el.scrollHeight));
+  }, []);
+
+  useEffect(() => {
+    if (!customizeOpen) return;
+    const raf = window.requestAnimationFrame(updateWardrobeFade);
+    const el = wardrobeScrollRef.current;
+    const ro =
+      typeof ResizeObserver !== 'undefined' && el
+        ? new ResizeObserver(() => updateWardrobeFade())
+        : null;
+    if (ro && el) ro.observe(el);
+    window.addEventListener('resize', updateWardrobeFade);
+    return () => {
+      window.cancelAnimationFrame(raf);
+      ro?.disconnect();
+      window.removeEventListener('resize', updateWardrobeFade);
+    };
+  }, [customizeOpen, wardrobeTab, updateWardrobeFade]);
 
   const unlockedCats = gameState.unlockedCats || ['champy'];
   const activeCatId = gameState.equippedCatId || 'champy';
@@ -208,31 +239,31 @@ export const CatStationOverlay: React.FC<CatStationOverlayProps> = ({
         </div>
       </div>
 
-      {/* RIGHT-SIDE 40% OBSIDIAN GLASSMORPHISM CAT WARDROBE DRAWER */}
+      {/* RIGHT-SIDE OBSIDIAN GLASSMORPHISM CAT WARDROBE DRAWER (Mobile-Optimized Height & Touch Scroll) */}
       {customizeOpen && (
         <aside
           data-testid="cat-wardrobe-drawer"
-          className="pointer-events-auto fixed top-14 right-2.5 sm:right-4 bottom-16 w-[44%] sm:w-[40%] max-w-[380px] min-w-[240px] rounded-2xl bg-[#09090B]/92 border border-white/15 backdrop-blur-xl shadow-[0_24px_60px_-10px_rgba(0,0,0,0.88)] p-2.5 sm:p-3 flex flex-col gap-2 text-white"
+          className="pointer-events-auto fixed top-12 right-2 bottom-2.5 sm:top-14 sm:right-4 sm:bottom-4 w-[50%] sm:w-[43%] max-w-[400px] min-w-[248px] rounded-2xl bg-[#09090B]/92 border border-white/15 backdrop-blur-xl shadow-[0_24px_60px_-10px_rgba(0,0,0,0.88)] p-2 sm:p-3 flex flex-col gap-1.5 sm:gap-2 text-white overflow-hidden"
         >
-          <div className="flex items-center justify-between gap-2 border-b border-white/10 pb-1.5 shrink-0">
+          <div className="flex items-center justify-between gap-2 border-b border-white/10 pb-1 shrink-0">
             <div className="min-w-0">
-              <h3 className="text-xs sm:text-sm font-bold text-white truncate">
-                {activeCatSpec.name}&apos;s Wardrobe
-              </h3>
-              <p className="text-[10px] text-[#A1A1AA] flex items-center gap-1">
-                <RotateCw className="w-2.5 h-2.5 text-[#E4E4E7]" strokeWidth={2.3} />
-                <span>
-                  Drag cat to rotate · Cash{' '}
-                  <span className="text-[#34D399] font-mono font-semibold">
-                    ${Math.round(gameState.cash).toLocaleString()}
-                  </span>
+              <div className="flex items-center gap-2 min-w-0">
+                <h3 className="text-xs sm:text-sm font-bold text-white truncate">
+                  {activeCatSpec.name}&apos;s Wardrobe
+                </h3>
+                <span className="text-[10px] text-[#34D399] font-mono font-semibold shrink-0">
+                  ${Math.round(gameState.cash).toLocaleString()}
                 </span>
+              </div>
+              <p className="hidden sm:flex text-[10px] text-[#A1A1AA] items-center gap-1">
+                <RotateCw className="w-2.5 h-2.5 text-[#E4E4E7]" strokeWidth={2.3} />
+                <span>Drag cat on left to rotate 360°</span>
               </p>
             </div>
             <button
               type="button"
               onClick={() => onToggleCustomize(false)}
-              className="p-1 rounded-lg bg-white/[0.06] hover:bg-white/[0.14] border border-white/15 text-[#E4E4E7] hover:text-white cursor-pointer transition-colors"
+              className="p-1 rounded-lg bg-white/[0.06] hover:bg-white/[0.14] border border-white/15 text-[#E4E4E7] hover:text-white cursor-pointer transition-colors shrink-0"
               aria-label="Close Wardrobe"
             >
               <X className="w-3.5 h-3.5" strokeWidth={2.2} />
@@ -240,7 +271,7 @@ export const CatStationOverlay: React.FC<CatStationOverlayProps> = ({
           </div>
 
           {/* 5 Category Tabs */}
-          <div className="flex items-center gap-1 overflow-x-auto no-scrollbar shrink-0">
+          <div className="flex items-center gap-1 touch-scroll-x no-scrollbar shrink-0">
             {WARDROBE_TABS.map((tab) => {
               const active = wardrobeTab === tab.id;
               return (
@@ -249,7 +280,7 @@ export const CatStationOverlay: React.FC<CatStationOverlayProps> = ({
                   type="button"
                   data-testid={`wardrobe-tab-${tab.id}`}
                   onClick={() => setWardrobeTab(tab.id)}
-                  className={`px-2 py-1 rounded-lg text-[10px] font-bold whitespace-nowrap cursor-pointer transition-transform ${
+                  className={`px-2 py-1 rounded-lg text-[10px] font-bold whitespace-nowrap cursor-pointer transition-transform shrink-0 ${
                     active
                       ? 'hud-platinum-pill'
                       : 'bg-white/[0.05] text-[#A1A1AA] hover:text-white border border-transparent hover:border-white/15'
@@ -263,8 +294,8 @@ export const CatStationOverlay: React.FC<CatStationOverlayProps> = ({
 
           {/* Quick Variant Swatches Row (Knit Vests, Top Hats, Mustaches, Secret Skeletons) */}
           {swatchConfig && swatchItems.length > 0 && (
-            <div className="flex items-center justify-between gap-1.5 px-2 py-1.5 rounded-xl bg-[#18181B]/80 border border-white/10 shrink-0">
-              <span className="text-[10px] font-semibold text-[#A1A1AA]">
+            <div className="flex items-center justify-between gap-1.5 px-2 py-1 rounded-xl bg-[#18181B]/80 border border-white/10 shrink-0">
+              <span className="text-[10px] font-semibold text-[#A1A1AA] shrink-0">
                 {swatchConfig.label}
               </span>
               <div className="flex items-center gap-1.5">
@@ -319,8 +350,14 @@ export const CatStationOverlay: React.FC<CatStationOverlayProps> = ({
             </div>
           )}
 
-          {/* Items List */}
-          <div className="flex-1 min-h-0 overflow-y-auto space-y-1.5 pr-0.5">
+          {/* Items List (Guaranteed Tall Touch-Scroll Region with Bottom Scroll Hint) */}
+          <div className="relative flex-1 min-h-0 flex flex-col">
+            <div
+              ref={wardrobeScrollRef}
+              onScroll={updateWardrobeFade}
+              data-testid="cat-wardrobe-scroll-list"
+              className="flex-1 min-h-0 touch-scroll-y space-y-1.5 pr-0.5 pb-2"
+            >
             {tabItems.map((item) => {
               const isOwned = unlockedCosmetics.has(item.id);
               const isEquipped =
@@ -475,40 +512,56 @@ export const CatStationOverlay: React.FC<CatStationOverlayProps> = ({
                 </div>
               );
             })}
+            </div>
+
+            {wardrobeFade.canScrollDown && (
+              <div
+                data-testid="cat-wardrobe-scroll-hint"
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-x-0 bottom-0 h-7 bg-gradient-to-t from-[#09090B] via-[#09090B]/80 to-transparent flex items-end justify-center pb-0.5"
+              >
+                <span className="inline-flex items-center gap-1 text-[9px] font-mono uppercase tracking-wider text-zinc-300">
+                  <ChevronDown className="w-3 h-3" strokeWidth={2.5} />
+                  <span>Scroll outfits</span>
+                </span>
+              </div>
+            )}
           </div>
 
-          {/* Collection Footer with Sleek Platinum Progress Bar */}
-          <div className="pt-1.5 border-t border-white/10 flex flex-col gap-1 shrink-0">
-            <div className="flex items-center justify-between text-[10px] font-mono text-[#A1A1AA]">
-              <span className="flex items-center gap-1">
-                <Crown className="w-3 h-3 text-[#E4E4E7]" strokeWidth={2.2} />
-                <span>Dino Suit Progress</span>
-              </span>
-              <span className="text-white font-bold">
-                {ownedBaseCount}/{BASE_CAT_COSMETIC_IDS.length}
-              </span>
-            </div>
-            <div className="w-full h-1.5 rounded-full bg-[#27272A] overflow-hidden">
+          {/* Slim Single-Row Collection Footer (Leaves Maximum Vertical Room for Outfit Cards) */}
+          <div className="pt-1 border-t border-white/10 flex items-center gap-2 shrink-0">
+            <span className="flex items-center gap-1 text-[10px] font-mono text-[#A1A1AA] whitespace-nowrap shrink-0">
+              <Crown className="w-3 h-3 text-[#E4E4E7]" strokeWidth={2.2} />
+              <span>Dino Suit</span>
+            </span>
+            <div className="flex-1 h-1.5 rounded-full bg-[#27272A] overflow-hidden">
               <div
                 className="h-full hud-platinum-bar transition-all duration-300"
                 style={{ width: `${Math.round((ownedBaseCount / BASE_CAT_COSMETIC_IDS.length) * 100)}%` }}
               />
             </div>
+            <span className="text-[10px] font-mono text-white font-bold shrink-0">
+              {ownedBaseCount}/{BASE_CAT_COSMETIC_IDS.length}
+            </span>
           </div>
         </aside>
       )}
 
-      {/* BOTTOM INTERACTION DOCK (Pet | Comb | Treat | Customize) */}
+      {/* BOTTOM INTERACTION DOCK (Pet | Comb | Treat | Customize — Left-Aligned When Wardrobe Open) */}
       <div
-        className={`flex flex-col items-center gap-1.5 pointer-events-none transition-all ${
-          customizeOpen ? 'sm:items-start sm:pl-6' : ''
+        className={`flex flex-col gap-1 pointer-events-none transition-all ${
+          customizeOpen ? 'items-start pl-1 sm:pl-6' : 'items-center'
         }`}
       >
-        <div className="px-3 py-0.5 rounded-full bg-[#09090B]/80 border border-white/12 text-[10px] text-[#A1A1AA] backdrop-blur-md">
+        <div
+          className={`px-3 py-0.5 rounded-full bg-[#09090B]/80 border border-white/12 text-[10px] text-[#A1A1AA] backdrop-blur-md ${
+            customizeOpen ? 'hidden md:block' : ''
+          }`}
+        >
           {modeHint}
         </div>
 
-        <div className="pointer-events-auto flex items-center gap-1.5 p-1.5 rounded-2xl bg-[#09090B]/86 border border-white/15 backdrop-blur-xl shadow-xl">
+        <div className="pointer-events-auto flex items-center gap-1 sm:gap-1.5 p-1 sm:p-1.5 rounded-2xl bg-[#09090B]/86 border border-white/15 backdrop-blur-xl shadow-xl">
           <button
             type="button"
             data-testid="cat-action-pet"

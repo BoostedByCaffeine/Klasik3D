@@ -754,6 +754,18 @@ export const LOUNGE_TABLE_LAYOUT: readonly LoungeTableDef[] = [
       { x: 2.75 + 0.66, z: -4.55, facingRotY: -Math.PI / 2 },
     ],
   },
+  {
+    id: 4,
+    x: 4.85,
+    z: -4.55,
+    shape: 'round',
+    radius: 0.52,
+    hasLaptop: false,
+    seats: [
+      { x: 4.85 - 0.62, z: -4.55, facingRotY: Math.PI / 2 },
+      { x: 4.85 + 0.62, z: -4.55, facingRotY: -Math.PI / 2 },
+    ],
+  },
 ] as const;
 
 export const LOUNGE_SEAT_COORDS: ReadonlyArray<{ x: number; z: number; facingRotY: number }> =
@@ -1154,8 +1166,9 @@ export function getVisibleShopCats(unlockedCats: readonly CafeCatId[]): CafeCatS
 }
 
 export const SHIFT_SECONDS = 300;
-export const MAX_QUEUE = 3;
-export const MAX_GARDEN_SEATS = 8;
+export const CUSTOMER_DENSITY_MULTIPLIER = 1.4; // +40% livelier customer flow & seating capacity
+export const MAX_QUEUE = 4;
+export const MAX_GARDEN_SEATS = 10;
 export const DAILY_REALTIME_CUP_QUOTA = 35;
 export const DAILY_QUOTA_COMPLETION_BONUS = 120;
 export const DELIVERY_PARTNER_BONUS = 3;
@@ -2502,8 +2515,8 @@ export function createInitialGameState(): KlasikGameState {
     satisfactionScore: 100,
     shiftTimeRemaining: SHIFT_SECONDS,
     activeShiftSeconds: 0,
-    waveCustomersRemaining: 2,
-    nextCustomerSpawnTimer: 5,
+    waveCustomersRemaining: 3,
+    nextCustomerSpawnTimer: 3.5,
     regularCustomersSinceLastRider: 3,
     pinnedOrderId: firstCustomer.id,
     currentCup: createEmptyCup(),
@@ -4011,10 +4024,10 @@ export function serveCurrentCupToCustomer(
   let nextWaveRemaining = state.waveCustomersRemaining ?? 0;
   let nextSpawnTimer = state.nextCustomerSpawnTimer ?? 5;
 
-  // When a mini-wave of 2-3 customers is completely served, activate a 15-second Wave Breathing Cooldown!
+  // When a mini-wave of 3-4 customers is completely served, activate a shorter 9-second Wave Breathing Cooldown (~40% denser flow)!
   if (remainingOrdering.length === 0 && nextWaveRemaining <= 0) {
-    nextWaveRemaining = 3;
-    nextSpawnTimer = 15;
+    nextWaveRemaining = 4;
+    nextSpawnTimer = 9;
   }
 
   const nextOrdering =
@@ -5124,8 +5137,8 @@ export function startNextVirtualShift(
     preparedPastry: null,
     preparedPastryCreatedAt: null,
     activeStepLock: null,
-    waveCustomersRemaining: 2,
-    nextCustomerSpawnTimer: 5,
+    waveCustomersRemaining: 3,
+    nextCustomerSpawnTimer: 3.5,
     customers: [openingCustomer],
     pinnedOrderId: openingCustomer.id,
     lastActionFeedback: `Shift #${nextShiftNumber} Open (9:00 AM · ${nextWeatherProfile.replace('_', ' ')}). Goal: ${nextShift.quotaTarget} orders!`,
@@ -5478,7 +5491,7 @@ export function advanceSimulationTick(
     );
     nextCustomers.push(newlyArrived);
     waveRemaining -= 1;
-    spawnTimer = Math.max(MIN_ARRIVAL_GAP_SEC, waveRemaining > 0 ? 5.0 : 12.0);
+    spawnTimer = Math.max(MIN_ARRIVAL_GAP_SEC, waveRemaining > 0 ? 3.5 : 8.0);
     if (!tipMessage) {
       tipMessage = newlyArrived.isDeliveryRider
         ? `🛵 ${newlyArrived.customerName} (${newlyArrived.riderVariant?.toUpperCase()} Delivery) parked a scooter outside!`
@@ -5493,8 +5506,8 @@ export function advanceSimulationTick(
   ) {
     const firstOfNewWave = spawnNextPatron(nextCustomers.length + 1);
     nextCustomers.push(firstOfNewWave);
-    waveRemaining = 2;
-    spawnTimer = Math.max(MIN_ARRIVAL_GAP_SEC, 5.0);
+    waveRemaining = 3;
+    spawnTimer = Math.max(MIN_ARRIVAL_GAP_SEC, 3.5);
     if (!tipMessage) {
       tipMessage = firstOfNewWave.isDeliveryRider
         ? `🛵 ${firstOfNewWave.customerName} (${firstOfNewWave.riderVariant?.toUpperCase()} Delivery) pulled up outside!`

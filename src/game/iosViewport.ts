@@ -155,3 +155,87 @@ export function computeAdaptiveCameraFov(baseFov: number, aspect: number): numbe
   }
   return baseFov;
 }
+
+export interface IosBrowserProfile {
+  isIos: boolean;
+  isStandalone: boolean;
+  /** True when running inside an iOS browser (Safari/Chrome/Brave on iOS) without native fullscreen. */
+  isIosBrowserCompact: boolean;
+  supportsNativeFullscreen: boolean;
+}
+
+/**
+ * Detects iPhone, iPad, iPod, and desktop-class iPadOS Safari (`Macintosh` + multi-touch).
+ */
+export function isIosUserAgent(userAgent: string, maxTouchPoints = 0): boolean {
+  const ua = userAgent || '';
+  if (/iPhone|iPad|iPod/i.test(ua)) return true;
+  if (/Macintosh/i.test(ua) && maxTouchPoints > 1) return true;
+  return false;
+}
+
+/**
+ * Pure helper identifying iOS browsers where HTML5 Fullscreen API is unavailable
+ * and browser chrome (address/toolbar) reduces landscape vertical height.
+ */
+export function isIosNonStandaloneBrowser(params: {
+  userAgent: string;
+  maxTouchPoints?: number;
+  isStandalone?: boolean;
+  supportsNativeFullscreen?: boolean;
+}): boolean {
+  const isIos = isIosUserAgent(params.userAgent, params.maxTouchPoints ?? 0);
+  if (!isIos) return false;
+  if (params.isStandalone) return false;
+  return !params.supportsNativeFullscreen;
+}
+
+/**
+ * Resolves the live iOS browser profile safely in both browser and SSR/test environments.
+ */
+export function detectWindowIosBrowserProfile(): IosBrowserProfile {
+  if (typeof window === 'undefined' || typeof navigator === 'undefined') {
+    return {
+      isIos: false,
+      isStandalone: false,
+      isIosBrowserCompact: false,
+      supportsNativeFullscreen: true,
+    };
+  }
+  const ua = navigator.userAgent || '';
+  const maxTouchPoints = navigator.maxTouchPoints || 0;
+  const isIos = isIosUserAgent(ua, maxTouchPoints);
+  const navStandalone = Boolean(
+    (navigator as Navigator & { standalone?: boolean }).standalone
+  );
+  const mediaStandalone =
+    typeof window.matchMedia === 'function' &&
+    window.matchMedia('(display-mode: standalone)').matches;
+  const isStandalone = navStandalone || mediaStandalone;
+
+  const docEl = document.documentElement as HTMLElement & {
+    webkitRequestFullscreen?: () => Promise<void> | void;
+  };
+  // iPhone Safari does not expose requestFullscreen on documentElement; iPadOS may expose webkitRequestFullscreen
+  const supportsNativeFullscreen = Boolean(
+    !isIos ||
+      (typeof document.fullscreenEnabled === 'boolean' &&
+        document.fullscreenEnabled &&
+        typeof docEl?.requestFullscreen === 'function')
+  );
+
+  const isIosBrowserCompact = isIosNonStandaloneBrowser({
+    userAgent: ua,
+    maxTouchPoints,
+    isStandalone,
+    supportsNativeFullscreen,
+  });
+
+  return {
+    isIos,
+    isStandalone,
+    isIosBrowserCompact,
+    supportsNativeFullscreen,
+  };
+}
+

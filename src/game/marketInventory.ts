@@ -74,6 +74,86 @@ export const STORAGE_TIER_CAPS: readonly [number, number, number, number, number
 ];
 /** Maximum espresso shots held inside the coffee grinder's visible glass bean hopper (1 full 10-order shift). */
 export const GRINDER_HOPPER_MAX = 10;
+/** Standard countertop vessel capacity for cups, milk pitcher, tea carafe, syrup bottles, and pastry case. */
+export const COUNTER_VESSEL_MAX = 10;
+
+export type CounterVesselId = 'beans' | 'cups' | 'milk' | 'tea' | 'syrup' | 'pastries';
+
+export const COUNTER_VESSEL_ORDER: readonly CounterVesselId[] = [
+  'beans',
+  'cups',
+  'milk',
+  'tea',
+  'syrup',
+  'pastries',
+];
+
+export interface CounterVesselSpec {
+  readonly id: CounterVesselId;
+  readonly label: string;
+  readonly shortLabel: string;
+  readonly unitLabel: string;
+  readonly stockCategory: InventoryCategoryId;
+  readonly station: 1 | 3 | 4 | 5;
+  readonly capacity: number;
+}
+
+export const COUNTER_VESSEL_SPECS: Record<CounterVesselId, CounterVesselSpec> = {
+  beans: {
+    id: 'beans',
+    label: 'Grinder Hopper',
+    shortLabel: 'Grinder',
+    unitLabel: 'shots',
+    stockCategory: 'beans',
+    station: 4,
+    capacity: GRINDER_HOPPER_MAX,
+  },
+  cups: {
+    id: 'cups',
+    label: 'Cup Dispenser',
+    shortLabel: 'Cups',
+    unitLabel: 'cups',
+    stockCategory: 'cups',
+    station: 3,
+    capacity: COUNTER_VESSEL_MAX,
+  },
+  milk: {
+    id: 'milk',
+    label: 'Milk Pitcher',
+    shortLabel: 'Milk',
+    unitLabel: 'pours',
+    stockCategory: 'milk',
+    station: 5,
+    capacity: COUNTER_VESSEL_MAX,
+  },
+  tea: {
+    id: 'tea',
+    label: 'Tea Carafe',
+    shortLabel: 'Tea',
+    unitLabel: 'steeps',
+    stockCategory: 'syrup',
+    station: 5,
+    capacity: COUNTER_VESSEL_MAX,
+  },
+  syrup: {
+    id: 'syrup',
+    label: 'Syrup & Matcha',
+    shortLabel: 'Syrups',
+    unitLabel: 'pumps',
+    stockCategory: 'syrup',
+    station: 5,
+    capacity: COUNTER_VESSEL_MAX,
+  },
+  pastries: {
+    id: 'pastries',
+    label: 'Pastry Case',
+    shortLabel: 'Pastries',
+    unitLabel: 'pcs',
+    stockCategory: 'pastries',
+    station: 1,
+    capacity: COUNTER_VESSEL_MAX,
+  },
+};
 
 /**
  * Rescaled Virtual-Shift active-economy caps (starting at 10 units = 1 full shift,
@@ -529,6 +609,16 @@ export interface BetaInventoryState {
   readonly stock: Record<InventoryCategoryId, number>;
   /** Current espresso bean shots loaded inside the coffee grinder's visible glass hopper (0..GRINDER_HOPPER_MAX). */
   readonly hopperBeans: number;
+  /** Countertop Cup Organizer stack level (0..COUNTER_VESSEL_MAX), refilled from stock.cups. */
+  readonly counterCups?: number;
+  /** Countertop Stainless Milk Pitcher fill level (0..COUNTER_VESSEL_MAX), refilled from stock.milk. */
+  readonly counterMilk?: number;
+  /** Countertop Kyoto Glass Tea Carafe fill level (0..COUNTER_VESSEL_MAX), refilled from stock.syrup. */
+  readonly counterTea?: number;
+  /** Countertop Syrup & Matcha station fill level (0..COUNTER_VESSEL_MAX), refilled from stock.syrup. */
+  readonly counterSyrup?: number;
+  /** Countertop Glass Pastry Display Case tray level (0..COUNTER_VESSEL_MAX), refilled from stock.pastries. */
+  readonly counterPastries?: number;
   readonly storageUpgrades: Record<StorageUpgradeId, number>;
   readonly pendingDelivery: PendingSupplyDelivery | null;
   readonly awaitingCrateUnpack: Partial<Record<InventoryCategoryId, number>> | null;
@@ -612,6 +702,11 @@ export function createInitialBetaInventoryState(
     initializedOnce: enabled,
     stock,
     hopperBeans: Math.min(GRINDER_HOPPER_MAX, stock.beans),
+    counterCups: Math.min(COUNTER_VESSEL_MAX, stock.cups),
+    counterMilk: Math.min(COUNTER_VESSEL_MAX, stock.milk),
+    counterTea: Math.min(COUNTER_VESSEL_MAX, stock.syrup),
+    counterSyrup: Math.min(COUNTER_VESSEL_MAX, stock.syrup),
+    counterPastries: Math.min(COUNTER_VESSEL_MAX, stock.pastries),
     storageUpgrades,
     pendingDelivery: null,
     awaitingCrateUnpack: null,
@@ -651,12 +746,21 @@ export function enableBetaMarketMode(
   const nextHopper = state.initializedOnce
     ? Math.max(0, Math.min(GRINDER_HOPPER_MAX, state.hopperBeans ?? GRINDER_HOPPER_MAX))
     : Math.min(GRINDER_HOPPER_MAX, nextStock.beans);
+  const resolveVessel = (raw: number | undefined, backing: number): number =>
+    state.initializedOnce
+      ? Math.max(0, Math.min(COUNTER_VESSEL_MAX, raw ?? Math.min(COUNTER_VESSEL_MAX, backing)))
+      : Math.min(COUNTER_VESSEL_MAX, backing);
   return {
     ...state,
     enabled: true,
     initializedOnce: true,
     stock: nextStock,
     hopperBeans: nextHopper,
+    counterCups: resolveVessel(state.counterCups, nextStock.cups),
+    counterMilk: resolveVessel(state.counterMilk, nextStock.milk),
+    counterTea: resolveVessel(state.counterTea, nextStock.syrup),
+    counterSyrup: resolveVessel(state.counterSyrup, nextStock.syrup),
+    counterPastries: resolveVessel(state.counterPastries, nextStock.pastries),
     flashSaleCategory: state.flashSaleCategory || rollFlashSaleCategory(seedValue),
     favelaVanPresent: state.initializedOnce
       ? Boolean(state.favelaVanPresent)
@@ -1011,6 +1115,229 @@ export function refillGrinderHopperFromStock(
   };
 }
 
+export function getCounterVesselLevel(
+  state: BetaInventoryState,
+  vessel: CounterVesselId
+): number {
+  const cap = COUNTER_VESSEL_SPECS[vessel].capacity;
+  const raw =
+    vessel === 'beans'
+      ? state.hopperBeans
+      : vessel === 'cups'
+      ? state.counterCups
+      : vessel === 'milk'
+      ? state.counterMilk
+      : vessel === 'tea'
+      ? state.counterTea
+      : vessel === 'syrup'
+      ? state.counterSyrup
+      : state.counterPastries;
+  if (typeof raw !== 'number' || !Number.isFinite(raw)) {
+    const backing = state.stock[COUNTER_VESSEL_SPECS[vessel].stockCategory] ?? cap;
+    return Math.max(0, Math.min(cap, Math.round(backing)));
+  }
+  return Math.max(0, Math.min(cap, Math.round(raw)));
+}
+
+export function getCounterVesselRatio(
+  state: BetaInventoryState,
+  vessel: CounterVesselId
+): number {
+  const cap = Math.max(1, COUNTER_VESSEL_SPECS[vessel].capacity);
+  return getCounterVesselLevel(state, vessel) / cap;
+}
+
+export function getCounterVesselRatiosMap(
+  state: BetaInventoryState
+): Record<CounterVesselId, number> {
+  return {
+    beans: getCounterVesselRatio(state, 'beans'),
+    cups: getCounterVesselRatio(state, 'cups'),
+    milk: getCounterVesselRatio(state, 'milk'),
+    tea: getCounterVesselRatio(state, 'tea'),
+    syrup: getCounterVesselRatio(state, 'syrup'),
+    pastries: getCounterVesselRatio(state, 'pastries'),
+  };
+}
+
+function withCounterVesselLevel(
+  state: BetaInventoryState,
+  vessel: CounterVesselId,
+  level: number
+): BetaInventoryState {
+  const clamped = Math.max(0, Math.min(COUNTER_VESSEL_SPECS[vessel].capacity, Math.round(level)));
+  switch (vessel) {
+    case 'beans':
+      return { ...state, hopperBeans: clamped };
+    case 'cups':
+      return { ...state, counterCups: clamped };
+    case 'milk':
+      return { ...state, counterMilk: clamped };
+    case 'tea':
+      return { ...state, counterTea: clamped };
+    case 'syrup':
+      return { ...state, counterSyrup: clamped };
+    case 'pastries':
+      return { ...state, counterPastries: clamped };
+  }
+}
+
+export interface CounterVesselConsumeResult extends StockConsumptionResult {
+  readonly vessel: CounterVesselId;
+  readonly vesselEmpty: boolean;
+}
+
+/**
+ * Deducts 1 unit from a countertop station vessel (cups, milk pitcher, tea carafe, syrup bottles, pastry case, or grinder hopper)
+ * when Beta Inventory Mode is enabled. Classic Mode (`!state.enabled`) stays completely infinite and untouched.
+ */
+export function consumeCounterVessel(
+  state: BetaInventoryState,
+  vessel: CounterVesselId,
+  equippedCatId: CafeCatId,
+  randomRoll: number = Math.random()
+): CounterVesselConsumeResult {
+  const spec = COUNTER_VESSEL_SPECS[vessel];
+  if (!state.enabled) {
+    return {
+      vessel,
+      allowed: true,
+      blockedCategory: null,
+      savedByCat: false,
+      vesselEmpty: false,
+      nextState: state,
+    };
+  }
+  const current = getCounterVesselLevel(state, vessel);
+  if (current <= 0) {
+    return {
+      vessel,
+      allowed: false,
+      blockedCategory: spec.stockCategory,
+      savedByCat: false,
+      vesselEmpty: true,
+      nextState: state,
+    };
+  }
+  const catPerk = getCatMarketPerk(equippedCatId);
+  const applies =
+    catPerk.freeUseCategory === 'all' || catPerk.freeUseCategory === spec.stockCategory;
+  if (applies && catPerk.freeUseChance && randomRoll < catPerk.freeUseChance) {
+    return {
+      vessel,
+      allowed: true,
+      blockedCategory: null,
+      savedByCat: true,
+      vesselEmpty: false,
+      nextState: state,
+    };
+  }
+  const nextLevel = Math.max(0, current - 1);
+  return {
+    vessel,
+    allowed: true,
+    blockedCategory: null,
+    savedByCat: false,
+    vesselEmpty: nextLevel === 0,
+    nextState: withCounterVesselLevel(state, vessel, nextLevel),
+  };
+}
+
+export interface CounterVesselRefillResult {
+  readonly vessel: CounterVesselId;
+  readonly stockCategory: InventoryCategoryId;
+  readonly refilled: boolean;
+  readonly unitsTransferred: number;
+  readonly outOfStock: boolean;
+  readonly alreadyFull: boolean;
+  readonly nextState: BetaInventoryState;
+}
+
+/**
+ * Refills a depleted countertop station vessel from back-of-house `state.stock[stockCategory]`
+ * up to its countertop capacity (10), mirroring the Grinder Hopper refill ritual.
+ */
+export function refillCounterVesselFromStock(
+  state: BetaInventoryState,
+  vessel: CounterVesselId
+): CounterVesselRefillResult {
+  const spec = COUNTER_VESSEL_SPECS[vessel];
+  if (!state.enabled) {
+    return {
+      vessel,
+      stockCategory: spec.stockCategory,
+      refilled: false,
+      unitsTransferred: 0,
+      outOfStock: false,
+      alreadyFull: true,
+      nextState: state,
+    };
+  }
+  const current = getCounterVesselLevel(state, vessel);
+  const needed = spec.capacity - current;
+  if (needed <= 0) {
+    return {
+      vessel,
+      stockCategory: spec.stockCategory,
+      refilled: false,
+      unitsTransferred: 0,
+      outOfStock: false,
+      alreadyFull: true,
+      nextState: state,
+    };
+  }
+  const availableStock = Math.max(0, state.stock[spec.stockCategory] ?? 0);
+  if (availableStock <= 0) {
+    return {
+      vessel,
+      stockCategory: spec.stockCategory,
+      refilled: false,
+      unitsTransferred: 0,
+      outOfStock: true,
+      alreadyFull: false,
+      nextState: state,
+    };
+  }
+  const transfer = Math.min(needed, availableStock);
+  const updatedVessel = withCounterVesselLevel(state, vessel, current + transfer);
+  return {
+    vessel,
+    stockCategory: spec.stockCategory,
+    refilled: true,
+    unitsTransferred: transfer,
+    outOfStock: false,
+    alreadyFull: false,
+    nextState: {
+      ...updatedVessel,
+      stock: {
+        ...updatedVessel.stock,
+        [spec.stockCategory]: Math.max(0, availableStock - transfer),
+      },
+    },
+  };
+}
+
+/**
+ * Returns countertop vessels (excluding beans, which has its dedicated Grinder Hopper button)
+ * that should surface a tap-to-refill chip: empty (0), low (<= 2), or partially depleted on the active station.
+ */
+export function getCounterVesselsNeedingRefill(
+  state: BetaInventoryState,
+  activeStation: number
+): CounterVesselId[] {
+  if (!state.enabled) return [];
+  const results: CounterVesselId[] = [];
+  for (const id of COUNTER_VESSEL_ORDER) {
+    if (id === 'beans') continue;
+    const spec = COUNTER_VESSEL_SPECS[id];
+    const level = getCounterVesselLevel(state, id);
+    if (level === 0 || level <= 2 || (activeStation === spec.station && level < spec.capacity)) {
+      results.push(id);
+    }
+  }
+  return results;
+}
+
 export function applyRestockUnits(
   state: BetaInventoryState,
   unitsByCategory: Partial<Record<InventoryCategoryId, number>>
@@ -1031,7 +1358,7 @@ export function applyRestockUnits(
   };
 }
 
-/** Redeems a 7-Day Welcome Track Free Full Market Restock Voucher ($0) filling every bin + grinder hopper! */
+/** Redeems a 7-Day Welcome Track Free Full Market Restock Voucher ($0) filling every bin + all countertop vessels! */
 export function redeemFreeFullRestockVoucher(
   state: BetaInventoryState
 ): BetaInventoryState {
@@ -1044,6 +1371,11 @@ export function redeemFreeFullRestockVoucher(
     ...state,
     stock: nextStock,
     hopperBeans: GRINDER_HOPPER_MAX,
+    counterCups: COUNTER_VESSEL_MAX,
+    counterMilk: COUNTER_VESSEL_MAX,
+    counterTea: COUNTER_VESSEL_MAX,
+    counterSyrup: COUNTER_VESSEL_MAX,
+    counterPastries: COUNTER_VESSEL_MAX,
     totalRestocksCompleted: state.totalRestocksCompleted + 1,
   };
 }
@@ -1346,11 +1678,20 @@ export function migrateBetaInventoryRecord(
     typeof rawHopper === 'number' && Number.isFinite(rawHopper)
       ? Math.max(0, Math.min(GRINDER_HOPPER_MAX, Math.round(rawHopper)))
       : Math.min(GRINDER_HOPPER_MAX, stock.beans);
+  const migrateVessel = (raw: unknown, backingStock: number): number =>
+    typeof raw === 'number' && Number.isFinite(raw)
+      ? Math.max(0, Math.min(COUNTER_VESSEL_MAX, Math.round(raw)))
+      : Math.min(COUNTER_VESSEL_MAX, backingStock);
   return {
     enabled: Boolean(parsed.enabled),
     initializedOnce: Boolean(parsed.initializedOnce),
     stock,
     hopperBeans,
+    counterCups: migrateVessel(parsed.counterCups, stock.cups),
+    counterMilk: migrateVessel(parsed.counterMilk, stock.milk),
+    counterTea: migrateVessel(parsed.counterTea, stock.syrup),
+    counterSyrup: migrateVessel(parsed.counterSyrup, stock.syrup),
+    counterPastries: migrateVessel(parsed.counterPastries, stock.pastries),
     storageUpgrades: upgrades,
     pendingDelivery: parsed.pendingDelivery ?? null,
     awaitingCrateUnpack: parsed.awaitingCrateUnpack ?? null,

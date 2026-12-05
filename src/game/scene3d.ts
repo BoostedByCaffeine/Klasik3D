@@ -89,6 +89,7 @@ import {
 import {
   type CupOrganizerSlotRig,
   buildMatteBlackCupOrganizer3D,
+  setCupOrganizerFillRatio,
 } from './cupOrganizer3d';
 import {
   buildFrontRightTeapotGroup,
@@ -1013,6 +1014,8 @@ export class KlasikCafeScene3D {
   private milkPourStreamMesh!: THREE.Mesh;
   private teaPotGroup!: THREE.Group;
   private teaPotSpoutTip!: THREE.Object3D;
+  private teaLiquidMesh: THREE.Mesh | null = null;
+  private teaLeafMesh: THREE.Mesh | null = null;
   private teaPourStreamMesh!: THREE.Mesh;
   private pullTransitionHoldTimer = 0;
   private readonly streamSpoutScratch = new THREE.Vector3();
@@ -1025,7 +1028,9 @@ export class KlasikCafeScene3D {
   private iceLidOpenAmount = 0;
   private syrupPumpHeads: Map<string, THREE.Group> = new Map();
   private syrupBottleGroups: Map<string, THREE.Group> = new Map();
+  private syrupLiquidMeshes: THREE.Mesh[] = [];
   private syrupBottleBaseX: Map<string, number> = new Map();
+  private pastryShowcaseMeshes: THREE.Object3D[] = [];
   private syrupDroplets: THREE.Mesh[] = [];
   private syrupRibbonMesh!: THREE.Mesh;
   private matchaBowlGroup!: THREE.Group;
@@ -1049,6 +1054,14 @@ export class KlasikCafeScene3D {
     stockRatios: Record<InventoryCategoryId, number>;
     stockFullFlags: Record<InventoryCategoryId, boolean>;
     hopperBeansRatio: number;
+    counterVesselRatios: {
+      beans: number;
+      cups: number;
+      milk: number;
+      tea: number;
+      syrup: number;
+      pastries: number;
+    };
     hasPendingDelivery: boolean;
     deliveryProgress: number;
     deliveryStartedAtMs: number | null;
@@ -1060,6 +1073,7 @@ export class KlasikCafeScene3D {
     stockRatios: { beans: 1, milk: 1, syrup: 1, cups: 1, pastries: 1 },
     stockFullFlags: { beans: true, milk: true, syrup: true, cups: true, pastries: true },
     hopperBeansRatio: 1,
+    counterVesselRatios: { beans: 1, cups: 1, milk: 1, tea: 1, syrup: 1, pastries: 1 },
     hasPendingDelivery: false,
     deliveryProgress: 0,
     deliveryStartedAtMs: null,
@@ -1093,6 +1107,7 @@ export class KlasikCafeScene3D {
   // 3D Articulated Customer Actors Pool
   private customerActors: Map<string, ArticulatedCustomerActor> = new Map();
   private customersRoot = new THREE.Group();
+  private courierNpcPositionsScratch: Array<{ x: number; z: number; radius: number }> = [];
 
   // Current synced states
   private gameState: KlasikGameState;
@@ -1260,6 +1275,14 @@ export class KlasikCafeScene3D {
     stockRatios: Record<InventoryCategoryId, number>;
     stockFullFlags: Record<InventoryCategoryId, boolean>;
     hopperBeansRatio?: number;
+    counterVesselRatios?: {
+      beans: number;
+      cups: number;
+      milk: number;
+      tea: number;
+      syrup: number;
+      pastries: number;
+    };
     hasPendingDelivery: boolean;
     deliveryProgress: number;
     deliveryStartedAtMs?: number | null;
@@ -1267,12 +1290,24 @@ export class KlasikCafeScene3D {
     hasCrateAtDoor: boolean;
     favelaVanPresent: boolean;
   }): void {
+    const hopperRatio =
+      typeof next.hopperBeansRatio === 'number'
+        ? Math.max(0, Math.min(1, next.hopperBeansRatio))
+        : 1;
+    const clampRatio = (v: number | undefined, fallback: number): number =>
+      typeof v === 'number' && Number.isFinite(v) ? Math.max(0, Math.min(1, v)) : fallback;
+    const cvr = next.counterVesselRatios;
     this.marketVisualState = {
       ...next,
-      hopperBeansRatio:
-        typeof next.hopperBeansRatio === 'number'
-          ? Math.max(0, Math.min(1, next.hopperBeansRatio))
-          : 1,
+      hopperBeansRatio: hopperRatio,
+      counterVesselRatios: {
+        beans: clampRatio(cvr?.beans, hopperRatio),
+        cups: clampRatio(cvr?.cups, next.stockRatios.cups),
+        milk: clampRatio(cvr?.milk, next.stockRatios.milk),
+        tea: clampRatio(cvr?.tea, next.stockRatios.syrup),
+        syrup: clampRatio(cvr?.syrup, next.stockRatios.syrup),
+        pastries: clampRatio(cvr?.pastries, next.stockRatios.pastries),
+      },
       deliveryStartedAtMs: next.deliveryStartedAtMs ?? null,
       deliveryTotalEtaSec: next.deliveryTotalEtaSec ?? null,
     };
@@ -1280,6 +1315,12 @@ export class KlasikCafeScene3D {
       const isEmpty =
         this.marketVisualState.enabled && this.marketVisualState.hopperBeansRatio <= 0.001;
       this.hopperBeansGroup.visible = !isEmpty;
+    }
+    if (this.cupOrganizerSlots.length > 0) {
+      setCupOrganizerFillRatio(
+        this.cupOrganizerSlots,
+        this.marketVisualState.enabled ? this.marketVisualState.counterVesselRatios.cups : 1
+      );
     }
   }
 
@@ -5457,6 +5498,7 @@ export class KlasikCafeScene3D {
       const pastryMesh = this.buildSculptedPastryMesh(def.id, 1.0);
       pastryMesh.position.y = 0.006;
       slotGroup.add(pastryMesh);
+      this.pastryShowcaseMeshes.push(pastryMesh);
 
       // Elevated bobbing golden 3D diamond/chevron indicator beacon above the requested pastry
       const beaconGroup = new THREE.Group();
@@ -8161,6 +8203,8 @@ export class KlasikCafeScene3D {
 
     this.teaPotGroup = teapotBuild.teaPotGroup;
     this.teaPotSpoutTip = teapotBuild.spoutTip;
+    this.teaLiquidMesh = teapotBuild.teaLiquidMesh;
+    this.teaLeafMesh = teapotBuild.teaLeafMesh;
     this.teaPotGroup.position.set(TEA_POT_REST_POS.x, TEA_POT_REST_POS.y, TEA_POT_REST_POS.z);
     this.registerInteractiveTool(
       'tea',
@@ -8462,10 +8506,18 @@ export class KlasikCafeScene3D {
       const bottleGroup = new THREE.Group();
       const labelTex = this.createSyrupLabelTexture(s.title, s.sub, s.bgHex, s.borderHex);
 
-      const glassMat = new THREE.MeshStandardMaterial({
-        color: s.color,
-        roughness: 0.16,
+      const outerGlassMat = new THREE.MeshStandardMaterial({
+        color: 0xf8fafc,
+        roughness: 0.12,
         metalness: 0.08,
+        transparent: true,
+        opacity: 0.34,
+        depthWrite: false,
+      });
+      const liquidMat = new THREE.MeshStandardMaterial({
+        color: s.color,
+        roughness: 0.18,
+        metalness: 0.05,
       });
       const labelMat = new THREE.MeshStandardMaterial({
         color: 0xffffff,
@@ -8473,25 +8525,36 @@ export class KlasikCafeScene3D {
         roughness: 0.35,
       });
 
+      const syrupLiquid = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.041, 0.043, 0.195, 18),
+        liquidMat
+      );
+      syrupLiquid.position.y = 0.102;
+      bottleGroup.add(syrupLiquid);
+      this.syrupLiquidMeshes.push(syrupLiquid);
+
       const bottleBody = new THREE.Mesh(
         new THREE.CylinderGeometry(0.046, 0.048, 0.21, 20),
-        glassMat
+        outerGlassMat
       );
       bottleBody.position.y = 0.105;
+      bottleBody.renderOrder = 2;
       bottleGroup.add(bottleBody);
 
       const labelBand = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.047, 0.048, 0.095, 20, 1, true),
+        new THREE.CylinderGeometry(0.0472, 0.0482, 0.082, 20, 1, true),
         labelMat
       );
       labelBand.position.y = 0.105;
+      labelBand.renderOrder = 3;
       bottleGroup.add(labelBand);
 
       const bottleShoulder = new THREE.Mesh(
         new THREE.CylinderGeometry(0.02, 0.046, 0.045, 20),
-        glassMat
+        outerGlassMat
       );
       bottleShoulder.position.y = 0.23;
+      bottleShoulder.renderOrder = 2;
       bottleGroup.add(bottleShoulder);
 
       const pumpHeadGroup = new THREE.Group();
@@ -9760,6 +9823,9 @@ export class KlasikCafeScene3D {
       { seed: 631, skin: '#d8a373', shirt: '#06b6d4', laneZ: -16.12, x: 5.5, dir: 1 as const, speed: 1.12 },
       { seed: 743, skin: '#e0ac69', shirt: '#ec4899', laneZ: -8.68, x: -9.5, dir: -1 as const, speed: 1.15 },
       { seed: 857, skin: '#a86b3c', shirt: '#eab308', laneZ: -16.92, x: -6.5, dir: -1 as const, speed: 1.10 },
+      { seed: 919, skin: '#f3d2b3', shirt: '#14b8a6', laneZ: -7.82, x: -4.2, dir: 1 as const, speed: 1.12 },
+      { seed: 1031, skin: '#c68642', shirt: '#f97316', laneZ: -8.68, x: 2.8, dir: -1 as const, speed: 1.16 },
+      { seed: 1153, skin: '#ffdbac', shirt: '#6366f1', laneZ: -16.12, x: -7.8, dir: 1 as const, speed: 1.09 },
     ];
 
     const dogFurColors = [0xc28b4e, 0xe7d3b7, 0x6b4423, 0x4b5563];
@@ -15542,6 +15608,18 @@ export class KlasikCafeScene3D {
     // Market & Inventory Beta: Sync 3D Barista Phone Dock, Side Counter Hand-Off Shelf, Scenery Markets & 60 FPS Couriers
     if (this.marketRig) {
       const wMode = this.gameState.weather;
+      const npcList = this.courierNpcPositionsScratch;
+      npcList.length = 0;
+      if (this.marketVisualState.hasPendingDelivery && !isInMarketInteriorNow) {
+        for (const actor of this.customerActors.values()) {
+          if (!actor.group.visible) continue;
+          npcList.push({
+            x: actor.currentPos.x,
+            z: actor.currentPos.z,
+            radius: 0.34,
+          });
+        }
+      }
       this.marketRig.update(dt, this.elapsed, {
         enabled: this.marketVisualState.enabled,
         sceneryId: this.gameState.activeScenery || 'busy_street',
@@ -15558,6 +15636,7 @@ export class KlasikCafeScene3D {
         weatherMode: wMode,
         isNight: isNightWeather(wMode),
         rainIntensity: wMode === 'rainy' || wMode === 'rainy-night' ? 1 : 0,
+        customerNpcPositions: npcList,
       });
     }
 
@@ -15585,6 +15664,73 @@ export class KlasikCafeScene3D {
         for (let i = 0; i < this.hopperBeanKernels.length; i++) {
           this.hopperBeanKernels[i].visible = i < visibleKernels;
         }
+      }
+    }
+
+    // Realistic 3D Countertop Depletion for Cups, Milk Pitcher, Tea Carafe, Syrup Bottles & Pastry Case!
+    const cvr = this.marketVisualState.counterVesselRatios;
+    const invOn = this.marketVisualState.enabled;
+
+    // 1. Cup Organizer stack heights (0..10)
+    if (this.cupOrganizerSlots.length > 0) {
+      setCupOrganizerFillRatio(this.cupOrganizerSlots, invOn ? cvr.cups : 1);
+    }
+
+    // 2. Stainless Milk Pitcher interior milk level
+    if (this.pitcherMilkMesh) {
+      const milkRatio = invOn ? cvr.milk : 1;
+      if (invOn && milkRatio <= 0.001) {
+        this.pitcherMilkMesh.visible = false;
+      } else {
+        this.pitcherMilkMesh.visible = true;
+        const targetScaleY = 0.15 + milkRatio * 0.85;
+        this.pitcherMilkMesh.scale.y += (targetScaleY - this.pitcherMilkMesh.scale.y) * Math.min(1, dt * 8);
+        this.pitcherMilkMesh.position.y = 0.024 + milkRatio * 0.044;
+      }
+    }
+
+    // 3. Kyoto Borosilicate Glass Tea Carafe liquid & leaf level
+    if (this.teaLiquidMesh) {
+      const teaRatio = invOn ? cvr.tea : 1;
+      if (invOn && teaRatio <= 0.001) {
+        this.teaLiquidMesh.visible = false;
+        if (this.teaLeafMesh) this.teaLeafMesh.visible = false;
+      } else {
+        this.teaLiquidMesh.visible = true;
+        if (this.teaLeafMesh) this.teaLeafMesh.visible = true;
+        const targetTeaScaleY = 0.12 + teaRatio * 0.88;
+        this.teaLiquidMesh.scale.y += (targetTeaScaleY - this.teaLiquidMesh.scale.y) * Math.min(1, dt * 8);
+        this.teaLiquidMesh.position.y = 0.036 + teaRatio * 0.032;
+      }
+    }
+
+    // 4. Glass Syrup Bottles interior liquid columns (Vanilla, Caramel, Cacao)
+    if (this.syrupLiquidMeshes.length > 0) {
+      const syrupRatio = invOn ? cvr.syrup : 1;
+      const syrupEmpty = invOn && syrupRatio <= 0.001;
+      for (const liq of this.syrupLiquidMeshes) {
+        if (syrupEmpty) {
+          liq.visible = false;
+        } else {
+          liq.visible = true;
+          const targetSyrupScaleY = 0.08 + syrupRatio * 0.92;
+          liq.scale.y += (targetSyrupScaleY - liq.scale.y) * Math.min(1, dt * 8);
+          liq.position.y = 0.006 + 0.0975 * liq.scale.y;
+        }
+      }
+    }
+
+    // 5. Glass Pastry Display Case trays (progressive 3 -> 2 -> 1 -> 0 displayed pastries)
+    if (this.pastryShowcaseMeshes.length > 0) {
+      const pastryRatio = invOn ? cvr.pastries : 1;
+      const visiblePastries =
+        !invOn
+          ? this.pastryShowcaseMeshes.length
+          : pastryRatio <= 0.001
+          ? 0
+          : Math.max(1, Math.ceil(pastryRatio * this.pastryShowcaseMeshes.length));
+      for (let i = 0; i < this.pastryShowcaseMeshes.length; i++) {
+        this.pastryShowcaseMeshes[i].visible = i < visiblePastries;
       }
     }
 
@@ -16919,7 +17065,7 @@ export class KlasikCafeScene3D {
       } else if (cust.state === 'ordering') {
         goalKind = 'queue';
         goalKey = `queue-${orderQueueIdx}`;
-        _targetPos.set(INGRESS_LANE_X, 0, -1.45 - orderQueueIdx * 1.0);
+        _targetPos.set(INGRESS_LANE_X, 0, -1.45 - orderQueueIdx * 0.88);
         targetFacing = 0;
         orderQueueIdx++;
       } else if (wantsCarSelfie) {

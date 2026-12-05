@@ -1272,16 +1272,31 @@ function buildMiniDeliveryCrate(): THREE.Group {
     handle.position.set(hx, 0.05, 0);
     g.add(handle);
   });
-  // Dual amber security straps + top packing invoice slip with barcode stripe
+  // Dual amber security straps + top packing invoice slip with barcode stripe + recessed thermal lid collar & cargo handle
   const strap = new THREE.Mesh(new THREE.BoxGeometry(0.44, 0.336, 0.058), tape);
   const crossStrap = new THREE.Mesh(new THREE.BoxGeometry(0.058, 0.338, 0.38), tape);
+  const lidRim = new THREE.Mesh(
+    new THREE.BoxGeometry(0.45, 0.036, 0.39),
+    new THREE.MeshStandardMaterial({ color: 0x3b2314, roughness: 0.65 })
+  );
+  lidRim.position.set(0, 0.155, 0);
+  const brandStripe = new THREE.Mesh(
+    new THREE.BoxGeometry(0.446, 0.052, 0.386),
+    new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.42, metalness: 0.2 })
+  );
+  brandStripe.position.set(0, -0.02, 0);
+  const topSealHandle = new THREE.Mesh(
+    new THREE.TorusGeometry(0.052, 0.011, 6, 12, Math.PI),
+    cornerSteel
+  );
+  topSealHandle.position.set(-0.08, 0.172, 0);
   const invoice = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.008, 0.11), invoiceMat);
-  invoice.position.set(0.09, 0.165, 0.07);
+  invoice.position.set(0.09, 0.174, 0.07);
   invoice.rotation.y = 0.12;
   const barcode = new THREE.Mesh(new THREE.BoxGeometry(0.095, 0.01, 0.024), inkMat);
-  barcode.position.set(0.09, 0.167, 0.09);
+  barcode.position.set(0.09, 0.176, 0.09);
   barcode.rotation.y = 0.12;
-  g.add(strap, crossStrap, invoice, barcode);
+  g.add(strap, crossStrap, lidRim, brandStripe, topSealHandle, invoice, barcode);
   return g;
 }
 
@@ -1381,6 +1396,20 @@ function applyUpgradedCourierDetails(
   const scannerLed = new THREE.Mesh(new THREE.BoxGeometry(0.032, 0.024, 0.018), scannerLedMat);
   scannerLed.position.set(0.205, 0.088, 0.068);
 
+  // 2b. Diagonal Crossbody Courier Satchel Strap + Metallic Quick-Release Clasp + Neck Gaiter
+  const crossbodyStrap = new THREE.Mesh(new THREE.BoxGeometry(0.048, 0.44, 0.278), leatherBeltMat);
+  crossbodyStrap.position.set(0, 0.24, 0);
+  crossbodyStrap.rotation.z = -0.62;
+  const strapClasp = new THREE.Mesh(new THREE.BoxGeometry(0.064, 0.048, 0.032), chromeMat);
+  strapClasp.position.set(0.04, 0.21, 0.142);
+  strapClasp.rotation.z = -0.62;
+  const neckGaiter = new THREE.Mesh(
+    new THREE.TorusGeometry(0.105, 0.022, 6, 14),
+    accentMat
+  );
+  neckGaiter.rotation.x = Math.PI / 2;
+  neckGaiter.position.set(0, 0.455, 0);
+
   gearGroup.add(
     vestBody,
     collar,
@@ -1396,7 +1425,10 @@ function applyUpgradedCourierDetails(
     beltBuckle,
     hipPouch,
     scannerHolster,
-    scannerLed
+    scannerLed,
+    crossbodyStrap,
+    strapClasp,
+    neckGaiter
   );
   rider.torsoGroup.add(gearGroup);
 
@@ -1418,7 +1450,23 @@ function applyUpgradedCourierDetails(
     rider.slots.backProp.add(packGroup);
   }
 
-  // 4. Armored Courier Gloves + Wrist Cuffs + Sculpted Knee Guards + Two-Tone Treaded Work Boots
+  // 4. Tailored Jacket Shoulder Sleeves, Reflective Armbands, Elbow Guards, Armored Gloves & Boots
+  const shoulderCapGeo = new THREE.SphereGeometry(0.068, 10, 8);
+  const armBandGeo = new THREE.CylinderGeometry(0.056, 0.054, 0.042, 10);
+  const elbowGuardGeo = new THREE.BoxGeometry(0.074, 0.078, 0.058);
+  [rider.leftShoulderPivot, rider.rightShoulderPivot].forEach((shoulder) => {
+    const cap = new THREE.Mesh(shoulderCapGeo, accentMat);
+    cap.position.set(0, -0.015, 0);
+    const armBand = new THREE.Mesh(armBandGeo, reflectMat);
+    armBand.position.set(0, -0.135, 0);
+    shoulder.add(cap, armBand);
+  });
+  [rider.leftElbowPivot, rider.rightElbowPivot].forEach((elbow) => {
+    const guard = new THREE.Mesh(elbowGuardGeo, darkMetal);
+    guard.position.set(0, -0.015, -0.025);
+    elbow.add(guard);
+  });
+
   const gloveGeo = new THREE.SphereGeometry(0.054, 10, 8);
   const cuffGeo = new THREE.CylinderGeometry(0.046, 0.048, 0.055, 8);
   const lGlove = new THREE.Mesh(gloveGeo, darkMetal);
